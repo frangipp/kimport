@@ -1,0 +1,21 @@
+{
+  "$schema": "https://go.kicad.org/api/schemas/v1",
+  "identifier": "io.github.kimport.importer",
+  "name": "kimport",
+  "description": "Imports components (symbols, footprints, 3D models) from SamacSys/Mouser, SnapEDA, Ultra Librarian, etc. archives into your own libraries.",
+  "runtime": {
+    "type": "python"
+  },
+  "actions": [
+    {
+      "identifier": "import-components",
+      "name": "Import components",
+      "description": "Opens the kimport component import window",
+      "show-button": true,
+      "scopes": ["pcb", "schematic"],
+      "entrypoint": "kimport_action.py",
+      "icons-light": ["icons/kimport-24.png", "icons/kimport-48.png"],
+      "icons-dark": ["icons/kimport-dark-24.png", "icons/kimport-dark-48.png"]
+    }
+  ]
+}

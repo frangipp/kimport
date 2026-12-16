@@ -1,0 +1,66 @@
+"""Calls to ``kicad-cli``, used as the official converter.
+
+* ``kicad-cli sym upgrade``: legacy .lib or old .kicad_sym -> current format;
+* ``kicad-cli fp upgrade``: folder of old footprints -> current format.
+
+If kicad-cli cannot be found, the import goes on with the files as they are
+(KiCad can read older versions), but the legacy formats (.lib/.mod) cannot be
+converted.
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import List, Optional
+
+
+class KicadCliError(Exception):
+    pass
+
+
+class KicadCli:
+    def __init__(self, exe: Optional[Path]):
+        self.exe = exe
+
+    @property
+    def available(self) -> bool:
+        return self.exe is not None
+
+    def _run(self, args: List[str], timeout: int = 120) -> None:
+        if not self.exe:
+            raise KicadCliError("kicad-cli introuvable")
+        kwargs = {}
+        if hasattr(subprocess, "CREATE_NO_WINDOW"):
+            kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # no console window on Windows
+        proc = subprocess.run([str(self.exe), *args], capture_output=True, text=True,
+                              timeout=timeout, **kwargs)
+        if proc.returncode != 0:
+            raise KicadCliError((proc.stderr or proc.stdout or "").strip()
+                                or f"kicad-cli failed (code {proc.returncode})")
+
+    def upgrade_symbol_lib(self, src: Path, dst: Path) -> Path:
+        """Convert ``src`` (.lib or .kicad_sym) to a .kicad_sym in the current format."""
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        self._run(["sym", "upgrade", "--force", "--output", str(dst), str(src)])
+        if not dst.is_file():
+            raise KicadCliError(f"no file produced for {src.name}")
+        return dst
+
+    def upgrade_footprints(self, files: List[Path], out_dir: Path) -> List[Path]:
+        """Convert .kicad_mod files (or a legacy .mod library) to the current format."""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="kimport_fp_") as tmp:
+            src_dir = Path(tmp) / "src.pretty"
+            src_dir.mkdir()
+            legacy = [f for f in files if f.suffix.lower() == ".mod"]
+            for f in files:
+                if f.suffix.lower() == ".kicad_mod":
+                    shutil.copy2(f, src_dir / f.name)
+            if any(src_dir.iterdir()):
+                self._run(["fp", "upgrade", "--force", "--output", str(out_dir), str(src_dir)])
+            for f in legacy:  # legacy library: one file holds several footprints
+                self._run(["fp", "upgrade", "--force", "--output", str(out_dir), str(f)])
+        return sorted(out_dir.glob("*.kicad_mod"))

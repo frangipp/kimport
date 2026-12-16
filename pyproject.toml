@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kimport"
+version = "0.4.2"
+description = "Import components (symbols, footprints, 3D models) into a KiCad library"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+
+[project.optional-dependencies]
+kicad = ["kicad-python>=0.4"]
+dev = ["pytest"]
+
+[project.scripts]
+kimport = "kimport.cli:main"
+
+[tool.setuptools]
+packages = ["kimport"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

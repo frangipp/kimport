@@ -1,0 +1,7 @@
+# Nothing to install: the kimport core only uses the standard library, and
+# wxPython comes with KiCad (the plugin's venv is created with
+# --system-site-packages).
+#
+# Do not add anything here unless necessary: KiCad only shows the plugin button
+# after a successful "pip install -r requirements.txt". Without network access
+# (firewall, proxy) or an available wheel, the plugin would stay invisible.

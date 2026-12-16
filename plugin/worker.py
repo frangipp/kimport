@@ -1,0 +1,91 @@
+"""Runs long tasks (analysis, import, copy, removal) outside the UI, one at a
+time and in order: writes to a library never overlap, and the window stays
+responsive.
+
+On closing, ``shutdown`` drops the pending tasks and lets the current one finish:
+a write is never cut in half."""
+
+from __future__ import annotations
+
+import queue
+import threading
+from typing import Any, Callable
+
+import wx
+
+_STOP = object()
+
+
+class Worker:
+    def __init__(self):
+        self._jobs: "queue.Queue" = queue.Queue()
+        self._pending = 0
+        self._lock = threading.Lock()
+        self.alive = True
+        self._thread = threading.Thread(target=self._run, name="kimport-worker", daemon=True)
+        self._thread.start()
+
+    @property
+    def busy(self) -> bool:
+        with self._lock:
+            return self._pending > 0
+
+    @property
+    def pending(self) -> int:
+        """Running or pending tasks."""
+        with self._lock:
+            return self._pending
+
+    def submit(self, job: Callable[[], Any], done: Callable[[bool, Any], None]) -> None:
+        """Run ``job()`` in the background, then ``done(ok, result or exception)`` in
+        the UI thread."""
+        with self._lock:
+            if not self.alive:
+                return
+            self._pending += 1
+        self._jobs.put((job, done))
+
+    def cancel_pending(self) -> int:
+        """Drop the tasks not started yet; returns how many."""
+        dropped = 0
+        while True:
+            try:
+                item = self._jobs.get_nowait()
+            except queue.Empty:
+                break
+            if item is not _STOP:
+                dropped += 1
+        with self._lock:
+            self._pending -= dropped
+        return dropped
+
+    def shutdown(self, timeout: float = 60.0) -> bool:
+        """Drop the pending tasks, wait for the current one to finish (at most
+        ``timeout`` seconds) and stop the thread. Nothing more is delivered to the
+        UI. Returns True if the thread ended properly."""
+        with self._lock:
+            self.alive = False
+        self.cancel_pending()
+        self._jobs.put(_STOP)
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
+
+    def _run(self) -> None:
+        while True:
+            item = self._jobs.get()
+            if item is _STOP:
+                return
+            job, done = item
+            try:
+                ok, result = True, job()
+            except Exception as e:  # noqa: BLE001 - passed on to the UI
+                ok, result = False, e
+            with self._lock:
+                self._pending -= 1
+                deliver = self.alive
+            if deliver:
+                wx.CallAfter(self._deliver, done, ok, result)
+
+    def _deliver(self, done, ok, result) -> None:
+        if self.alive:
+            done(ok, result)
