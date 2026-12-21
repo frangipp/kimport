@@ -14,7 +14,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from kimport.importer import Importer  # noqa: E402
-from kimport.library import Library, LibraryProfile  # noqa: E402
+from kimport.library import Library  # noqa: E402
+from kimport.profile import LibraryProfile  # noqa: E402
 
 CORPUS = Path(__file__).resolve().parent / "corpus"
 ARCHIVES = sorted(CORPUS.glob("*/*.zip")) if CORPUS.is_dir() else []

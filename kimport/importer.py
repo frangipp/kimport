@@ -21,8 +21,9 @@ from typing import Dict, List, Optional
 
 from . import kicad_items as ki
 from .archive import ArchiveError, Inventory, extract_zip, inventory
+from .files import file_sha256
 from .kicadcli import KicadCli, KicadCliError
-from .library import Component, Library, file_sha256, same_item
+from .library import Component, Library, same_item
 from .sexpr import Node, SExprError, parse_file
 from .sources import SourceInfo, detect, guess_reference
 

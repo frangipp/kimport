@@ -13,7 +13,7 @@ import fixtures as fx  # noqa: E402
 from kimport import catalog, cli, review  # noqa: E402
 from kimport.config import Config  # noqa: E402
 from kimport.importer import Importer, import_archive  # noqa: E402
-from kimport.library import LibraryProfile  # noqa: E402
+from kimport.profile import LibraryProfile  # noqa: E402
 
 
 @pytest.fixture

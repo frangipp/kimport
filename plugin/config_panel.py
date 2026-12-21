@@ -17,7 +17,8 @@ import wx
 
 from kimport.config import Config
 from kimport.kicad_api import open_project_dir
-from kimport.library import DEFAULT_LAYOUT, Library, LibraryProfile, clean_library_name, layout_tree
+from kimport.library import Library
+from kimport.profile import DEFAULT_LAYOUT, LibraryProfile, clean_library_name, layout_tree
 from ui_common import (Dark, CopyableLines, CopyableText, DropDown, LogView, PathPicker, ask,
                        set_enabled)
 

@@ -29,7 +29,8 @@ from .config import Config
 from .importer import POLICIES, Importer
 from .kicad_env import find_kicad_cli
 from .kicadcli import KicadCli
-from .library import DEFAULT_LAYOUT, SCOPES, LibraryProfile, clean_library_name, display_path
+from .kicad_tables import SCOPES
+from .profile import DEFAULT_LAYOUT, LibraryProfile, clean_library_name, display_path
 
 
 def _need(cfg: Config) -> None:

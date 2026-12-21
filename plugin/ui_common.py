@@ -10,7 +10,7 @@ from typing import Callable, Optional
 
 import wx
 
-from kimport.library import display_path, expand_path
+from kimport.profile import display_path, expand_path
 
 APP_ID = "io.github.kimport.importer"
 ICONS = Path(__file__).resolve().parent / "icons"

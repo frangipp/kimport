@@ -15,7 +15,8 @@ from kimport import kicad_items as ki  # noqa: E402
 from kimport.sexpr import parse  # noqa: E402
 from kimport.config import Config  # noqa: E402
 from kimport.importer import Importer, import_archive  # noqa: E402
-from kimport.library import Component, LibraryProfile  # noqa: E402
+from kimport.library import Component  # noqa: E402
+from kimport.profile import LibraryProfile  # noqa: E402
 
 
 @pytest.fixture

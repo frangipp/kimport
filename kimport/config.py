@@ -15,8 +15,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import ClassVar, Dict, List, Optional
 
+from .files import atomic_write
 from .kicad_env import downloads_dir
-from .library import Library, LibraryProfile, _atomic_write, clean_library_name
+from .library import Library
+from .profile import LibraryProfile, clean_library_name
 
 
 def config_path() -> Path:
@@ -149,7 +151,7 @@ class Config:
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.is_file():
             shutil.copy2(path, _backup_path(path))
-        _atomic_write(path, json.dumps(asdict(self), indent=2, ensure_ascii=False))
+        atomic_write(path, json.dumps(asdict(self), indent=2, ensure_ascii=False))
         return path
 
 

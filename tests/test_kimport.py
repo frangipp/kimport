@@ -11,7 +11,9 @@ import fixtures as fx  # noqa: E402
 from kimport import kicad_items as ki  # noqa: E402
 from kimport.archive import ArchiveError  # noqa: E402
 from kimport.importer import Importer, import_archive  # noqa: E402
-from kimport.library import Library, LibraryProfile, LibTable  # noqa: E402
+from kimport.kicad_tables import LibTable  # noqa: E402
+from kimport.library import Library  # noqa: E402
+from kimport.profile import LibraryProfile  # noqa: E402
 from kimport.sexpr import QStr, dumps, parse, parse_file  # noqa: E402
 from kimport.watcher import DownloadWatcher  # noqa: E402
 
@@ -514,7 +516,7 @@ def test_find_kicad_ancestor_through_venv_launcher():
 
 
 def test_layout_tree_is_sorted_and_relative_to_project(tmp_path):
-    from kimport.library import layout_tree
+    from kimport.profile import layout_tree
     w = tmp_path / "w"
     assert layout_tree(LibraryProfile("Lib", str(w / "libs")), w / "proj") == [
         "${KIPRJMOD}/../libs/", "├── .kimport/", "├── Lib.pretty/", "├── Lib3D/",
@@ -527,7 +529,7 @@ def test_layout_tree_is_sorted_and_relative_to_project(tmp_path):
 
 
 def test_display_and_expand_paths(tmp_path):
-    from kimport.library import display_path, expand_path
+    from kimport.profile import display_path, expand_path
     w = tmp_path / "w"
     proj, libs = w / "proj", w / "libs"
     assert display_path(proj, proj) == "${KIPRJMOD}"
