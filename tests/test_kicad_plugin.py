@@ -1,0 +1,67 @@
+"""What ties kimport to KiCad: the API request and the installed plugin."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+
+import install_plugin  # noqa: E402
+from kimport import kicad_api, kicad_env  # noqa: E402
+from kimport.kicad_api import decode, encode  # noqa: E402
+
+
+def _answer(documents: bytes, status: dict) -> bytes:
+    return encode({1: encode({1: "token"}), 2: encode(status),
+                   3: encode({1: "type.googleapis.com/x", 2: documents})})
+
+
+def test_open_project_is_read_from_the_answer():
+    project = encode({1: "Demo", 2: "C:\\Users\\Zoé\\Demo"})
+    board = encode({1: kicad_api.DOCTYPE_PCB, 4: "Demo.kicad_pcb", 5: project})
+    assert kicad_api.project_path(_answer(encode({1: board}), {1: 1})) == "C:\\Users\\Zoé\\Demo"
+    assert kicad_api.project_path(_answer(b"", {1: 1})) is None       # no board open
+    with pytest.raises(kicad_api.KicadApiError, match="busy"):
+        kicad_api.project_path(_answer(b"", {1: 5, 2: "busy"}))
+    with pytest.raises(kicad_api.KicadApiError, match="truncated"):
+        decode(b"\x0a\x05ab")
+
+
+def test_request_layout():
+    message = decode(kicad_api.open_documents_request("secret"))
+    header, command = decode(message[1][0]), decode(message[2][0])
+    assert header == {1: [b"secret"], 2: [b"kimport"]}
+    assert command[1] == [b"type.googleapis.com/kiapi.common.commands.GetOpenDocuments"]
+    assert decode(command[2][0]) == {1: [3]}
+    assert decode(encode({1: 300})) == {1: [300]}                     # number on several bytes
+
+
+def test_no_project_outside_kicad(monkeypatch, tmp_path):
+    monkeypatch.delenv("KICAD_API_SOCKET", raising=False)
+    assert kicad_api.open_project_dir() is None
+    monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{tmp_path / 'none.sock'}")
+    assert kicad_api.open_project_dir(timeout=1) is None
+
+
+def test_plugins_dir_override(monkeypatch, tmp_path):
+    monkeypatch.setenv("KICAD_DOCUMENTS_HOME", str(tmp_path))
+    assert kicad_env.plugins_dir() == tmp_path / "KiCad" / "10.0" / "plugins"
+
+
+def test_installed_plugin_is_complete(tmp_path):
+    source = json.loads((ROOT / "plugin" / "plugin.json").read_text(encoding="utf-8"))
+    target = install_plugin.install(tmp_path, None)                   # "python" plugin
+    assert json.loads((target / "plugin.json").read_text(encoding="utf-8")) == source
+    assert (target / "kimport" / "library.py").is_file()
+
+    exe = Path("C:/Program Files/KiCad/10.0/bin/pythonw.exe")
+    target = install_plugin.install(tmp_path, exe)                    # installed again: executable
+    manifest = json.loads((target / "plugin.json").read_text(encoding="utf-8"))
+    assert manifest["runtime"] == {"type": "exec"}
+    for action in manifest["actions"]:
+        assert (target / action["entrypoint"]).is_file()
+    launcher = (target / install_plugin.LAUNCHER).read_text(encoding="utf-8")
+    assert f'"{exe}" "%~dp0kimport_action.py"' in launcher

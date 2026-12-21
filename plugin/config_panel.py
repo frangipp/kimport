@@ -16,7 +16,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import wx
 
 from kimport.config import Config
-from kimport.kicad_env import open_project_dir
+from kimport.kicad_api import open_project_dir
 from kimport.library import DEFAULT_LAYOUT, Library, LibraryProfile, clean_library_name, layout_tree
 from ui_common import (Dark, CopyableLines, CopyableText, DropDown, LogView, PathPicker, ask,
                        set_enabled)
@@ -319,8 +319,8 @@ class LibrariesPage(wx.Panel):
             self.project.SetPath(str(found))
             self._update_preview()
         else:
-            wx.MessageBox("No open project found (KiCad must be running, with the API "
-                          "enabled and kicad-python installed). Choose the folder manually.",
+            wx.MessageBox("No open project found: kimport must be started from the PCB editor. "
+                          "Choose the folder manually.",
                           "kimport", parent=self)
 
     def save(self, active: Optional[str] = None) -> bool:

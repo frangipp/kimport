@@ -1,0 +1,189 @@
+"""One question to KiCad's IPC API: which project is open?
+
+KiCad gives the plugin the address of its API (``KICAD_API_SOCKET``) and a token. The
+API speaks protobuf messages over the nng "request/reply" protocol. The official client
+(``kicad-python``) needs compiled packages that KiCad does not ship; the single request
+used here is short enough to be written by hand, with the standard library only.
+
+Message layout (``kiapi.common``, KiCad 10)::
+
+    ApiRequest   header=1 {kicad_token=1, client_name=2}  message=2 (Any)
+    ApiResponse  header=1  status=2 {status=1, error_message=2}  message=3 (Any)
+    Any          type_url=1  value=2
+    GetOpenDocuments          type=1
+    GetOpenDocumentsResponse  documents=1 {type=1, board_filename=4, project=5 {name=1, path=2}}
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import struct
+import threading
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Union
+
+DOCTYPE_PCB = 3
+STATUS_OK = 1
+CLIENT_NAME = "kimport"
+_TYPE_URL = "type.googleapis.com/kiapi.common.commands.GetOpenDocuments"
+_REQ, _REP = 0x30, 0x31          # nng protocol numbers
+
+
+class KicadApiError(Exception):
+    pass
+
+
+# ----------------------------------------------------------------- protobuf
+def _varint(n: int) -> bytes:
+    out = bytearray()
+    while n > 0x7F:
+        out.append(n & 0x7F | 0x80)
+        n >>= 7
+    out.append(n)
+    return bytes(out)
+
+
+def encode(fields: Dict[int, Union[int, str, bytes]]) -> bytes:
+    out = b""
+    for number, value in fields.items():
+        if isinstance(value, int):
+            out += _varint(number << 3) + _varint(value)
+        else:
+            data = value.encode() if isinstance(value, str) else value
+            out += _varint(number << 3 | 2) + _varint(len(data)) + data
+    return out
+
+
+def decode(data: bytes) -> Dict[int, List[Union[int, bytes]]]:
+    """{field number: values}; nested messages and texts stay as bytes."""
+    out: Dict[int, List[Union[int, bytes]]] = {}
+    i = 0
+
+    def varint() -> int:
+        nonlocal i
+        n = shift = 0
+        while True:
+            if i >= len(data):
+                raise KicadApiError("truncated message")
+            byte = data[i]
+            i += 1
+            n |= (byte & 0x7F) << shift
+            if not byte & 0x80:
+                return n
+            shift += 7
+
+    while i < len(data):
+        key = varint()
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            value: Union[int, bytes] = varint()
+        elif wire in (1, 2, 5):
+            size = {1: 8, 5: 4}.get(wire) or varint()
+            value = data[i:i + size]
+            if len(value) != size:
+                raise KicadApiError("truncated message")
+            i += size
+        else:
+            raise KicadApiError(f"unexpected field type {wire}")
+        out.setdefault(number, []).append(value)
+    return out
+
+
+def _sub(message: Dict[int, list], number: int) -> Dict[int, list]:
+    values = message.get(number)
+    return decode(values[-1]) if values else {}
+
+
+def _text(message: Dict[int, list], number: int) -> str:
+    values = message.get(number)
+    return values[-1].decode("utf-8", "replace") if values else ""
+
+
+def open_documents_request(token: str) -> bytes:
+    command = encode({1: DOCTYPE_PCB})
+    return encode({1: encode({1: token, 2: CLIENT_NAME}),
+                   2: encode({1: _TYPE_URL, 2: command})})
+
+
+def project_path(response: bytes) -> Optional[str]:
+    """Project folder of the first open board in the answer."""
+    message = decode(response)
+    status = _sub(message, 2)
+    if status.get(1, [0])[-1] != STATUS_OK:
+        raise KicadApiError(_text(status, 2) or "KiCad refused the request")
+    documents = decode(_sub(message, 3).get(2, [b""])[-1])
+    for doc in documents.get(1, []):
+        path = _text(_sub(decode(doc), 5), 2)
+        if path:
+            return path
+    return None
+
+
+# ----------------------------------------------------------------- transport (nng, "ipc://")
+def _connect(address: str, deadline: float):
+    path = address[len("ipc://"):] if address.startswith("ipc://") else address
+    if os.name != "nt":
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(max(0.1, deadline - time.monotonic()))
+        s.connect(path)
+        return s.makefile("rwb", buffering=0)
+    while True:
+        try:
+            return open("\\\\.\\pipe\\" + path, "r+b", buffering=0)
+        except FileNotFoundError:
+            raise
+        except OSError:                   # every pipe instance is busy: try again
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.05)
+
+
+def _read(stream, size: int) -> bytes:
+    out = b""
+    while len(out) < size:
+        chunk = stream.read(size - len(out))
+        if not chunk:
+            raise KicadApiError("KiCad closed the connection")
+        out += chunk
+    return out
+
+
+def request(address: str, payload: bytes, timeout: float) -> bytes:
+    with _connect(address, time.monotonic() + timeout) as stream:
+        stream.write(b"\0SP\0" + struct.pack(">HH", _REQ, 0))
+        hello = _read(stream, 8)
+        if hello[:4] != b"\0SP\0" or struct.unpack(">H", hello[4:6])[0] != _REP:
+            raise KicadApiError("not a KiCad API socket")
+        ident = struct.pack(">I", 0x80000001)
+        stream.write(b"\x01" + struct.pack(">Q", len(ident) + len(payload)) + ident + payload)
+        kind, size = struct.unpack(">BQ", _read(stream, 9))
+        if kind != 1 or not 4 <= size <= 1 << 24:
+            raise KicadApiError("unexpected answer")
+        return _read(stream, size)[4:]
+
+
+def open_project_dir(timeout: float = 3.0) -> Optional[Path]:
+    """Folder of the project whose board is open in the KiCad that launched the plugin.
+    None outside KiCad, without a board, or if KiCad does not answer in time (it answers
+    from its UI thread: a dialog open there blocks it)."""
+    address = os.environ.get("KICAD_API_SOCKET")
+    if not address:
+        return None
+    found: List[Path] = []
+
+    def ask() -> None:
+        try:
+            token = os.environ.get("KICAD_API_TOKEN", "")
+            path = project_path(request(address, open_documents_request(token), timeout))
+            if path:
+                found.append(Path(path))
+        except Exception:  # noqa: BLE001 - optional information, never blocks the window
+            pass
+
+    # Reading a Windows pipe has no timeout: it is left to a thread.
+    thread = threading.Thread(target=ask, name="kimport-api", daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return found[0] if found else None

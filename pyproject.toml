@@ -12,7 +12,6 @@ requires-python = ">=3.9"
 dependencies = []
 
 [project.optional-dependencies]
-kicad = ["kicad-python>=0.4"]
 dev = ["pytest"]
 
 [project.scripts]

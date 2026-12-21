@@ -1,11 +1,12 @@
-"""Finds the KiCad environment: configuration folders, kicad-cli, open
-project."""
+"""Finds the KiCad environment: configuration folders, executables, the KiCad
+process that launched the plugin."""
 
 from __future__ import annotations
 
 import os
 import platform
 import shutil
+import sys
 from pathlib import Path
 from typing import List, Optional
 
@@ -60,10 +61,9 @@ def documents_dir() -> Path:
 
 
 def plugins_dir(version: str = KICAD_VERSION) -> Path:
-    """IPC plugins folder (${KICAD_DOCUMENTS_HOME}/<version>/plugins)."""
+    """IPC plugins folder (<Documents, or KICAD_DOCUMENTS_HOME>/KiCad/<version>/plugins)."""
     override = os.environ.get("KICAD_DOCUMENTS_HOME")
-    base = Path(override) if override else documents_dir() / "KiCad"
-    return base / version / "plugins"
+    return (Path(override) if override else documents_dir()) / "KiCad" / version / "plugins"
 
 
 def downloads_dir() -> Path:
@@ -71,17 +71,16 @@ def downloads_dir() -> Path:
 
 
 def find_kicad_cli(explicit: Optional[str] = None) -> Optional[Path]:
-    """Look for the kicad-cli executable (settings, IPC, PATH, standard locations)."""
+    """Look for the kicad-cli executable (settings, the KiCad
+    whose Python runs kimport, PATH, standard locations)."""
     candidates: List[Path] = []
     if explicit:
         candidates.append(Path(explicit))
     env = os.environ.get("KIMPORT_KICAD_CLI")
     if env:
         candidates.append(Path(env))
-    # When KiCad launched the plugin, the IPC API knows where the binaries are.
-    ipc = _kicad_cli_from_ipc()
-    if ipc:
-        candidates.append(ipc)
+    if platform.system() == "Windows":  # KiCad's Python is next to its executables
+        candidates.append(Path(sys.base_prefix) / "kicad-cli.exe")
     which = shutil.which("kicad-cli")
     if which:
         candidates.append(Path(which))
@@ -100,32 +99,6 @@ def find_kicad_cli(explicit: Optional[str] = None) -> Optional[Path]:
         if c and c.is_file():
             return c
     return None
-
-
-def _kicad_cli_from_ipc() -> Optional[Path]:
-    if not os.environ.get("KICAD_API_SOCKET"):
-        return None
-    try:
-        from kipy import KiCad  # type: ignore
-
-        p = KiCad().get_kicad_binary_path("kicad-cli")
-        return Path(p) if p else None
-    except Exception:
-        return None
-
-
-def open_project_dir() -> Optional[Path]:
-    """Folder of the project open in KiCad, if the plugin was launched by KiCad
-    (IPC API) and ``kicad-python`` is available."""
-    if not os.environ.get("KICAD_API_SOCKET"):
-        return None
-    try:
-        from kipy import KiCad  # type: ignore
-
-        path = KiCad().get_board().get_project().path
-        return Path(path) if path else None
-    except Exception:
-        return None
 
 
 # --------------------------------------------------------------------------
