@@ -26,7 +26,7 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import kicad_items as ki
 from .files import atomic_write, free_path, is_inside, norm_path
@@ -76,6 +76,10 @@ class Library:
     @property
     def model_dir(self) -> Path:
         return self.root / self.profile.layout()["models"]
+
+    def paths(self) -> Tuple[Path, Path, Path]:
+        """Symbol file, footprint folder, 3D model folder."""
+        return self.sym_file, self.fp_dir, self.model_dir
 
     @property
     def meta_dir(self) -> Path:
@@ -285,21 +289,32 @@ class Library:
                 count += 1
         return count
 
-    def relocate(self, new: "Library") -> List[str]:
+    def _moves(self, new: "Library") -> List[Tuple[Path, Path]]:
+        pairs = zip((*self.paths(), self.history_file), (*new.paths(), new.history_file))
+        return [(a, b) for a, b in pairs if a.exists() and norm_path(a) != norm_path(b)]
+
+    def check_relocate(self, new: "Library") -> None:
+        """Raise ``FileExistsError`` if :meth:`relocate` would overwrite something."""
+        for _, dst in self._moves(new):
+            if dst.exists():
+                raise FileExistsError(f"{dst} already exists: cannot move")
+
+    def relocate(self, new: "Library", keep: Iterable["Library"] = ()) -> List[str]:
         """Move the files to the layout (or name) of ``new``: symbol file,
         footprints, 3D models, history. The symbols' ``Old:footprint`` links and
-        the 3D paths are updated."""
-        moves = [(self.sym_file, new.sym_file), (self.fp_dir, new.fp_dir),
-                 (self.model_dir, new.model_dir), (self.history_file, new.history_file)]
-        for src, dst in moves:
-            if src.exists() and dst.exists() and norm_path(src) != norm_path(dst):
-                raise FileExistsError(f"{dst} already exists: cannot move")
+        the 3D paths are updated. What a library in ``keep`` also uses is copied."""
+        self.check_relocate(new)
+        shared = {norm_path(p) for lib in keep for p in lib.paths()}
         done = []
-        for src, dst in moves:
-            if src.exists() and norm_path(src) != norm_path(dst):
-                dst.parent.mkdir(parents=True, exist_ok=True)
+        for src, dst in self._moves(new):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if norm_path(src) not in shared:
                 shutil.move(str(src), str(dst))
-                done.append(f"{src} -> {dst}")
+            elif src.is_dir():
+                shutil.copytree(src, dst)
+            else:
+                shutil.copy2(src, dst)
+            done.append(f"{src} -> {dst}")
         if new.name != self.name and new.sym_file.exists():
             lib = new.load_symbols()
             for s in ki.top_symbols(lib):
@@ -324,12 +339,12 @@ class Library:
         library in ``keep``, and any path that is or contains the root,
         ``.kimport`` or the project. Returns the paths taken out."""
         protected = [norm_path(p) for lib in keep
-                     for p in (lib.sym_file, lib.fp_dir, lib.model_dir, lib.history_file)]
+                     for p in (*lib.paths(), lib.history_file)]
         root = norm_path(self.root)
         never = [root, norm_path(self.meta_dir)] + ([norm_path(self.project_dir)] if self.project_dir else [])
         trash = self.meta_dir / "trash" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         deleted = []
-        for p in (self.sym_file, self.fp_dir, self.model_dir, self.history_file):
+        for p in (*self.paths(), self.history_file):
             n = norm_path(p)
             if p == self.history_file:
                 pass  # the history is in .kimport: the only file allowed there

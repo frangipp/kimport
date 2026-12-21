@@ -1,0 +1,245 @@
+"""State of the window, without the window: settings, archives, pending changes.
+
+The pages read a :class:`Session` and the window changes it. Long operations are not run
+here: a method returns the *job* to run in the background, and the matching ``…ed`` method
+receives its result (``ok``, then the result or the exception), in the UI thread::
+
+    add_archives -> jobs -> analyzed        an archive becomes a row of the Import step
+    prepare      -> jobs -> prepared        a row becomes a pending import
+    apply_job    -> job  -> applied         the pending changes are written
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from . import catalog, review
+from .catalog import ERROR_MARK, ArchiveRow
+from .config import Config
+from .importer import ImportPlan, Importer
+from .kicad_env import find_kicad_cli
+from .kicadcli import KicadCli
+from .library import Library
+
+Job = Callable[[], Any]
+
+
+class Session:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.entries: List[catalog.Entry] = []     # history of every library
+        self.rows: List[ArchiveRow] = []           # one per archive
+        self.changes = review.ChangeSet()
+        self.history_error = ""
+        # Called with each plan that leaves the change set (its drawings can be dropped).
+        self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
+        self._content: Dict[str, review.LibraryContent] = {}
+
+    # ================================================================ libraries
+    @property
+    def libraries(self) -> Dict[str, Library]:
+        return self.cfg.all_libraries()
+
+    def active_name(self) -> str:
+        return self.cfg.profile().name if self.cfg.configured else ""
+
+    def active_library(self) -> Optional[Library]:
+        return self.cfg.library() if self.cfg.configured else None
+
+    def switch_library(self, name: str) -> None:
+        self.cfg.active = name
+        self.cfg.save()
+
+    def kicad_cli(self) -> KicadCli:
+        return KicadCli(find_kicad_cli(self.cfg.kicad_cli))
+
+    def importer(self, name: Optional[str] = None) -> Importer:
+        return Importer(self.cfg.library(name), self.kicad_cli())
+
+    def content(self, lib: Library) -> review.LibraryContent:
+        """What the library holds (read once, until ``reload``)."""
+        if lib.name not in self._content:
+            self._content[lib.name] = review.LibraryContent.read(lib)
+        return self._content[lib.name]
+
+    def review_groups(self) -> List[review.Group]:
+        """The active library as it will be once the changes are applied."""
+        lib = self.active_library()
+        return [] if lib is None else review.build_review(lib, self.entries, self.changes,
+                                                          self.content(lib))
+
+    def reload(self) -> None:
+        """Read the histories and the libraries again. What is known of the archives of
+        this session (analysis, task in progress, pending import) is kept."""
+        self._content.clear()
+        self.history_error = ""
+        try:
+            self.entries = catalog.history_entries(self.libraries)
+        except (OSError, ValueError) as e:
+            self.entries = []
+            self.history_error = f"{ERROR_MARK}Unreadable history: {e}"
+        old = {r.key: r for r in self.rows}
+        rows = catalog.archive_rows(self.entries)
+        for r in rows:
+            prev = old.pop(r.key, None)
+            if prev is not None:
+                r.plan, r.staged, r.task, r.error, r.analysis = (
+                    prev.plan, prev.staged, prev.task, prev.error, prev.analysis)
+                r.archive_path = prev.archive_path or r.archive_path
+        for prev in old.values():                  # added in this session, not imported yet
+            if (prev.plan is not None or prev.busy or prev.error or prev.staged
+                    or (prev.archive_path and not prev.entries)):
+                prev.entries = []
+                rows.append(prev)
+        self.rows = rows
+
+    def settings_saved(self, cfg: Config) -> None:
+        """New settings: the changes waiting for a library that is gone are dropped."""
+        self.cfg = cfg
+        for name in self.changes.libraries():
+            if name not in cfg.names():
+                self.discard(name)
+        self.reload()
+
+    # ================================================================ archives
+    def add_archives(self, paths: List[Path]) -> List[Tuple[ArchiveRow, Job]]:
+        """Rows for these archives or folders, each with the job that analyses it."""
+        imp, out = self.importer(), []
+        for p in paths:
+            row = next((r for r in self.rows if r.archive_path and Path(r.archive_path) == p),
+                       None) or next((r for r in self.rows if r.key[0] == p.name.lower()), None)
+            if row is None:
+                row = ArchiveRow(archive=p.name)
+                self.rows.append(row)
+            elif row.busy:
+                continue
+            row.archive_path, row.task, row.error = str(p), catalog.ANALYZING, ""
+            out.append((row, lambda p=p: imp.analyze(p)))
+        return out
+
+    def analyzed(self, row: ArchiveRow, ok: bool, res) -> Optional[ArchiveRow]:
+        """Returns the row that shows the result (None if it was forgotten meanwhile)."""
+        current = self._current(row)
+        if current is None:
+            if ok:
+                res.cleanup()
+            return None
+        row = current
+        row.task = ""
+        if not ok:
+            row.error = f"{ERROR_MARK}{row.archive}: {res}"
+            return row
+        row.set_plan(res)
+        # Same archive as a row of the history (found once the reference is known).
+        twin = next((r for r in self.rows if r is not row and r.key == row.key), None)
+        if twin is None:
+            return row
+        twin.set_plan(row.plan)
+        twin.archive_path = row.archive_path
+        self.rows = [r for r in self.rows if r is not row]
+        return twin
+
+    def _current(self, row: ArchiveRow) -> Optional[ArchiveRow]:
+        """The row now standing for ``row``: ``reload`` builds new ones."""
+        return next((r for r in self.rows if r is row), None) or next(
+            (r for r in self.rows if r.busy and r.key == row.key), None)
+
+    def forget(self, rows: List[ArchiveRow]) -> None:
+        """Stop tracking these archives; the files stay in the libraries."""
+        libs = self.libraries
+        for r in rows:
+            for e in r.entries:
+                catalog.forget(e, libs)
+            r.discard_plan()
+            self.unstage([s for s in self.changes.imports if self._row_of(s) is r])
+        self.rows = [r for r in self.rows if all(r is not x for x in rows)]
+        self.reload()
+
+    # ================================================================ pending changes
+    def prepare(self, rows: List[ArchiveRow]) -> Tuple[List[Tuple[ArchiveRow, str, Job]], List[str]]:
+        """Jobs (row, library, job) preparing the import of ``rows`` into the active
+        library, and what to tell the user about the rows left out."""
+        name, libs, imp = self.active_name(), self.libraries, self.importer()
+        jobs, notes = [], []
+        for row in rows:
+            if row.busy or row.error or not row.available:
+                continue
+            if name in row.staged:
+                notes.append(f"{row.reference or row.archive} is already waiting in the review.")
+                continue
+            plan, row.plan = row.plan, None        # the pending import takes the analysis over
+            row.task = catalog.PREPARING
+
+            def job(plan=plan, row=row):
+                if plan is None:
+                    return catalog.plan_for(row, imp, libs)
+                imp.check_conflicts(plan)          # the active library may have changed
+                return plan
+
+            jobs.append((row, name, job))
+        return jobs, notes
+
+    def prepared(self, row: ArchiveRow, library: str, ok: bool, res) -> str:
+        """Returns the error to show, if any."""
+        current = self._current(row)
+        if current is not None:
+            current.task = ""
+        if not ok:
+            error = f"{ERROR_MARK}{row.reference or row.archive}: {res}"
+            if current is not None:
+                current.error = error
+            return error
+        if current is None or library not in self.cfg.names():
+            res.cleanup()
+            return ""
+        self.changes.stage(review.StagedImport(library, res, current.archive))
+        current.staged.append(library)
+        current.reference = current.reference or res.reference
+        return ""
+
+    def preparing(self) -> int:
+        return sum(1 for r in self.rows if r.task == catalog.PREPARING)
+
+    def _row_of(self, staged: review.StagedImport) -> Optional[ArchiveRow]:
+        return next((r for r in self.rows if r.archive == staged.archive
+                     and staged.library in r.staged
+                     and (not r.reference or r.reference == staged.reference)), None)
+
+    def unstage(self, staged: List[review.StagedImport]) -> None:
+        for s in staged:
+            row = self._row_of(s)
+            if row is not None:
+                row.staged.remove(s.library)
+            self.on_plan_dropped(s.plan)
+            self.changes.unstage(s)
+
+    def discard(self, library: str) -> None:
+        """Drop every pending change of a library."""
+        self.unstage(self.changes.imports_for(library))
+        self.changes.clear(library)
+        for r in self.rows:
+            if library in r.staged:
+                r.staged.remove(library)
+
+    def apply_job(self) -> Job:
+        """Job writing the pending changes of the active library."""
+        name = self.active_name()
+        lib, imp = self.cfg.library(name), self.importer(name)
+        staged = list(self.changes.imports_for(name))
+        removals = dict(self.changes.removals.get(name, {}))
+        return lambda: review.apply_changes(lib, imp, staged, removals)
+
+    def applied(self, report: review.ApplyReport) -> None:
+        self.changes.removals.pop(report.library, None)
+        for s in report.applied:
+            row = self._row_of(s)
+            if row is not None:
+                row.analysis = ""
+        self.unstage(report.applied)
+        self.reload()
+
+    def close(self) -> None:
+        for r in self.rows:
+            r.discard_plan()
+        self.changes.discard_all()
