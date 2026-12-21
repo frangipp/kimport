@@ -23,7 +23,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import List, Optional
 
-from . import __version__, catalog, review
+from . import __version__, catalog, review, standardize
 from .archive import ArchiveError
 from .config import Config
 from .importer import POLICIES, Importer, ImportPlan
@@ -142,13 +142,23 @@ def _apply(imp: Importer, plan: ImportPlan, policy: str) -> bool:
     return not report.errors
 
 
-def _import_one(imp: Importer, archive: Path, policy: str, dry_run: bool) -> bool:
+def _import_one(imp: Importer, archive: Path, policy: str, dry_run: bool,
+                standard: bool = False) -> bool:
     try:
         plan = imp.analyze(archive)
     except (ArchiveError, OSError) as e:
         print(f"{archive.name}: {e}", file=sys.stderr)
         return False
     try:
+        if standard:
+            state = standardize.standardize(plan, imp.lib.profile.standardize)
+            imp.check_conflicts(plan)
+            for f in state.fixes:
+                print(f"  {'[x]' if f.applied else '[ ]'} {f.item}: "
+                      f"{standardize.BY_ID[f.rule].label}: {f.text}"
+                      + (f" ({f.note})" if f.note else ""))
+            for note in state.notes:
+                print(f"  {note}")
         print(plan.summary())
         if dry_run:
             print("(dry run: nothing was written)\n")
@@ -162,7 +172,8 @@ def _import_one(imp: Importer, archive: Path, policy: str, dry_run: bool) -> boo
 
 def cmd_import(args, cfg: Config) -> int:
     imp = _importer(cfg, args.lib)
-    ok = all([_import_one(imp, Path(a), args.policy or cfg.policy, args.dry_run)
+    ok = all([_import_one(imp, Path(a), args.policy or cfg.policy, args.dry_run,
+                          args.standardize)
               for a in args.archives])
     return 0 if ok else 1
 
@@ -278,6 +289,8 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--lib", help="target library (default: active)")
     i.add_argument("--policy", choices=POLICIES)
     i.add_argument("--dry-run", action="store_true", help="dry run, write nothing")
+    i.add_argument("--standardize", action="store_true",
+                   help="apply the sure fixes of the Standardize step")
     i.set_defaults(func=cmd_import)
 
     ls = sub.add_parser("list", help="imported components, by library")

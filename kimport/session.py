@@ -5,16 +5,16 @@ here: a method returns the *job* to run in the background, and the matching ``â€
 receives its result (``ok``, then the result or the exception), in the UI thread::
 
     add_archives -> jobs -> analyzed        an archive becomes a row of the Import step
-    prepare      -> jobs -> prepared        a row becomes a pending import
+    prepare      -> jobs -> prepared        a row becomes a pending import, standardized
     apply_job    -> job  -> applied         the pending changes are written
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-from . import catalog, review
+from . import catalog, review, standardize
 from .catalog import ERROR_MARK, ArchiveRow
 from .config import Config
 from .importer import ImportPlan, Importer
@@ -35,6 +35,7 @@ class Session:
         # Called with each plan that leaves the change set (its drawings can be dropped).
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
         self._content: Dict[str, review.LibraryContent] = {}
+        self._stale: Set[int] = set()    # pending imports whose conflicts must be checked
 
     # ================================================================ libraries
     @property
@@ -66,6 +67,7 @@ class Session:
     def review_groups(self) -> List[review.Group]:
         """The active library as it will be once the changes are applied."""
         lib = self.active_library()
+        self._check_stale()
         return [] if lib is None else review.build_review(lib, self.entries, self.changes,
                                                           self.content(lib))
 
@@ -161,6 +163,7 @@ class Session:
         """Jobs (row, library, job) preparing the import of ``rows`` into the active
         library, and what to tell the user about the rows left out."""
         name, libs, imp = self.active_name(), self.libraries, self.importer()
+        options = dict(self.cfg.profile().standardize)
         jobs, notes = [], []
         for row in rows:
             if row.busy or row.error or not row.available:
@@ -173,8 +176,13 @@ class Session:
 
             def job(plan=plan, row=row):
                 if plan is None:
-                    return catalog.plan_for(row, imp, libs)
-                imp.check_conflicts(plan)          # the active library may have changed
+                    plan = catalog.plan_for(row, imp, libs)
+                try:
+                    standardize.standardize(plan, options)
+                    imp.check_conflicts(plan)      # the active library may have changed
+                except Exception:
+                    plan.cleanup()
+                    raise
                 return plan
 
             jobs.append((row, name, job))
@@ -193,10 +201,48 @@ class Session:
         if current is None or library not in self.cfg.names():
             res.cleanup()
             return ""
-        self.changes.stage(review.StagedImport(library, res, current.archive))
+        staged = review.StagedImport(library, res, current.archive)
+        self.changes.stage(staged)
+        self._standardize([staged])                # the rules may have changed meanwhile
         current.staged.append(library)
         current.reference = current.reference or res.reference
         return ""
+
+    # ================================================================ standardization
+    def staged(self) -> List[review.StagedImport]:
+        """Imports waiting for the active library."""
+        return self.changes.imports_for(self.active_name()) if self.cfg.configured else []
+
+    def rules(self) -> Dict[str, bool]:
+        """Which rules are on for the active library."""
+        options = self.cfg.profile().standardize if self.cfg.configured else {}
+        return {r.id: standardize.rule_on(options, r.id) for r in standardize.RULES}
+
+    def set_rule(self, rule: str, on: bool) -> None:
+        """Switch a rule of the active library, for its pending imports and the next ones."""
+        self.cfg.profile().standardize[rule] = on
+        self.cfg.save()
+        self._standardize(self.staged())
+
+    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool) -> None:
+        """Apply or leave out one fix of a pending import."""
+        staged.plan.standard.choices[fix.key] = on
+        self._standardize([staged])
+
+    def _standardize(self, staged: List[review.StagedImport]) -> None:
+        for s in staged:
+            profile = self.cfg.profile(s.library)
+            if profile is not None:
+                standardize.standardize(s.plan, profile.standardize)
+                self._stale.add(s.id)
+
+    def _check_stale(self) -> None:
+        """Compare with the library again the imports changed since the last time. Not at each
+        tick in the Standardize step: this reads the library."""
+        for s in self.staged():
+            if s.id in self._stale:
+                self.importer().check_conflicts(s.plan)
+                self._stale.discard(s.id)
 
     def preparing(self) -> int:
         return sum(1 for r in self.rows if r.task == catalog.PREPARING)

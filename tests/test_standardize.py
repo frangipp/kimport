@@ -1,0 +1,303 @@
+"""The Standardize step: rules on symbols and footprints, 3D model placement."""
+
+import copy
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import fixtures as fx  # noqa: E402
+from kimport import geometry as geo  # noqa: E402
+from kimport import kicad_items as ki  # noqa: E402
+from kimport import standardize as st  # noqa: E402
+from kimport.importer import FootprintItem, ImportPlan, SymbolItem  # noqa: E402
+from kimport.placement import Placement, check  # noqa: E402
+from kimport.sexpr import dumps, find, find_all, parse  # noqa: E402
+from kimport.sources import SourceInfo  # noqa: E402
+from kimport.step_model import StepError, apply, read_solids  # noqa: E402
+
+
+def _prop(name, value):
+    return f'(property "{name}" "{value}" (at 5 -300 0) (effects (font (size 1.27 1.27)) (hide yes)))'
+
+
+def _symbol(name="PART_1", extra="", **changes):
+    text = fx.sym(name, "FP", extra_props=extra)
+    for old, new in changes.get("replace", ()):
+        assert old in text
+        text = text.replace(old, new)
+    (node,) = ki.top_symbols(parse(text))
+    return node
+
+
+def _plan(symbols=(), footprints=()):
+    plan = ImportPlan(Path("a.zip"), "PART", SourceInfo())
+    plan.symbols = [SymbolItem(ki.symbol_name(n), n, footprint="FP") for n in symbols]
+    plan.footprints = [FootprintItem(ki.footprint_name(n), n) for n in footprints]
+    return plan
+
+
+def _fixes(plan, options=None):
+    return {f.rule: f for f in st.standardize(plan, options or {}).fixes}
+
+
+# --------------------------------------------------------------- symbols
+def test_symbol_takes_the_part_number_and_loses_the_other_fields():
+    plan = _plan([_symbol("PART_1", _prop("MPN", "PART-1") + _prop("Height", "0.8")
+                          + _prop("DESCRIPTION", "A part") + _prop("Mouser Part Number", "595"))])
+    _fixes(plan)
+    (s,) = plan.symbols
+    assert s.name == "PART-1" and ki.symbol_name(s.node) == "PART-1"
+    assert [str(u[1]) for u in find_all(s.node, "symbol")] == ["PART-1_0_1", "PART-1_1_1"]
+    props = ki.properties(s.node)
+    assert set(props) == {"Reference", "Value", "Footprint", "Datasheet", "Description"}
+    assert props["Value"] == "PART-1" and props["Description"] == "A part"
+
+
+def test_order_references_are_kept_on_request_with_uniform_names():
+    extra = (_prop("Manufacturer_Name", "TI") + _prop("Manufacturer_Part_Number", "PART_1")
+             + _prop("Mouser Part Number", "595-X") + _prop("Mouser Price/Stock", "https://x")
+             + _prop("Arrow Part Number", ""))
+    plan = _plan([_symbol(extra=extra)])
+    _fixes(plan, {st.KEEP_REFERENCES: True})
+    props = ki.properties(plan.symbols[0].node)
+    assert (props["Manufacturer"], props["MPN"], props["Mouser Part Number"]) == (
+        "TI", "PART_1", "595-X")
+    assert not {"Mouser Price/Stock", "Arrow Part Number", "Manufacturer_Name"} & set(props)
+
+
+def test_simulation_fields_are_kept():
+    plan = _plan([_symbol(extra=_prop("Sim.Device", "SPICE"))])
+    _fixes(plan)
+    assert ki.get_property(plan.symbols[0].node, "Sim.Device") == "SPICE"
+
+
+def test_a_very_different_part_number_waits_for_the_user():
+    plan = _plan([_symbol("OPAMP", _prop("MPN", "LM358"))])
+    fix = _fixes(plan)["name"]
+    assert not fix.sure and not fix.applied and plan.symbols[0].name == "OPAMP"
+    plan.standard.choices[fix.key] = True
+    assert _fixes(plan)["name"].applied and plan.symbols[0].name == "LM358"
+
+
+def test_derived_symbols_follow_the_new_name_of_their_parent():
+    child = parse('(symbol "PART_1B" (extends "PART_1") (property "Reference" "U" (at 0 0 0)) '
+                  '(property "Value" "PART_1B" (at 0 0 0)))')
+    plan = _plan([_symbol("PART_1", _prop("MPN", "PART-1")), child])
+    _fixes(plan)
+    assert ki.symbol_extends(plan.symbols[1].node) == "PART-1"
+
+
+@pytest.mark.parametrize("old,new,sure", [("IC", "U", True), ("P", "J", True), ("X", "Y", False)])
+def test_reference_prefix(old, new, sure):
+    plan = _plan([_symbol(replace=[('"Reference" "U"', f'"Reference" "{old}"')])])
+    fix = _fixes(plan)["prefix"]
+    assert fix.applied == sure and fix.text == f"{old} → {new}"
+    assert ki.get_property(plan.symbols[0].node, "Reference") == (new if sure else old)
+
+
+def test_four_lines_become_a_filled_rectangle_and_arrows_can_go():
+    line = "(polyline (pts (xy {} {}) (xy {} {})) (stroke (width 0.127)) (fill (type none)))"
+    sides = [(-5.08, 5.08, 5.08, 5.08), (5.08, 5.08, 5.08, -5.08), (5.08, -5.08, -5.08, -5.08),
+             (-5.08, -5.08, -5.08, 5.08)]
+    arrow = (-6, 2.54, -7, 3.0)
+    text = fx.sym("PART_1")
+    a, b = text.index("(rectangle"), text.index('(symbol "PART_1_1_1"')
+    text = text[:a] + "".join(line.format(*s) for s in sides + [arrow]) + ")" + text[b:]
+    plan = _plan(ki.top_symbols(parse(text)))
+    fixes = _fixes(plan)
+    unit = find_all(plan.symbols[0].node, "symbol")[0]
+    (rect,) = find_all(unit, "rectangle")
+    assert geo.shapes_box([rect]) == geo.Box(-5.08, -5.08, 5.08, 5.08)
+    assert find(find(rect, "fill"), "type")[1] == "background"
+    assert not fixes["arrows"].applied and len(find_all(unit, "polyline")) == 1
+    plan.standard.choices[fixes["arrows"].key] = True
+    _fixes(plan)
+    assert not find_all(find_all(plan.symbols[0].node, "symbol")[0], "polyline")
+
+
+# --------------------------------------------------------------- footprints
+def _old_footprint(extra=""):
+    """The way SamacSys writes a footprint, without version."""
+    return parse(f'''(module "FP" (layer F.Cu) (descr "x") (attr smd)
+      (fp_text reference IC** (at 0 0) (layer F.SilkS)
+        (effects (font (size 1.27 1.27) (thickness 0.254))))
+      (fp_text user %R (at 0 0) (layer F.Fab) (effects (font (size 1.27 1.27) (thickness 0.254))))
+      (fp_text value "FP" (at 0 0) (layer F.SilkS) hide
+        (effects (font (size 1.27 1.27) (thickness 0.254))))
+      (fp_line (start -1 -1) (end 1 -1) (layer F.Fab) (width 0.2))
+      (fp_line (start 1 1) (end -1 1) (layer F.Fab) (width 0.2))
+      (fp_line (start -1 -2) (end 1 -2) (layer F.SilkS) (width 0.2))
+      (fp_circle (center -2 -1) (end -2 -0.9) (layer F.SilkS) (width 0.2)) {extra}
+      (pad 1 smd rect (at -1.5 0 90) (size 0.6 1.0) (layers F.Cu F.Paste F.Mask))
+      (pad 2 smd rect (at 1.5 0 90) (size 0.6 1.0) (layers F.Cu F.Paste F.Mask)))''')
+
+
+def test_footprint_courtyard_lines_and_texts():
+    fp = _old_footprint('(fp_line (start -9 -9) (end 9 9) (layer F.CrtYd) (width 0.05))')
+    pads = [dumps(p) for p in find_all(fp, "pad")]
+    plan = _plan(footprints=[fp])
+    assert all(f.applied for f in _fixes(plan).values())
+    node = plan.footprints[0].node
+    assert geo.shapes_box(geo.shapes(node, "F.CrtYd")) == geo.Box(-2.25, -1.25, 2.25, 1.25)
+    assert [dumps(p) for p in find_all(node, "pad")] == pads
+    line, dot = geo.shapes(node, "F.SilkS")
+    assert find(line, "width")[1] == "0.12" and find(dot, "width")[1] == "0.2"   # a dot stays
+    texts = {(str(t[1]), str(t[2])): t for t in find_all(node, "fp_text")}
+    assert set(texts) == {("reference", "REF**"), ("value", "FP"), ("user", "${REFERENCE}")}
+    value = texts["value", "FP"]
+    assert "hide" not in value and geo.layer_of(value) == "F.Fab"
+    assert geo.numbers(find(value, "at"))[1] > 1.25 > 0 > geo.numbers(
+        find(texts["reference", "REF**"], "at"))[1]
+
+
+def test_new_footprint_format_keeps_its_shape():
+    plan = _plan(footprints=[parse(fx.fp("FP"))])
+    fixes = _fixes(plan)
+    node = plan.footprints[0].node
+    assert not fixes["courtyard"].sure             # no body on the fabrication layer
+    assert not find_all(node, "fp_text") or str(find_all(node, "fp_text")[0][1]) == "user"
+    assert len(find_all(node, "property")) == 2
+    plan.standard.choices[fixes["courtyard"].key] = True
+    _fixes(plan)
+    (rect,) = geo.shapes(plan.footprints[0].node, "F.CrtYd")
+    assert find(find(rect, "stroke"), "width")[1] == "0.05"
+
+
+def test_connectors_have_a_wider_courtyard():
+    symbol = _symbol(replace=[('"Reference" "U"', '"Reference" "J"')])
+    plan = _plan([symbol], [_old_footprint()])
+    assert "margin 0.5" in _fixes(plan)["courtyard"].text
+
+
+# --------------------------------------------------------------- the whole
+def test_nothing_left_to_fix_the_second_time():
+    plan = _plan([_symbol("PART_1", _prop("MPN", "PART-1"))], [_old_footprint()])
+    _fixes(plan)
+    again = _plan([copy.deepcopy(plan.symbols[0].node)], [copy.deepcopy(plan.footprints[0].node)])
+    assert _fixes(again) == {}
+
+
+def test_everything_can_be_undone():
+    symbol, fp = _symbol("PART_1", _prop("MPN", "PART-1")), _old_footprint()
+    before = dumps(symbol), dumps(fp)
+    plan = _plan([symbol], [fp])
+    _fixes(plan)
+    assert plan.symbols[0].name == "PART-1"
+    assert _fixes(plan, {r.id: False for r in st.RULES}) == {}
+    assert (dumps(plan.symbols[0].node), dumps(plan.footprints[0].node)) == before
+    assert plan.symbols[0].name == "PART_1"
+
+
+def test_a_rule_that_touches_a_pin_or_a_pad_is_dropped(monkeypatch):
+    def move_a_pin(sym, ctx):
+        find(st._pins(sym)[0][1], "at")[1] = "99"
+        return "moved"
+
+    def shrink_a_pad(fp, ctx):
+        find(find(fp, "pad"), "size")[1] = "0.1"
+        return "shrunk"
+
+    monkeypatch.setitem(st.SYMBOL_RULES, "body", move_a_pin)
+    monkeypatch.setitem(st.FOOTPRINT_RULES, "lines", shrink_a_pad)
+    plan = _plan([_symbol()], [_old_footprint()])
+    fixes = _fixes(plan)
+    assert "dropped" in fixes["body"].note and "dropped" in fixes["lines"].note
+    assert "99" not in dumps(plan.symbols[0].node)
+    assert find(find(plan.footprints[0].node, "pad"), "size")[1] == "0.6"
+
+
+# --------------------------------------------------------------- 3D model
+PADS = geo.pads(parse('(footprint "F" (pad "1" smd rect (at -2 -1) (size 1 0.6)) '
+                      '(pad "2" smd rect (at -2 1) (size 1 0.6)) '
+                      '(pad "3" smd rect (at 2 0) (size 1 0.6)))'))
+
+
+def _block(x1, y1, z1, x2, y2, z2):
+    return [(x, y, z) for x in (x1, x2) for y in (y1, y2) for z in (z1, z2)]
+
+
+# A body on three feet, y up as in the 3D view: matches PADS.
+PART = [_block(-1.6, -1.5, 0.1, 1.6, 1.5, 1.0), _block(-2.2, 0.8, 0, -1.6, 1.2, 0.3),
+        _block(-2.2, -1.2, 0, -1.6, -0.8, 0.3), _block(1.6, -0.2, 0, 2.2, 0.2, 0.3)]
+BODY = geo.Box(-1.6, -1.5, 1.6, 1.5)
+
+
+def test_a_well_placed_model_is_left_alone():
+    assert check(PART, PADS, BODY, Placement()).placement is None
+
+
+@pytest.mark.parametrize("wrong", [
+    Placement((0.7, -3, 1.5)), Placement(rotate=(90, 0, 0)), Placement(rotate=(0, 0, 90)),
+    Placement((1, 2, 3), (-90, 0, 180))])
+def test_a_misplaced_model_is_brought_back(wrong):
+    verdict = check(PART, PADS, BODY, wrong)
+    assert verdict.sure and verdict.best == 1.0
+    placed = [apply(verdict.placement.matrix, p) for s in PART for p in s]
+    wanted = [p for s in PART for p in s]
+    assert all(max(abs(a - b) for a, b in zip(p, q)) < 0.01 for p, q in zip(placed, wanted))
+
+
+def test_the_case_is_aligned_with_the_outline_not_the_leads():
+    long_foot = _block(1.6, -0.2, 0, 2.4, 0.2, 0.3)       # the whole part is off centre
+    verdict = check(PART[:3] + [long_foot], PADS, BODY, Placement((0, 0, 1)))
+    assert verdict.placement.offset == (0, 0, 0)
+
+
+def test_a_square_part_needs_its_mark_to_find_pin_1():
+    names = ((-2, 0), (0, 2), (2, 0), (0, -2))     # pin 1 on the left
+    pads = [geo.Pad(str(i + 1), "smd", "rect", geo.Box(x - .5, y - .5, x + .5, y + .5))
+            for i, (x, y) in enumerate(names)]
+    feet = [_block(x - .2, y - .2, 0, x + .2, y + .2, 0.2) for x, y in names]
+    solids = [_block(-1.6, -1.6, 0.1, 1.6, 1.6, 1.0)] + feet
+    lying = Placement(rotate=(90, 0, 0))
+    verdict = check(solids, pads, None, lying)
+    assert verdict.placement and not verdict.sure and "pin 1" in verdict.note
+
+
+def test_a_model_that_does_not_match_is_not_moved():
+    verdict = check([_block(0, 0, 0, 0.2, 0.2, 1)], PADS, BODY, Placement())
+    assert verdict.placement is None and "do not match" in verdict.note
+
+
+def _step(unit="SI_UNIT(.MILLI.,.METRE.)", part_first=True):
+    """One segment, in a part turned a quarter around z and moved by 10 in an assembly."""
+    reps, axes = ("#11,#12", "#20,#21") if part_first else ("#12,#11", "#21,#20")
+    return f"""ISO-10303-21;
+DATA;
+#1=CARTESIAN_POINT('',(1.,0.,0.)); #2=CARTESIAN_POINT('a;b',(2.,0.,5.E-1));
+#3=VERTEX_POINT('',#1); #4=VERTEX_POINT('',#2); #5=EDGE_CURVE('',#3,#4,#6,.T.); #6=LINE('',#1,#7);
+#8=MANIFOLD_SOLID_BREP('',#5);
+#9=(LENGTH_UNIT() NAMED_UNIT(*) {unit});
+#10=(GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNIT_ASSIGNED_CONTEXT((#9)) );
+#11=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#20,#8),#10);
+#12=SHAPE_REPRESENTATION('',(#20,#21),#10);
+#13=(REPRESENTATION_RELATIONSHIP('','',{reps})
+REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION(#14) SHAPE_REPRESENTATION_RELATIONSHIP());
+#14=ITEM_DEFINED_TRANSFORMATION('','',{axes});
+#15=CARTESIAN_POINT('',(0.,0.,0.)); #16=DIRECTION('',(0.,0.,1.)); #17=DIRECTION('',(1.,0.,0.));
+#18=CARTESIAN_POINT('',(10.,0.,0.)); #19=DIRECTION('',(0.,1.,0.));
+#20=AXIS2_PLACEMENT_3D('',#15,#16,#17); #21=AXIS2_PLACEMENT_3D('',#18,#16,#19);
+#30=PRODUCT_DEFINITION('part','',$,$); #31=PRODUCT_DEFINITION('assembly','',$,$);
+#32=PRODUCT_DEFINITION_SHAPE('','',#30); #33=PRODUCT_DEFINITION_SHAPE('','',#31);
+#34=SHAPE_DEFINITION_REPRESENTATION(#32,#11); #35=SHAPE_DEFINITION_REPRESENTATION(#33,#12);
+#36=NEXT_ASSEMBLY_USAGE_OCCURRENCE('','','',#31,#30,$); #37=PRODUCT_DEFINITION_SHAPE('','',#36);
+#38=CONTEXT_DEPENDENT_SHAPE_REPRESENTATION(#13,#37);
+ENDSEC;
+"""
+
+
+@pytest.mark.parametrize("part_first", [True, False])    # SolidWorks: the assembly first
+def test_step_assembly(tmp_path, part_first):
+    path = tmp_path / "a.step"
+    path.write_text(_step(part_first=part_first))
+    (solid,) = read_solids(path)
+    assert [tuple(round(v, 6) for v in p) for p in solid] == [(10, 1, 0), (10, 2, 0.5)]
+    path.write_text(_step("SI_UNIT($,.METRE.)"))
+    assert round(read_solids(path)[0][0][0]) == 10000
+    path.write_text("not a STEP file")
+    with pytest.raises(StepError):
+        read_solids(path)

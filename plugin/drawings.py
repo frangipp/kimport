@@ -186,16 +186,36 @@ class SvgView(wx.Panel):
         self.card = card
         self.svg: Optional[bytes] = None
         self.message = ""
+        self.request: object = None      # last drawing asked for, see MainFrame._draw
         self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
         self.SetMinSize(self.FromDIP(wx.Size(*size)))
         self.Bind(wx.EVT_PAINT, self._paint)
         self.Bind(wx.EVT_SIZE, lambda e: self.Refresh())
+        self.Bind(wx.EVT_LEFT_UP, self._enlarge)
+
+    def _enlarge(self, _) -> None:
+        """A click shows the drawing in a large window."""
+        if not self.svg or isinstance(self.GetParent(), wx.Dialog):
+            return
+        with wx.Dialog(self, title=self.caption,
+                       style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER) as dlg:
+            dlg.SetBackgroundColour(Dark.BG)
+            view = SvgView(dlg, self.caption, size=(900, 640), card=self.card)
+            view.set_svg(self.svg)
+            box = wx.BoxSizer(wx.VERTICAL)
+            box.Add(view, 1, wx.EXPAND | wx.ALL, 8)
+            dlg.SetSizerAndFit(box)
+            dlg.CentreOnParent()
+            dlg.SetEscapeId(wx.ID_CANCEL)
+            dlg.ShowModal()
 
     def set_svg(self, data: Optional[bytes], message: str = "") -> None:
         self.svg = data if data and self._bitmap(data, 16, 16) else None
         if data and not self.svg:
             message = message or "cannot display the drawing"
         self.message = message
+        self.SetToolTip("Click to enlarge" if self.svg else "")
+        self.SetCursor(wx.Cursor(wx.CURSOR_MAGNIFIER) if self.svg else wx.NullCursor)
         self.Refresh()
 
     @staticmethod

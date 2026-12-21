@@ -1,7 +1,7 @@
 """Edits KiCad symbols and footprints at the S-expression tree level.
 
-These functions only touch names, properties and 3D model paths: the geometry
-(pads, pins, graphics) is never changed.
+These functions only touch names, properties, and the path and position of 3D models: pads,
+pins and drawings are never changed here (see ``standardize.py`` for the drawings).
 """
 
 from __future__ import annotations
@@ -35,6 +35,10 @@ def new_symbol_lib(version: str = DEFAULT_SYMBOL_LIB_VERSION) -> Node:
 def lib_version(lib: Node) -> str:
     v = find(lib, "version")
     return str(v[1]) if v and len(v) > 1 else "0"
+
+
+def lib_version_at_least(version: str, wanted: int) -> bool:
+    return version.isdigit() and int(version) >= wanted
 
 
 def set_lib_version(lib: Node, version: str) -> None:
@@ -148,6 +152,19 @@ def set_model(fp: Node, path: str) -> None:
                    ["offset", ["xyz", "0", "0", "0"]],
                    ["scale", ["xyz", "1", "1", "1"]],
                    ["rotate", ["xyz", "0", "0", "0"]]])
+
+
+def place_model(fp: Node, file_name: str, offset: Iterable[float],
+                rotate: Iterable[float]) -> None:
+    """Set the position (mm) and the angles (degrees) of the first 3D model. A model is
+    added, under ``file_name``, if the footprint has none."""
+    if not footprint_models(fp):
+        set_model(fp, file_name)
+    model = footprint_models(fp)[0]
+    model[:] = [c for c in model if head(c) not in ("at", "offset", "rotate")]
+    scale = next((i for i, c in enumerate(model) if head(c) == "scale"), len(model))
+    model.insert(scale, ["offset", ["xyz", *(f"{v:g}" for v in offset)]])
+    model.append(["rotate", ["xyz", *(f"{v:g}" for v in rotate)]])
 
 
 def model_basename(model: Node) -> str:

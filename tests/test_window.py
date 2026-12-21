@@ -66,7 +66,7 @@ def test_first_start_to_applied_import(window, tmp_path):
     assert window.steps.badges[mw.IMPORT] == "1"
 
     window.import_page.on_import(None)
-    assert window.page == mw.REVIEW
+    assert window.page == mw.STANDARDIZE
     _wait(window)
     assert window.steps.badges[mw.REVIEW] == "1" and window.review_page.apply_btn.IsEnabled()
     window.review_page.shown_key = window.review_page.groups[0].key
@@ -96,7 +96,9 @@ def test_saving_keeps_the_library_chosen_in_the_band(window, tmp_path):
     assert page.save()
     window.lib_choice.SetStringSelection("One")
     window.on_switch_library(None)
+    window.set_rule("arrows", False)                      # a choice made on another page
     page.favorite.SetValue(False)                         # any change
     page.on_field()
     assert page.save()
     assert Config.load().active == "One"
+    assert Config.load().profile("One").standardize == {"arrows": False}

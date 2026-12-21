@@ -34,6 +34,9 @@ Reading an archive:
 | `archive.py` | Safe extraction, inventory of the files | Run or trust anything in an archive |
 | `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
 | `importer.py` | `Importer.analyze` builds an `ImportPlan`; `Importer.apply` writes it | Write while analysing; apply a plan with an open conflict |
+| `standardize.py` | `RULES`, and `standardize(plan, options)`: applies the convention to the items of a plan | Change a pad or a pin; write to a library |
+| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
+| `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
 
 The library:
@@ -59,7 +62,8 @@ KiCad and files:
 
 | Module | Role | Must not |
 | --- | --- | --- |
-| `kicad_items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or graphics |
+| `kicad_items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or drawings |
+| `geometry.py` | Positions and sizes of pads and drawings | Change anything |
 | `sexpr.py` | Lossless S-expression parser and writer | Interpret or round numbers |
 | `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
 | `preview.py` | Cached drawings of symbols and footprints | Write in a library |
@@ -95,12 +99,15 @@ act, and is redrawn by it. Pages do not know each other.
 4. **Link** each footprint to its 3D model (path already in the footprint, then same
    name, then the only one left) and each symbol to its footprint.
 5. **Compare** with the target library to find duplicates and conflicts.
-6. **Write** the result using the chosen conflict policy, and add it to the history.
+6. **Standardize** (always in the window, `--standardize` on the command line): each rule
+   gives a fix or nothing. The items are rebuilt from their original state at every
+   change, so any fix can be undone; then step 5 is done again.
+7. **Write** the result using the chosen conflict policy, and add it to the history.
 
-Steps 1 to 5 produce an `ImportPlan` and leave the library untouched. In the window,
+Steps 1 to 6 produce an `ImportPlan` and leave the library untouched. In the window,
 the plan then waits in a `ChangeSet` (`review.py`) with the removals the user marked;
 the Review step shows the library as it will be, and the user chooses what to do with
-each conflict. Step 6 applies everything at once: removals first, then imports, each
+each conflict. Step 7 applies everything at once: removals first, then imports, each
 item in conflict following its own choice. Copying a component between libraries builds
 the same kind of plan from an existing library.
 
@@ -108,6 +115,8 @@ the same kind of plan from an existing library.
 
 - **Lossless files.** Numbers stay as text, and unknown elements are kept, so KiCad data
   that kimport does not know about survives a rewrite.
+- **Pads and pins are checked, not trusted to the rules.** They are compared after each
+  fix, and a fix that changed one is dropped.
 - **Untrusted archives.** Paths leaving the target folder, oversized archives and
   suspicious compression ratios are refused. Nothing in an archive is executed.
 - **Safe writes.** Files are written to a temporary file, then renamed, after a backup.

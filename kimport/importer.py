@@ -17,7 +17,7 @@ import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from . import kicad_items as ki
 from .archive import ArchiveError, Inventory, extract_zip, inventory
@@ -60,6 +60,7 @@ class ImportPlan:
     converted: bool = False
     sha256: Optional[str] = None
     from_library: Optional[str] = None    # copied from this library
+    standard: Any = None                  # standardize.State, once standardized
     _tmp: Optional[tempfile.TemporaryDirectory] = None
 
     @property

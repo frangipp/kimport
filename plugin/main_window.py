@@ -5,7 +5,7 @@ can be opened at any time:
 
 1. Libraries: the project and the libraries (``libraries_page``);
 2. Import: archives and component folders (``import_page``);
-3. Standardize: place kept for a later version (``standardize_page``);
+3. Standardize: the pending imports made to follow the standard (``standardize_page``);
 4. Review: what will change in the active library, then "Apply" (``review_page``).
 
 What is shown lives in ``kimport.session.Session``, which knows nothing of the window. The
@@ -22,7 +22,8 @@ from typing import List
 
 import wx
 
-from kimport import __version__, catalog, review
+from kimport import __version__, catalog, placement, review, standardize
+from kimport import geometry as geo
 from kimport.catalog import ERROR_MARK, ArchiveRow
 from kimport.config import Config
 from kimport.kicad_env import kicad_pid, process_alive
@@ -62,7 +63,6 @@ class MainFrame(wx.Frame):
         v = wx.BoxSizer(wx.VERTICAL)
         top = wx.BoxSizer(wx.HORIZONTAL)
         self.steps = StepBar(panel, STEPS, self.go)
-        self.steps.muted[STANDARDIZE] = True
         top.Add(self.steps, 1, wx.EXPAND | wx.RIGHT, 12)
         top.Add(wx.StaticText(panel, label="Active library:"), 0,
                 wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
@@ -81,7 +81,8 @@ class MainFrame(wx.Frame):
                                             on_next=lambda: self.go(IMPORT))
         self.import_page = ImportPage(self.book, self.session, self,
                                       on_next=lambda: self.go(STANDARDIZE))
-        self.standardize_page = StandardizePage(self.book, on_next=lambda: self.go(REVIEW))
+        self.standardize_page = StandardizePage(self.book, self.session, self,
+                                                on_next=lambda: self.go(REVIEW))
         self.review_page = ReviewPage(self.book, self.session, self)
         for page in (self.libraries_page, self.import_page, self.standardize_page,
                      self.review_page):
@@ -141,7 +142,8 @@ class MainFrame(wx.Frame):
         self.changes_updated()
 
     def changes_updated(self) -> None:
-        """The pending changes are not the same any more: redraw the review."""
+        """The pending changes are not the same any more: redraw what shows them."""
+        self.standardize_page.refresh()
         self.review_page.refresh()
         self._update_steps()
 
@@ -176,8 +178,10 @@ class MainFrame(wx.Frame):
         self.page = index
         self.book.ChangeSelection(index)
         self.steps.select(index)
-        if index == REVIEW:
-            self.review_page.refresh()
+        if index == STANDARDIZE:
+            self.standardize_page.refresh()
+        elif index == REVIEW:                 # the fixes may have changed the items
+            self.changes_updated()
 
     # ================================================================ step 1: settings
     def on_settings_saved(self, msg: str, tables_changed: bool) -> None:
@@ -233,20 +237,19 @@ class MainFrame(wx.Frame):
 
     def stage(self, rows: List[ArchiveRow]) -> None:
         """Prepare the import of ``rows`` into the active library, then open the
-        review. Nothing is written."""
+        Standardize step. Nothing is written."""
         jobs, notes = self.session.prepare(rows)
         for row, library, job in jobs:
             self.worker.submit(job, lambda ok, res, r=row, n=library: self._prepared(r, n, ok, res))
-        if notes:
-            self.review_page.say("\n".join(notes))
+        self.standardize_page.say("\n".join(notes))
         self.import_page.refresh()
-        self.go(REVIEW)
+        self.go(STANDARDIZE)
         self.changes_updated()
 
     def _prepared(self, row: ArchiveRow, library: str, ok: bool, res) -> None:
         error = self.session.prepared(row, library, ok, res)
         if error:
-            self.review_page.say(error)
+            self.standardize_page.say(error)
         self.refresh()
 
     def forget_rows(self, rows: List[ArchiveRow]) -> None:
@@ -277,28 +280,60 @@ class MainFrame(wx.Frame):
                 self.add_archives(new)
                 self.RequestUserAttention()
 
-    # ================================================================ step 4: review
-    def request_preview(self, group: review.Group, part: review.Part, view) -> None:
-        """Draw ``part`` in the background, then show it in ``view`` (an SvgView)."""
-        if not self.previewer.available:
-            view.set_svg(None, "kicad-cli needed")
-            return
-        view.set_svg(None, "…")
-        lib = self.session.active_library()
-        plan = group.staged.plan if group.staged else None
+    # ================================================================ step 3: standardize
+    def set_rule(self, rule: str, on: bool) -> None:
+        self.session.set_rule(rule, on)
+        self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
+        self.standardize_page.refresh()
+
+    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool) -> None:
+        self.session.set_fix(staged, fix, on)
+        # Later: the box that was clicked is about to be replaced.
+        wx.CallAfter(self.standardize_page.refresh)
+
+    def draw_item(self, plan, kind: str, item, original: bool, view) -> None:
+        """Draw a symbol or footprint of a pending import, before or after its fixes."""
+        name = standardize.original(plan, item)[0] if original else item.name
+        self._draw(view, lambda: self.previewer.staged_item(plan, kind, name, original))
+
+    def draw_model(self, plan, item, original: bool, view) -> None:
+        """Draw the 3D model of a pending footprint over its pads."""
+        node = standardize.original(plan, item)[1] if original else item.node
 
         def job():
-            if plan is not None:
-                return self.previewer.staged_item(plan, part.kind, part.name)
-            return self.previewer.library_item(lib, part.kind, part.name)
+            solids, place = standardize.model_shape(plan, item), standardize.model_placement(node)
+            return placement.top_view(solids, geo.pads(node), place) if solids and place else None
+
+        self._draw(view, job, needs_cli=False)
+
+    def _draw(self, view, job, needs_cli: bool = True) -> None:
+        """Run ``job`` in the background, then show the drawing it returns in ``view`` (an
+        SvgView). Only the last drawing asked for a view is shown."""
+        view.request = request = object()
+        if needs_cli and not self.previewer.available:
+            view.set_svg(None, "kicad-cli needed")
+            return
+        if view.svg is None:
+            view.set_svg(None, "…")
 
         def done(ok, res):
             try:
-                view.set_svg(res if ok else None, "" if ok else "no preview")
+                if view.request is request:
+                    view.set_svg(res if ok else None, "" if ok and res else "no preview")
             except RuntimeError:  # the panel was rebuilt in the meantime
                 pass
 
         self.preview_worker.submit(job, done)
+
+    # ================================================================ step 4: review
+    def request_preview(self, group: review.Group, part: review.Part, view) -> None:
+        """Draw ``part`` in the background, then show it in ``view`` (an SvgView)."""
+        lib = self.session.active_library()
+        plan = group.staged.plan if group.staged else None
+        if plan is not None:
+            self._draw(view, lambda: self.previewer.staged_item(plan, part.kind, part.name))
+        else:
+            self._draw(view, lambda: self.previewer.library_item(lib, part.kind, part.name))
 
     def unstage(self, staged: List[review.StagedImport]) -> None:
         self.session.unstage(staged)

@@ -109,3 +109,32 @@ def test_deleted_library_loses_its_pending_changes(session, tmp_path):
     cfg.set_profile(session.cfg.profile("B"))
     session.settings_saved(cfg)
     assert session.changes.count() == 0 and session.rows[0].staged == []
+
+
+def test_standardize_step(session, tmp_path):
+    row = _add(session, fx.samacsys(tmp_path))
+    _stage(session, row)
+    (staged,) = session.staged()
+    (symbol,) = staged.plan.symbols
+    assert "Manufacturer_Name" not in str(symbol.node)
+    session.set_rule("keep_references", True)             # saved, applied at once
+    assert "Texas Instruments" in str(symbol.node)
+    assert Config.load().profile("A").standardize == {"keep_references": True}
+    session.set_rule("fields", False)
+    assert "Manufacturer_Name" in str(symbol.node)
+    session.set_rule("fields", True)
+    fix = next(f for f in staged.plan.standard.fixes if f.rule == "fields")
+    session.set_fix(staged, fix, False)
+    assert "Manufacturer_Name" in str(symbol.node)
+    session.applied(session.apply_job()())
+    assert "Manufacturer_Name" in session.libraries["A"].sym_file.read_text()
+
+
+def test_conflict_with_the_standardized_item(session, tmp_path):
+    archive = fx.samacsys(tmp_path)
+    _stage(session, _add(session, archive))
+    session.applied(session.apply_job()())
+    _stage(session, _add(session, archive))               # the same again: identical
+    assert not review.unresolved(session.review_groups())
+    session.set_rule("fields", False)                     # now it differs from the library
+    assert review.unresolved(session.review_groups()) == 1

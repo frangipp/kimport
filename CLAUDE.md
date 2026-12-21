@@ -13,7 +13,8 @@ the user's libraries. Core in `kimport/`, window in `plugin/`. Overview:
 - No import logic in the window or the command line: both go through
   `review.apply_changes`.
 - Pages of the window read `Session` and call the window; they never touch each other.
-- Never change pads, pins or graphics. Keep unknown elements of KiCad files.
+- Never change pads or pins. Only `standardize.py` changes drawings and texts. Keep unknown
+  elements of KiCad files.
 - Nothing is written to a library before "Apply". Back up before changing a file, write
   with `files.atomic_write`.
 - Every bug fix comes with a test. Code, comments, texts and docs are in simple English.
@@ -44,7 +45,10 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Libraries page, moving or deleting a library | `plugin/libraries_page.py`, `kimport/settings.py`, `library.py`, `profile.py` | `test_settings.py` |
 | Settings file | `kimport/config.py` | `test_config.py` |
 | Library tables, favourites | `kimport/kicad_tables.py`, `library.py` | `test_kimport.py` |
-| Symbol and footprint contents (Standardize) | `kimport/kicad_items.py`, `sexpr.py`, `plugin/standardize_page.py` | `test_kimport.py` |
+| Standardize: rules | `kimport/standardize.py`, `geometry.py`, `kicad_items.py` | `test_standardize.py` |
+| Standardize: 3D model position | `kimport/placement.py`, `step_model.py` | `test_standardize.py` |
+| Standardize page | `plugin/standardize_page.py`, `kimport/session.py` | `test_session.py`, `test_window.py` |
+| Symbol and footprint contents | `kimport/kicad_items.py`, `sexpr.py` | `test_kimport.py` |
 | Conversions and drawings by KiCad | `kimport/kicadcli.py`, `preview.py`, `plugin/drawings.py` | `test_kicadcli.py` |
 | Button, start from KiCad, open project | `tools/install_plugin.py`, `plugin/plugin.json`, `plugin/kimport_action.py`, `kimport/kicad_api.py`, `kicad_env.py` | `test_kicad_plugin.py` |
 | Look of the window | `plugin/theme.py`, `widgets.py`, `drawings.py` | `test_window.py` |

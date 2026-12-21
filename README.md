@@ -17,8 +17,12 @@ library in KiCad.
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project
   tables or the global ones.
-- **One window, four steps**: libraries, import, standardize (coming), review. The
+- **One window, four steps**: libraries, import, standardize, review. The
   band at the top follows that order, and every step can be opened at any time.
+- **Standardization**: symbols and footprints follow the
+  [KiCad Library Convention](https://klc.kicad.org/) (fields, texts, line widths,
+  courtyard), and a misplaced 3D model is laid on its pads. Every fix is shown before
+  and after, and can be left out.
 - **Review before writing**: imports and removals wait in the Review step, where the
   whole library is shown as a tree (symbols, footprints, 3D models) with what will
   change, a small drawing of the selected part, and a filter. Nothing is written
@@ -29,7 +33,7 @@ library in KiCad.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
-Pads, pins and graphics are never modified.
+Pads and pins are never modified.
 
 ## Compatibility
 
@@ -42,12 +46,13 @@ Pads, pins and graphics are never modified.
 
 ## Status
 
-Version 0.5.1, under development.
+Version 0.6.0, under development.
 
 | Step | State |
 | --- | --- |
 | Archive import, library management, KiCad integration | Working |
-| Footprint and symbol normalisation (KLC style) | Planned |
+| Standardize: fields, texts, line widths, courtyard, 3D model position | Working |
+| Standardize: silkscreen, pin 1 mark, pins on the grid, KiCad symbols for simple parts | Planned |
 | Component search by part number | Planned |
 | Packaging for the KiCad Plugin and Content Manager | Planned |
 
@@ -56,6 +61,7 @@ Current limits:
 - Reopen the project in KiCad to see a newly created library.
 - In KiCad 10 the button only appears in the PCB editor.
 - If an archive offers several footprints for one symbol, you choose the link yourself.
+- The position of a 3D model is only checked for surface-mount parts.
 - VRML (`.wrl`) models are not imported, only STEP.
 - Provider detection still has to be confirmed on a larger set of real archives.
 

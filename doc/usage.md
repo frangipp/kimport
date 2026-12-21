@@ -13,10 +13,13 @@ step. Each step has its own log under its buttons.
 2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
-   selected**: kimport prepares them and opens the Review step. **Forget selected**
+   selected**: kimport prepares them and opens the Standardize step. **Forget selected**
    removes rows from the list (the files stay in the libraries). The field to search a
    part by its reference is a placeholder for a later version.
-3. **Standardize**: placeholder for a later version.
+3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
+   a fix to leave that point as it came. The fixes in yellow are not sure: check them,
+   then tick them. The rules on the left are those of the active library, and are kept
+   for the next imports. Click a drawing to enlarge it. See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
    - Components are grouped: symbol, footprint, 3D model. A small hollow circle marks
      the ones added outside kimport; the kimport icon marks the imported ones; a blue
@@ -32,6 +35,27 @@ step. Each step has its own log under its buttons.
      symbol, footprint or 3D model to keep. A 3D model still used by a footprint is
      kept, and so is a symbol from which another one is derived.
    - **Apply** writes everything. It is greyed out while a conflict has no choice.
+
+## Standardization
+
+The values are those of the [KiCad Library Convention](https://klc.kicad.org/). Pads, and
+the number, name, type and position of the pins, are never changed.
+
+| Rule | What it does |
+| --- | --- |
+| Name and value | The symbol takes the manufacturer's part number as its name and value |
+| Fields | Keeps only the standard fields. An empty description or datasheet is filled in from the others |
+| Keep the order references | Keeps the manufacturer, its part number and the distributor part numbers, under uniform names. Off by default |
+| Reference prefix | `IC` becomes `U`, `P` becomes `J`… |
+| Text size and position | 1.27 mm, reference and value above the body |
+| Body | Outline of 0.254 mm, background colour |
+| Arrows over the pins | Removes the arrows Ultra Librarian draws on the pins. Never ticked for you |
+| Courtyard | Rectangle around the pads and the body. Margin: 0.25 mm, or 0.5 mm for a connector or a crystal, 1 mm for a BGA, 0.15 mm for a very small part |
+| Line widths | Silkscreen 0.12 mm, fabrication layer 0.10 mm, courtyard 0.05 mm |
+| Texts | Reference above the part, value under it, copy of the reference on the fabrication layer |
+| 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong |
+
+A component already in the library is not changed, unless you import it again.
 
 ## Command line
 
@@ -55,6 +79,7 @@ python -m kimport import LIB_TPS62130RGTR.zip
 | `relink [--all]` | Recompute the 3D paths, e.g. after moving the project |
 | `watch` | Watch the Downloads folder and import new archives |
 
+`import --standardize` applies the sure fixes of the Standardize step.
 `python -m kimport COMMAND --help` lists the options of a command. `import` and
 `watch` accept `--dry-run`.
 

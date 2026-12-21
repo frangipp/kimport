@@ -217,7 +217,8 @@ class LibrariesPage(wx.Panel):
 
     def _read(self) -> LibraryProfile:
         """Profile as typed in the fields."""
-        return LibraryProfile(
+        return replace(
+            self._profile(),              # keeps what this page does not show
             name=self.fields["name"].GetValue().strip(),
             root=self.root.GetPath().strip(),
             **{k: self.fields[k].GetValue().strip() or DEFAULT_LAYOUT[k] for k in DEFAULT_LAYOUT},

@@ -3,7 +3,7 @@
 One row per archive (or component folder), with the libraries that hold it.
 Archives are dropped on the dashed area or on the list, or chosen by clicking
 the dashed area. "Import selected" stages the selected rows for the active
-library and opens the review, where nothing is written before "Apply".
+library and opens the Standardize step. Nothing is written before "Apply" in the Review step.
 
 The page reads the session and calls the window for every action (add_archives,
 stage, forget_rows, set_watching).
