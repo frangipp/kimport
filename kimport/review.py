@@ -37,7 +37,7 @@ IDENTICAL = "identical"  # already in the library, identical: nothing to write
 CONFLICT = "conflict"    # differs from the existing item: a choice is needed
 REMOVE = "remove"        # removed from the library
 REPLACED = "replaced"    # existing item that a staged import will overwrite
-IN_USE = "in use"        # 3D model marked for removal but kept: a footprint still uses it
+IN_USE = "in use"        # marked for removal but kept: another part still needs it
 
 CHANGES = (ADD, REPLACE, RENAME, CONFLICT, REMOVE, REPLACED)  # something will be written
 KINDS = ("symbol", "footprint", "model")
@@ -187,6 +187,7 @@ class LibraryContent:
     symbols: Dict[str, Optional[str]] = field(default_factory=dict)   # symbol -> linked footprint
     footprints: Dict[str, List[str]] = field(default_factory=dict)    # footprint -> 3D file names
     models: List[str] = field(default_factory=list)
+    extends: Dict[str, Optional[str]] = field(default_factory=dict)   # symbol -> parent symbol
 
     @classmethod
     def read(cls, lib: Library) -> "LibraryContent":
@@ -196,6 +197,7 @@ class LibraryContent:
                 link = ki.get_property(s, "Footprint") or ""
                 nick, _, fp = link.rpartition(":")
                 out.symbols[ki.symbol_name(s)] = fp if fp and nick in ("", lib.name) else None
+                out.extends[ki.symbol_name(s)] = ki.symbol_extends(s)
         if lib.fp_dir.is_dir():
             for p in sorted(lib.fp_dir.glob("*.kicad_mod")):
                 try:
@@ -220,11 +222,13 @@ def build_review(lib: Library, entries: Iterable[Entry], changes: ChangeSet,
     or added by hand)."""
     content = content or LibraryContent.read(lib)
     groups = _existing_groups(lib, entries, content)
-    removed_fps = set()
+    removed_fps, removed_syms = set(), set()
     for g in groups:
         marked = changes.marked(lib.name, g.key)
         if marked:
             removed_fps.update(marked.footprints)
+            removed_syms.update(marked.symbols)
+    parents = ki.needed_parents(content.extends, removed_syms)
     for g in groups:
         marked = changes.marked(lib.name, g.key)
         if not marked:
@@ -233,7 +237,9 @@ def build_review(lib: Library, entries: Iterable[Entry], changes: ChangeSet,
             if p.name not in getattr(marked, p.kind + "s"):
                 continue
             p.change = REMOVE
-            if p.kind == "model":
+            if p.kind == "symbol" and p.name in parents:
+                p.change, p.note = IN_USE, "kept: parent of " + ", ".join(parents[p.name])
+            elif p.kind == "model":
                 users = [fp for fp, models in content.footprints.items()
                          if fp not in removed_fps and p.name.lower() in map(str.lower, models)]
                 if users:

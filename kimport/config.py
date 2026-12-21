@@ -9,12 +9,14 @@ from __future__ import annotations
 import json
 import os
 import platform
-from dataclasses import asdict, dataclass, field
+import shutil
+from dataclasses import asdict, dataclass, field, fields
+from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import ClassVar, Dict, List, Optional
 
 from .kicad_env import downloads_dir
-from .library import Library, LibraryProfile
+from .library import Library, LibraryProfile, _atomic_write, clean_library_name
 
 
 def config_path() -> Path:
@@ -39,11 +41,13 @@ class Config:
     kicad_cli: Optional[str] = None         # explicit path if not found automatically
     watch_dirs: List[str] = field(default_factory=lambda: [str(downloads_dir())])
     watch_pattern: str = "*.zip"
+    # What went wrong when the settings were read (to show to the user, not saved).
+    problem: ClassVar[str] = ""
 
     # ----------------------------------------------------------- libraries
     def profile(self, name: Optional[str] = None) -> Optional[LibraryProfile]:
         """Named profile, or the active one (the first if ``active`` is unknown)."""
-        name = name or self.active
+        name = clean_library_name(name) if name else self.active
         for p in self.libraries:
             if p.name == name:
                 return p
@@ -90,26 +94,64 @@ class Config:
             data["libraries"] = [{"name": data.get("library_name") or "MaLib",
                                   "root": data["library_root"]}] if data["library_root"] else []
             data["active"] = data.get("library_name") or "MaLib"
-        known = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
-        fields = LibraryProfile.__dataclass_fields__
-        known["libraries"] = [LibraryProfile(**{k: v for k, v in p.items() if k in fields})
+        known = {k: v for k, v in data.items() if k in {f.name for f in fields(cls)}}
+        keys = {f.name for f in fields(LibraryProfile)}
+        known["libraries"] = [LibraryProfile(**{k: v for k, v in p.items() if k in keys})
                               for p in known.get("libraries", []) if isinstance(p, dict)]
         cfg = cls(**known)
+        cfg.active = clean_library_name(cfg.active)
         if cfg.libraries and cfg.profile(cfg.active) is None:
             cfg.active = cfg.libraries[0].name
         return cfg
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "Config":
+        """Read the settings. A damaged file is never lost nor ignored: it is set aside
+        under another name, the last good copy is restored if there is one, and
+        ``problem`` tells what happened."""
         path = path or config_path()
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return cls()
-        return cls.from_dict(data) if isinstance(data, dict) else cls()
+            return cls._read(path)
+        except FileNotFoundError:
+            return cls()               # first start
+        except OSError as e:
+            return cls()._with_problem(f"The settings cannot be read ({path}): {e}")
+        except (ValueError, TypeError, AttributeError):
+            pass
+        aside = path.with_name(f"{path.stem}.damaged-{datetime.now():%Y%m%d-%H%M%S}{path.suffix}")
+        try:
+            os.replace(path, aside)
+        except OSError:
+            aside = path
+        text = f"The settings file was damaged. It is kept here: {aside}\n"
+        try:
+            cfg = cls._read(_backup_path(path))
+            cfg.save(path)
+            return cfg._with_problem(text + "The previous settings were restored.")
+        except (OSError, ValueError, TypeError, AttributeError):
+            return cls()._with_problem(text + "kimport starts with empty settings. The files "
+                                              "of your libraries were not touched.")
+
+    @classmethod
+    def _read(cls, path: Path) -> "Config":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("not a settings file")
+        return cls.from_dict(data)
+
+    def _with_problem(self, text: str) -> "Config":
+        self.problem = text
+        return self
 
     def save(self, path: Optional[Path] = None) -> Path:
+        """Write the settings; the previous version stays in ``config.json.bak``."""
         path = path or config_path()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(asdict(self), indent=2, ensure_ascii=False), encoding="utf-8")
+        if path.is_file():
+            shutil.copy2(path, _backup_path(path))
+        _atomic_write(path, json.dumps(asdict(self), indent=2, ensure_ascii=False))
         return path
+
+
+def _backup_path(path: Path) -> Path:
+    return path.with_name(path.name + ".bak")

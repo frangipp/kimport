@@ -137,6 +137,9 @@ class MainFrame(wx.Frame):
         self.reload()
         fit_on_screen(self, 1060, 760)
         self.go(IMPORT if self.cfg.configured else LIBRARIES)
+        if self.cfg.problem:
+            wx.CallAfter(wx.MessageBox, self.cfg.problem, "kimport settings",
+                         wx.OK | wx.ICON_WARNING, self)
 
     # ================================================================ state
     @property

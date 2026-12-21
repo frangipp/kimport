@@ -7,7 +7,7 @@ These functions only touch names, properties and 3D model paths: the geometry
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from .sexpr import Node, QStr, find, find_all, head
 
@@ -58,6 +58,22 @@ def symbol_name(sym: Node) -> str:
 def symbol_extends(sym: Node) -> Optional[str]:
     e = find(sym, "extends")
     return str(e[1]) if e and len(e) > 1 else None
+
+
+def needed_parents(extends: Dict[str, Optional[str]], removed: Iterable[str]) -> Dict[str, List[str]]:
+    """Symbols of ``removed`` that must stay, each with the symbols deriving from it.
+    KiCad refuses to load a whole library when the parent of one symbol is missing.
+    ``extends``: parent (or None) of every symbol of the library."""
+    gone, kept = set(removed), {}
+    while True:  # a parent that stays keeps its own parent
+        users: Dict[str, List[str]] = {}
+        for name, parent in extends.items():
+            if parent in gone and name not in gone:
+                users.setdefault(parent, []).append(name)
+        if not users:
+            return kept
+        kept.update(users)
+        gone -= set(users)
 
 
 def rename_symbol(sym: Node, new: str) -> None:

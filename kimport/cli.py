@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import List, Optional
 
@@ -28,7 +29,7 @@ from .config import Config
 from .importer import POLICIES, Importer
 from .kicad_env import find_kicad_cli
 from .kicadcli import KicadCli
-from .library import DEFAULT_LAYOUT, SCOPES, LibraryProfile, display_path
+from .library import DEFAULT_LAYOUT, SCOPES, LibraryProfile, clean_library_name, display_path
 
 
 def _need(cfg: Config) -> None:
@@ -52,9 +53,7 @@ def cmd_setup(args, cfg: Config) -> int:
     if args.project is not None:
         cfg.project_dir = str(Path(args.project).expanduser().resolve()) if args.project else ""
     old = cfg.profile(args.name) if args.name else cfg.profile()
-    prof = LibraryProfile(**vars(old)) if old else LibraryProfile()
-    if args.name:
-        prof.name = args.name
+    prof = replace(old or LibraryProfile(), **({"name": args.name} if args.name else {}))
     if args.root:
         prof.root = str(Path(args.root).expanduser().resolve())
     for key in DEFAULT_LAYOUT:
@@ -301,7 +300,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args, Config.load())
+    for key in ("lib", "to") + (("name",) if args.cmd in ("setup", "use") else ()):
+        if getattr(args, key, None):    # libraries are known by their clean name
+            setattr(args, key, clean_library_name(getattr(args, key)))
+    cfg = Config.load()
+    if cfg.problem:
+        print(f"! {cfg.problem}", file=sys.stderr)
+    return args.func(args, cfg)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -1,0 +1,84 @@
+"""Settings: one clean library name everywhere, damaged file."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import fixtures as fx  # noqa: E402
+from kimport import catalog, cli, review  # noqa: E402
+from kimport.config import Config  # noqa: E402
+from kimport.importer import Importer, import_archive  # noqa: E402
+from kimport.library import LibraryProfile  # noqa: E402
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch):
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path / "kicadcfg"))
+    monkeypatch.setenv("KIMPORT_CONFIG", str(tmp_path / "cfg" / "config.json"))
+    (tmp_path / "project").mkdir()
+    return Config.from_dict({"project_dir": str(tmp_path / "project"), "active": "My Lib",
+                             "libraries": [{"name": "My Lib", "root": str(tmp_path / "libs")}]})
+
+
+# --------------------------------------------------------------- library name with a space
+def test_library_name_with_a_space_is_the_same_everywhere(cfg, tmp_path):
+    assert cfg.active == "My_Lib" and cfg.names() == ["My_Lib"]
+    assert list(cfg.all_libraries()) == [cfg.library().name] == ["My_Lib"]
+    assert cfg.library("My Lib").name == "My_Lib"        # typed on the command line
+    assert LibraryProfile("  ", "x").problems() == ["the library name is empty"]
+
+    # A pending import shows up in the review.
+    lib, changes = cfg.library(), review.ChangeSet()
+    archive = fx.generic(tmp_path)
+    changes.stage(review.StagedImport(cfg.active, Importer(lib).analyze(archive), archive.name))
+    assert [g.origin for g in review.build_review(lib, [], changes)] == [review.STAGED]
+    changes.discard_all()
+
+    # "Forget" is recorded.
+    import_archive(archive, lib)
+    (entry,) = catalog.history_entries(cfg.all_libraries())
+    catalog.forget(entry, cfg.all_libraries())
+    assert catalog.history_entries(cfg.all_libraries()) == []
+
+
+def test_command_line_accepts_a_name_with_a_space(cfg, tmp_path, capsys):
+    root, project = str(tmp_path / "libs"), str(tmp_path / "project")
+    assert cli.main(["setup", "--name", "My Lib", "--root", root, "--project", project]) == 0
+    assert cli.main(["import", str(fx.generic(tmp_path)), "--lib", "My Lib"]) == 0
+    capsys.readouterr()
+    assert cli.main(["list", "--lib", "My Lib"]) == 0
+    assert "MYPART" in capsys.readouterr().out
+    assert cli.main(["use", "My Lib"]) == 0
+
+
+# --------------------------------------------------------------- damaged settings
+def test_missing_settings_are_not_a_problem(tmp_path):
+    cfg = Config.load(tmp_path / "none.json")
+    assert not cfg.configured and not cfg.problem
+
+
+@pytest.mark.parametrize("damage", ['{"libraries": [', "[]", '{"libraries": [{"name": 5}]}'])
+def test_damaged_settings_are_restored_and_reported(cfg, tmp_path, damage):
+    path = tmp_path / "config.json"
+    cfg.save(path)
+    cfg.save(path)                                   # the first version is now the backup
+    path.write_text(damage, encoding="utf-8")
+    again = Config.load(path)
+    assert again.names() == ["My_Lib"] and "restored" in again.problem
+    (aside,) = tmp_path.glob("config.damaged-*.json")
+    assert aside.read_text(encoding="utf-8") == damage
+    assert not Config.load(path).problem             # reported once
+    assert "problem" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_damaged_settings_without_backup_are_kept_aside(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{", encoding="utf-8")
+    cfg = Config.load(path)
+    assert not cfg.configured and "damaged" in cfg.problem
+    assert len(list(tmp_path.glob("config.damaged-*.json"))) == 1

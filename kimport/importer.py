@@ -294,7 +294,12 @@ class Importer:
         if present.symbols:
             lib = src.load_symbols()
             plan.symbol_lib_version = ki.lib_version(lib)
-            wanted = set(present.symbols)
+            extends = {ki.symbol_name(n): ki.symbol_extends(n) for n in ki.top_symbols(lib)}
+            wanted = set()
+            for name in present.symbols:   # with the symbols they derive from
+                while name in extends and name not in wanted:
+                    wanted.add(name)
+                    name = extends[name]
             fps = set(present.footprints)
             for node in ki.top_symbols(lib):
                 if ki.symbol_name(node) in wanted:

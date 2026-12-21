@@ -204,3 +204,36 @@ def test_one_row_per_archive_with_several_libraries(cfg, dl):
     plan = catalog.plan_for(row, Importer(cfg.library("B")), libs)
     assert plan.from_library == "A"
     plan.cleanup()
+
+
+# --------------------------------------------------------------- derived symbols
+def _derived(name, parent):
+    return parse(f'(symbol "{name}" (extends "{parent}") (property "Value" "{name}" (at 0 0 0)))')
+
+
+def test_parent_of_a_remaining_symbol_is_not_removed(cfg):
+    """KiCad refuses to load a library with a symbol whose parent is missing."""
+    lib = cfg.library("A")
+    lib.write_symbols([*ki.top_symbols(parse(fx.sym("BASE"))), _derived("MID", "BASE"),
+                       _derived("LEAF", "MID")], "20241209")
+    changes = review.ChangeSet()
+    groups = _by_title(review.build_review(lib, [], changes))
+    for name in ("BASE", "MID"):
+        changes.mark("A", groups[name].key, groups[name].component)
+    groups = _by_title(review.build_review(lib, [], changes))
+    assert {n: groups[n].parts[0].change for n in groups} == {
+        "BASE": review.IN_USE, "MID": review.IN_USE, "LEAF": review.UNCHANGED}
+    assert groups["BASE"].parts[0].note == "kept: parent of MID"
+    review.apply_changes(lib, Importer(lib), [], changes.removals["A"])
+    assert lib.symbol_names() == ["BASE", "MID", "LEAF"]
+
+    # With all its derived symbols, the parent goes too.
+    assert len(lib.remove(Component(["BASE", "MID", "LEAF"]))) == 3
+    assert lib.symbol_names() == []
+
+
+def test_copy_of_a_derived_symbol_brings_its_parent(cfg):
+    a, b = cfg.library("A"), cfg.library("B")
+    a.write_symbols([*ki.top_symbols(parse(fx.sym("BASE"))), _derived("LEAF", "BASE")], "20241209")
+    plan = Importer(b).plan_from_library(a, Component(["LEAF"]), "LEAF")
+    assert [s.name for s in plan.symbols] == ["BASE", "LEAF"]

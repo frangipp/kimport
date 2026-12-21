@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -16,7 +17,7 @@ import wx
 
 from kimport.config import Config
 from kimport.kicad_env import open_project_dir
-from kimport.library import DEFAULT_LAYOUT, Library, LibraryProfile, layout_tree
+from kimport.library import DEFAULT_LAYOUT, Library, LibraryProfile, clean_library_name, layout_tree
 from ui_common import (Dark, CopyableLines, CopyableText, DropDown, LogView, PathPicker, ask,
                        set_enabled)
 
@@ -221,7 +222,8 @@ class LibrariesPage(wx.Panel):
 
     def _commit(self) -> None:
         p = self._read()
-        p.name = p.name or "MyLib"
+        if not p.name:
+            p = replace(p, name="MyLib")
         self.cfg.libraries[self.cur] = p
         self.cfg.project_dir = self.project.GetPath().strip()
 
@@ -232,7 +234,7 @@ class LibrariesPage(wx.Panel):
 
     def on_field(self, _=None):
         # The typed name shows up in the library list right away.
-        name = self.fields["name"].GetValue().strip()
+        name = clean_library_name(self.fields["name"].GetValue())
         if name and self.choice.GetString(self.cur) != name:
             self.choice.SetString(self.cur, name)
             self.choice.SetSelection(self.cur)
@@ -265,7 +267,7 @@ class LibrariesPage(wx.Panel):
         names = set(self.cfg.names())
         base, i = profile.name, 2
         while profile.name in names:
-            profile.name = f"{base}{i}"
+            profile = replace(profile, name=f"{base}{i}")
             i += 1
         self.cfg.libraries.append(profile)
         self.origins.append(None)

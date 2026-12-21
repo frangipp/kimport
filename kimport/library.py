@@ -48,9 +48,18 @@ PIN_KEYS = {"project": ("libraries", "pinned_symbol_libs", "pinned_footprint_lib
             "global": ("session", "pinned_symbol_libs", "pinned_fp_libs")}
 
 
+def clean_library_name(name: str) -> str:
+    """The one name of a library: in the settings, in KiCad (tables and
+    ``Name:footprint`` links), in the file names and in the history. Characters KiCad
+    does not accept, spaces included, become ``_``. An empty name stays empty
+    (reported by :meth:`LibraryProfile.problems`)."""
+    return ki.sanitize_name(name) if name.strip() else ""
+
+
 @dataclass
 class LibraryProfile:
-    """Settings of one library (serialised in config.json)."""
+    """Settings of one library (serialised in config.json). To change the name, build a
+    new profile (``dataclasses.replace``): it is cleaned at construction."""
     name: str = "MyLib"
     root: str = ""
     symbols: str = DEFAULT_LAYOUT["symbols"]
@@ -62,14 +71,12 @@ class LibraryProfile:
     scope: str = "project"
     favorite: bool = True
 
-    @property
-    def nickname(self) -> str:
-        """Name used in KiCad (tables and ``Name:footprint`` links)."""
-        return ki.sanitize_name(self.name)
+    def __post_init__(self):
+        self.name = clean_library_name(self.name)
 
     def layout(self) -> Dict[str, str]:
         """Paths relative to the root, with ``{name}`` replaced."""
-        return {k: getattr(self, k).replace("{name}", self.nickname).strip().replace("\\", "/")
+        return {k: getattr(self, k).replace("{name}", self.name).strip().replace("\\", "/")
                 for k in DEFAULT_LAYOUT}
 
     def problems(self) -> List[str]:
@@ -77,7 +84,7 @@ class LibraryProfile:
         out = []
         if self.scope not in SCOPES:
             out.append(f"unknown scope: {self.scope}")
-        if not self.name.strip():
+        if not self.name:
             out.append("the library name is empty")
         if not self.root.strip():
             out.append("no library folder selected")
@@ -196,7 +203,7 @@ class Library:
     def __init__(self, profile: LibraryProfile, project_dir: Optional[Path] = None):
         self.profile = profile
         self.root = Path(profile.root).expanduser()
-        self.name = profile.nickname
+        self.name = profile.name
         self.project_dir = Path(project_dir).expanduser() if project_dir else None
         self._backup_dir: Optional[Path] = None
 
@@ -349,13 +356,16 @@ class Library:
         return dst
 
     def remove(self, comp: Component) -> List[str]:
-        """Remove a component (symbols, footprints, and the 3D models no other
-        footprint uses). Everything is backed up before removal."""
+        """Remove a component: symbols (except those a remaining symbol derives from),
+        footprints, and the 3D models no other footprint uses. Everything is backed up
+        before removal."""
         self.begin()
         removed: List[str] = []
         if comp.symbols:
             lib = self.load_symbols()
             gone = set(comp.symbols)
+            gone -= set(ki.needed_parents(
+                {ki.symbol_name(c): ki.symbol_extends(c) for c in ki.top_symbols(lib)}, gone))
             found = [ki.symbol_name(c) for c in ki.top_symbols(lib) if ki.symbol_name(c) in gone]
             if found:
                 lib[:] = [c for c in lib if not (head(c) == "symbol" and str(c[1]) in gone)]
