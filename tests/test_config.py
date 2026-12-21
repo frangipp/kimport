@@ -2,6 +2,7 @@
 
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,37 @@ def test_damaged_settings_without_backup_are_kept_aside(tmp_path):
     cfg = Config.load(path)
     assert not cfg.configured and "damaged" in cfg.problem
     assert len(list(tmp_path.glob("config.damaged-*.json"))) == 1
+
+
+# --------------------------------------------------------------- command line
+def test_command_line_import_copy_remove(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path / "kicadcfg"))
+    monkeypatch.setenv("KIMPORT_CONFIG", str(tmp_path / "config.json"))
+    monkeypatch.setattr(cli, "find_kicad_cli", lambda explicit=None: None)
+    (tmp_path / "project").mkdir()
+    for name in ("B", "A"):
+        assert cli.main(["setup", "--name", name, "--root", str(tmp_path / name),
+                         "--project", str(tmp_path / "project")]) == 0
+    libs = Config.load().all_libraries()
+    archive = fx.generic(tmp_path)
+    assert cli.main(["import", str(archive), "--dry-run"]) == 0
+    assert libs["A"].symbol_names() == []
+    assert cli.main(["import", str(archive)]) == 0
+
+    # Same names, other content: the policy decides for every conflict.
+    other = tmp_path / "other"
+    other.mkdir()
+    with zipfile.ZipFile(other / "MYPART.zip", "w") as z:
+        z.writestr("MYPART.kicad_sym", fx.sym("MYPART", "X:SOT-23-3").replace("IN", "VIN"))
+        z.writestr("SOT-23-3.kicad_mod", fx.fp("SOT-23-3", descr="other"))
+    assert cli.main(["import", str(other / "MYPART.zip"), "--policy", "skip"]) == 0
+    assert "VIN" not in libs["A"].sym_file.read_text()
+    assert cli.main(["import", str(other / "MYPART.zip"), "--policy", "rename"]) == 0
+    assert libs["A"].symbol_names() == ["MYPART", "MYPART_1"]
+
+    assert cli.main(["copy", "MYPART", "--to", "B"]) == 0
+    assert libs["B"].symbol_names() == ["MYPART_1"]
+    capsys.readouterr()
+    assert cli.main(["remove", "MYPART_1"]) == 0
+    assert "symbol A:MYPART_1" in capsys.readouterr().out
+    assert libs["A"].symbol_names() == ["MYPART"]

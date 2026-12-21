@@ -43,7 +43,6 @@ from worker import Worker
 SHUTDOWN_TIMEOUT = 60
 STEPS = ("Libraries", "Import", "Standardize", "Review")
 LIBRARIES, IMPORT, STANDARDIZE, REVIEW = range(4)
-PREPARING = "Preparing…"
 
 
 class StandardizePage(wx.Panel):
@@ -162,7 +161,7 @@ class MainFrame(wx.Frame):
         return self._content[lib.name]
 
     def preparing(self) -> int:
-        return sum(1 for r in self.rows if r.task == PREPARING)
+        return sum(1 for r in self.rows if r.task == catalog.PREPARING)
 
     def reload(self) -> None:
         """Read the settings and the histories again; archives being worked on stay."""
@@ -347,7 +346,7 @@ class MainFrame(wx.Frame):
                 report.append(f"{row.reference or row.archive} is already waiting in the review.")
                 continue
             plan, row.plan = row.plan, None   # the staged import takes the analysis over
-            row.task = PREPARING
+            row.task = catalog.PREPARING
 
             def job(plan=plan, row=row):
                 if plan is not None:

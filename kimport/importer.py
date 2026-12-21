@@ -3,7 +3,7 @@
 The analysis changes nothing: it extracts the archive into a temporary folder,
 detects where it comes from, converts old formats if needed, links symbols,
 footprints and 3D models, and lists the conflicts with the library. Applying the
-plan then writes to the library, following the chosen conflict policy.
+plan then writes to the library, following the choice made for each conflict.
 
 A plan can also be built from a component already stored in another library
 (:meth:`Importer.plan_from_library`), so copying a component between libraries
@@ -36,7 +36,7 @@ class SymbolItem:
     node: Node
     footprint: Optional[str] = None       # name of the linked imported footprint
     conflict: Optional[str] = None        # None | "identical" | "different"
-    resolution: Optional[str] = None      # policy chosen for this item (else the global one)
+    resolution: Optional[str] = None      # what to do if "different": one of POLICIES
 
 
 @dataclass
@@ -69,6 +69,14 @@ class ImportPlan:
     def unresolved(self) -> list:
         """Items in conflict with the library for which no choice was made."""
         return [x for x in self.items if x.conflict == "different" and x.resolution is None]
+
+    def resolve(self, policy: str) -> None:
+        """Make the same choice for every item that has none yet."""
+        if policy not in POLICIES:
+            raise ValueError(f"unknown policy: {policy}")
+        for item in self.items:
+            if item.resolution is None:
+                item.resolution = policy
 
     def cleanup(self) -> None:
         if self._tmp is not None:
@@ -348,15 +356,16 @@ class Importer:
         return node
 
     # ============================================================ application
-    def apply(self, plan: ImportPlan, policy: str = "replace") -> ImportResult:
-        """Write the plan into the library. An item in conflict follows its own
-        ``resolution`` when it has one, otherwise ``policy``."""
-        if policy not in POLICIES:
-            raise ValueError(f"unknown policy: {policy}")
+    def apply(self, plan: ImportPlan) -> ImportResult:
+        """Write the plan into the library. Every item in conflict must have a
+        ``resolution``. A 3D file is only overwritten together with the footprint it
+        belongs to: otherwise, a different file of the same name gets a free name."""
+        if plan.unresolved():
+            raise ValueError("conflicts to resolve first: "
+                             + ", ".join(x.name for x in plan.unresolved()))
         for item in plan.items:
             if item.resolution is not None and item.resolution not in POLICIES:
                 raise ValueError(f"unknown policy: {item.resolution}")
-        global_policy = policy
         lib = self.lib
         res = ImportResult(plan, library=lib.name)
         comp = res.component
@@ -368,20 +377,19 @@ class Importer:
         fp_rename: Dict[str, str] = {}
         for f in plan.footprints:
             name = f.name
-            policy = f.resolution or global_policy
+            policy = f.resolution if f.conflict == "different" else None
             if f.conflict == "identical":
                 res.skipped.append(f"footprint {name} (already present, identical)")
                 comp.footprints.append(name)
                 if f.model is not None:
                     comp.models.append(f.model.name)
                 continue
-            if f.conflict == "different":
-                if policy == "skip":
-                    res.skipped.append(f"footprint {name} (already exists, kept)")
-                    continue
-                if policy == "rename":
-                    name = _free(name, existing_fps)
-                    fp_rename[f.name] = name
+            if policy == "skip":
+                res.skipped.append(f"footprint {name} (already exists, kept)")
+                continue
+            if policy == "rename":
+                name = free_item_name(name, existing_fps)
+                fp_rename[f.name] = name
             model_path = None
             if f.model is not None:
                 model_path = lib.add_model(f.model, f.model.name, overwrite=(policy == "replace"))
@@ -399,25 +407,24 @@ class Importer:
         to_replace: List[str] = []
         sym_rename: Dict[str, str] = {}
         for s in plan.symbols:
-            policy = s.resolution or global_policy
+            policy = s.resolution if s.conflict == "different" else None
             if s.conflict == "identical":
                 res.skipped.append(f"symbol {s.name} (already present, identical)")
                 comp.symbols.append(s.name)
                 continue
-            if s.conflict == "different" and policy == "skip":
+            if policy == "skip":
                 res.skipped.append(f"symbol {s.name} (already exists, kept)")
                 continue
             if s.footprint in fp_rename:
                 s.footprint = fp_rename[s.footprint]
             node = self._final_symbol(plan, s)
             name = s.name
-            if s.conflict == "different":
-                if policy == "replace":
-                    to_replace.append(name)
-                else:
-                    name = _free(name, existing_syms)
-                    ki.rename_symbol(node, name)
-                    sym_rename[s.name] = name
+            if policy == "replace":
+                to_replace.append(name)
+            elif policy == "rename":
+                name = free_item_name(name, existing_syms)
+                ki.rename_symbol(node, name)
+                sym_rename[s.name] = name
             existing_syms.add(name)
             comp.symbols.append(name)
             to_write.append(node)
@@ -448,13 +455,14 @@ class Importer:
             "written": res.written,
             "skipped": res.skipped,
             "warnings": plan.warnings,
-            "policy": global_policy,
+            "choices": {x.name: x.resolution for x in plan.items if x.conflict == "different"},
             "backup": str(res.backup_dir) if res.backup_dir else None,
         })
         return res
 
 
-def _free(name: str, taken: set) -> str:
+def free_item_name(name: str, taken: set) -> str:
+    """``name`` with the first suffix (``_1``, ``_2``...) not in ``taken``."""
     i = 1
     while f"{name}_{i}" in taken:
         i += 1
@@ -463,9 +471,11 @@ def _free(name: str, taken: set) -> str:
 
 def import_archive(archive: Path, library: Library, cli: Optional[KicadCli] = None,
                    policy: str = "replace") -> ImportResult:
+    """Analyse and import in one go, the same choice for every conflict (scripts, tests)."""
     imp = Importer(library, cli)
     plan = imp.analyze(archive)
     try:
-        return imp.apply(plan, policy)
+        plan.resolve(policy)
+        return imp.apply(plan)
     finally:
         plan.cleanup()

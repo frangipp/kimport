@@ -23,10 +23,10 @@ from dataclasses import replace
 from pathlib import Path
 from typing import List, Optional
 
-from . import __version__, catalog
+from . import __version__, catalog, review
 from .archive import ArchiveError
 from .config import Config
-from .importer import POLICIES, Importer
+from .importer import POLICIES, Importer, ImportPlan
 from .kicad_env import find_kicad_cli
 from .kicadcli import KicadCli
 from .kicad_tables import SCOPES
@@ -133,6 +133,15 @@ def cmd_detect(args, cfg: Config) -> int:
     return rc
 
 
+def _apply(imp: Importer, plan: ImportPlan, policy: str) -> bool:
+    """Write one plan, through the same code as the window's Review step."""
+    plan.resolve(policy)
+    staged = review.StagedImport(imp.lib.name, plan, plan.archive.name)
+    report = review.apply_changes(imp.lib, imp, [staged], {})
+    print(report.text(), file=sys.stderr if report.errors else sys.stdout)
+    return not report.errors
+
+
 def _import_one(imp: Importer, archive: Path, policy: str, dry_run: bool) -> bool:
     try:
         plan = imp.analyze(archive)
@@ -144,8 +153,9 @@ def _import_one(imp: Importer, archive: Path, policy: str, dry_run: bool) -> boo
         if dry_run:
             print("(dry run: nothing was written)\n")
             return True
-        print(imp.apply(plan, policy).summary() + "\n")
-        return True
+        ok = _apply(imp, plan, policy)
+        print()
+        return ok
     finally:
         plan.cleanup()
 
@@ -175,21 +185,25 @@ def _entry(cfg: Config, query: str, lib: Optional[str]) -> catalog.Entry:
 
 def cmd_copy(args, cfg: Config) -> int:
     e = _entry(cfg, args.component, args.lib)
+    imp, libs = _importer(cfg, args.to), cfg.all_libraries()
     try:
-        res = catalog.add_to_library(e, _importer(cfg, args.to), cfg.all_libraries(),
-                                     args.policy or cfg.policy)
+        plan = (catalog.copy_plan(e, imp, libs)
+                or catalog.plan_for(catalog.archive_rows([e])[0], imp, libs))
     except (ArchiveError, OSError) as err:
         print(f"! {err}", file=sys.stderr)
         return 1
-    print(res.summary())
-    return 0
+    try:
+        return 0 if _apply(imp, plan, args.policy or cfg.policy) else 1
+    finally:
+        plan.cleanup()
 
 
 def cmd_remove(args, cfg: Config) -> int:
     _need(cfg)
     e = _entry(cfg, args.component, args.lib or cfg.active)
-    for line in catalog.remove_from_library(e, cfg.all_libraries()) or ["(nothing to remove)"]:
-        print(f"  - {line}")
+    lib = cfg.library(e.library)
+    report = review.apply_changes(lib, Importer(lib), [], {"": e.component})
+    print(report.text() if report.removed else "Nothing to remove.")
     return 0
 
 
@@ -304,6 +318,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     for key in ("lib", "to") + (("name",) if args.cmd in ("setup", "use") else ()):
         if getattr(args, key, None):    # libraries are known by their clean name
             setattr(args, key, clean_library_name(getattr(args, key)))
+    for stream in (sys.stdout, sys.stderr):   # a console may not know every character
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     cfg = Config.load()
     if cfg.problem:
         print(f"! {cfg.problem}", file=sys.stderr)

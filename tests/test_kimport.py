@@ -369,7 +369,8 @@ def test_catalog_copy_and_remove_between_libraries(tmp_path, dl):
     assert (entry.library, entry.reference, entry.status) == ("A", "TPS62130RGTR", "Imported")
     assert entry.source.distributor == "mouser"
 
-    res = catalog.add_to_library(entry, Importer(libs["B"]), libs, "replace")
+    imp = Importer(libs["B"])
+    res = imp.apply(catalog.copy_plan(entry, imp, libs))
     assert res.library == "B"
     (s,) = ki.top_symbols(libs["B"].load_symbols())
     assert ki.get_property(s, "Footprint") == "B:QFN50P300X300X100-17N"
@@ -378,13 +379,17 @@ def test_catalog_copy_and_remove_between_libraries(tmp_path, dl):
 
     entries = catalog.history_entries(libs)
     assert [(e.library, e.status) for e in entries] == [("A", "Imported"), ("B", "Imported")]
-    catalog.remove_from_library(entries[0], libs)
+    libs["A"].remove(entries[0].component)
     assert libs["A"].symbol_names() == []
     assert [e.status for e in catalog.history_entries(libs)] == ["Removed", "Imported"]
 
     # Adding a removed component again: from its original archive.
     removed = catalog.history_entries(libs)[0]
-    catalog.add_to_library(removed, Importer(libs["A"]), libs, "replace")
+    imp = Importer(libs["A"])
+    assert catalog.copy_plan(removed, imp, libs) is None
+    plan = catalog.plan_for(catalog.archive_rows([removed])[0], imp, libs)
+    imp.apply(plan)
+    plan.cleanup()
     assert libs["A"].symbol_names() == ["TPS62130RGTR"]
     assert catalog.find(catalog.history_entries(libs), "qfn50p300x300x100-17n", "A")
 

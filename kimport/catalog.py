@@ -1,8 +1,8 @@
-"""Component catalogue: pending archives, and components already imported into
-the configured libraries (read from their histories).
+"""What was imported, read from the histories of the libraries.
 
-This is the model behind the window's component list, and the base of the
-commands that add a component to a library or remove it.
+An :class:`Entry` is one import into one library. An :class:`ArchiveRow` groups the
+entries of an archive, with its fresh analysis if there is one: it is a row of the
+Import step. :func:`plan_for` prepares a row for another import.
 """
 
 from __future__ import annotations
@@ -13,70 +13,28 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from .archive import ArchiveError
-from .importer import ImportPlan, ImportResult, Importer
+from .importer import ImportPlan, Importer
 from .library import Component, Library
 from .sources import SourceInfo, label_for
 
-PENDING, CONFLICT, IMPORTED, REMOVED, ERROR = "Ready", "Conflict", "Imported", "Removed", "Error"
-ANALYZING, IMPORTING = "Analyzing…", "Importing…"   # background tasks
-BUSY = (ANALYZING, IMPORTING)
+PENDING, IMPORTED, REMOVED, ERROR = "Ready", "Imported", "Removed", "Error"
+STAGED = "To review"                               # waiting in the change set
+ANALYZING, PREPARING = "Analyzing…", "Preparing…"   # background tasks
 ERROR_MARK = "✗ "  # start of an error line (coloured by the UI)
 
 
-@dataclass(eq=False)  # one row = one object: compared by identity
+@dataclass(eq=False)  # compared by identity
 class Entry:
-    archive: str                         # archive name
+    """One import into one library."""
+    archive: str
     reference: str = ""
     source: SourceInfo = field(default_factory=SourceInfo)
-    library: str = ""                    # target library (pending) or library it is stored in
-    status: str = PENDING
+    library: str = ""
+    status: str = IMPORTED               # IMPORTED or REMOVED (read from the disk)
     date: str = ""
     archive_path: Optional[str] = None
     component: Component = field(default_factory=Component)
-    detail: str = ""                     # text shown below the list
-    plan: Optional[ImportPlan] = None    # analysis waiting to be imported
-
-    @property
-    def imported(self) -> bool:
-        return self.status == IMPORTED
-
-    @property
-    def busy(self) -> bool:
-        return self.status in BUSY
-
-    @property
-    def importable(self) -> bool:
-        return self.plan is not None and self.status in (PENDING, CONFLICT)
-
-    def row(self) -> List[str]:
-        return [self.archive, self.source.display, self.reference, self.library,
-                self.status, self.date.replace("T", " ")[:16]]
-
-    def set_plan(self, plan: ImportPlan, library: str) -> None:
-        self.plan = plan
-        self.reference = plan.reference
-        self.source = plan.source
-        self.library = library
-        conflict = any(x.conflict == "different" for x in plan.symbols + plan.footprints)
-        self.status = CONFLICT if conflict else PENDING
-        self.detail = plan.summary()
-
-    def mark_imported(self, res: ImportResult) -> None:
-        self.status = IMPORTED
-        self.library = res.library
-        self.component = res.component
-        self.detail = res.plan.summary() + "\n\n" + res.summary()
-        self.date = _now()
-
-    def discard_plan(self) -> None:
-        if self.plan is not None:
-            self.plan.cleanup()
-            self.plan = None
-
-
-def _now() -> str:
-    from datetime import datetime
-    return datetime.now().isoformat(timespec="seconds")
+    detail: str = ""                     # text of the log
 
 
 # ----------------------------------------------------------------- history
@@ -158,48 +116,11 @@ def history_entries(libraries: Dict[str, Library]) -> List[Entry]:
 
 
 # ----------------------------------------------------------------- operations
-def add_to_library(entry: Entry, target: Importer, libraries: Dict[str, Library],
-                   policy: str) -> ImportResult:
-    """Add a row's component to the ``target`` library: copied from its own
-    library if it is still there, otherwise imported again from the archive."""
-    src = libraries.get(entry.library)
-    plan: Optional[ImportPlan] = None
-    if entry.plan is not None:
-        plan = entry.plan
-        target.check_conflicts(plan)
-    elif src is not None and entry.imported:
-        plan = target.plan_from_library(src, entry.component, entry.reference,
-                                        entry.source, entry.archive)
-    elif entry.archive_path and Path(entry.archive_path).is_file():
-        plan = target.analyze(Path(entry.archive_path))
-    if plan is None:
-        raise ArchiveError(f"{entry.reference or entry.archive} is no longer available: neither in "
-                           f"a library nor in its original archive")
-    try:
-        return target.apply(plan, policy)
-    finally:
-        if plan is not entry.plan:
-            plan.cleanup()
-
-
 def forget(entry: Entry, libraries: Dict[str, Library]) -> None:
-    """Remove a component from the list: the tool stops tracking it. Its files
-    are left alone."""
-    entry.discard_plan()
+    """Stop tracking a component: it leaves the list, its files are left alone."""
     lib = libraries.get(entry.library)
-    if lib is not None and entry.component and entry.plan is None and entry.status in (
-            IMPORTED, REMOVED):
+    if lib is not None and entry.component:
         lib.forget(entry.component)
-
-
-def remove_from_library(entry: Entry, libraries: Dict[str, Library]) -> List[str]:
-    lib = libraries.get(entry.library)
-    if lib is None:
-        raise KeyError(f"unknown library: {entry.library}")
-    removed = lib.remove(entry.component)
-    entry.status = REMOVED
-    entry.detail += "\n\nRemoved from " + lib.name + ":\n" + "\n".join("  - " + r for r in removed)
-    return removed
 
 
 def find(entries: List[Entry], query: str, library: Optional[str] = None) -> Optional[Entry]:
@@ -216,9 +137,6 @@ def find(entries: List[Entry], query: str, library: Optional[str] = None) -> Opt
 
 
 # ----------------------------------------------------------------- one row per archive
-STAGED = "To review"   # waiting in the change set
-
-
 @dataclass(eq=False)
 class ArchiveRow:
     """An archive and everything known about it: the libraries it was imported
@@ -230,7 +148,7 @@ class ArchiveRow:
     entries: List[Entry] = field(default_factory=list)   # history, one per library
     plan: Optional[ImportPlan] = None                    # fresh analysis, not staged yet
     staged: List[str] = field(default_factory=list)      # libraries it is staged for
-    task: str = ""                                       # ANALYZING / IMPORTING while busy
+    task: str = ""                                       # ANALYZING / PREPARING while busy
     error: str = ""
     analysis: str = ""                                   # text of the last analysis
 
@@ -322,18 +240,25 @@ def archive_rows(entries: List[Entry]) -> List[ArchiveRow]:
     return sorted(rows.values(), key=lambda r: r.date)
 
 
+def copy_plan(entry: Entry, target: Importer,
+              libraries: Dict[str, Library]) -> Optional[ImportPlan]:
+    """Plan copying a component from the library that holds it (None if it is gone)."""
+    src = libraries.get(entry.library)
+    if entry.status != IMPORTED or src is None:
+        return None
+    return target.plan_from_library(src, entry.component, entry.reference, entry.source,
+                                    entry.archive)
+
+
 def plan_for(row: ArchiveRow, target: Importer, libraries: Dict[str, Library]) -> ImportPlan:
     """A new plan importing the row's component into ``target``: from its archive
     (or folder) if it is still there, otherwise copied from a library holding it."""
     if row.archive_path and Path(row.archive_path).exists():
         return target.analyze(Path(row.archive_path))
-    for e in reversed(row.entries):
-        src = libraries.get(e.library)
-        if e.status == IMPORTED and src is not None and src.name != target.lib.name:
-            return target.plan_from_library(src, e.component, e.reference, e.source, e.archive)
-    for e in reversed(row.entries):  # only in the target library itself
-        src = libraries.get(e.library)
-        if e.status == IMPORTED and src is not None:
-            return target.plan_from_library(src, e.component, e.reference, e.source, e.archive)
+    # The target library itself comes last.
+    for e in sorted(reversed(row.entries), key=lambda x: x.library == target.lib.name):
+        plan = copy_plan(e, target, libraries)
+        if plan is not None:
+            return plan
     raise ArchiveError(f"{row.reference or row.archive} is no longer available: neither in "
                        f"a library nor in its original archive")

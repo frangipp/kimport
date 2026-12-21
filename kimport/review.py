@@ -23,7 +23,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from . import kicad_items as ki
 from .catalog import IMPORTED, Entry
-from .importer import ImportPlan, ImportResult, Importer, _free
+from .importer import ImportPlan, ImportResult, Importer, free_item_name
 from .library import Component, Library
 from .sexpr import SExprError, parse_file
 
@@ -314,7 +314,7 @@ def _conflict_change(item, taken: set) -> Tuple[str, str]:
     if item.resolution == "replace":
         return REPLACE, "replaces the existing one"
     if item.resolution == "rename":
-        return RENAME, "added as " + _free(item.name, taken)
+        return RENAME, "added as " + free_item_name(item.name, taken)
     return KEEP, "the existing one is kept"
 
 
@@ -445,9 +445,7 @@ def apply_changes(lib: Library, importer: Importer, staged: List[StagedImport],
             importer.check_conflicts(s.plan)   # the library changed: removals above
             if s.plan.unresolved():
                 raise ValueError("new conflict with the library, review it again")
-            # "rename": a 3D file of the same name but different content never
-            # overwrites another footprint's model.
-            report.results.append(importer.apply(s.plan, "rename"))
+            report.results.append(importer.apply(s.plan))
             report.applied.append(s)
         except Exception as e:  # noqa: BLE001 - reported, the others go on
             report.errors.append(f"✗ {s.reference}: {e}")

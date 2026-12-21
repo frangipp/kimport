@@ -58,13 +58,11 @@ class Dark:
     # Row background in the list, by state.
     ROWS = {
         "Ready": wx.Colour(36, 56, 84),
-        "Conflict": wx.Colour(92, 70, 26),
         "Imported": wx.Colour(34, 70, 44),
         "Removed": wx.Colour(58, 58, 62),
         "Error": wx.Colour(98, 38, 38),
         "To review": wx.Colour(30, 72, 88),
         "Analyzing…": wx.Colour(66, 54, 96),
-        "Importing…": wx.Colour(66, 54, 96),
         "Preparing…": wx.Colour(66, 54, 96),
     }
     ACCENT = wx.Colour(58, 112, 180)     # current step, main buttons

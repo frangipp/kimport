@@ -55,11 +55,6 @@ class Component:
         return cls(list(d.get("symbols", [])), list(d.get("footprints", [])),
                    list(d.get("models", [])))
 
-    def describe(self, lib_name: str) -> List[str]:
-        return ([f"symbol {lib_name}:{s}" for s in self.symbols]
-                + [f"footprint {lib_name}:{f}" for f in self.footprints]
-                + [f"3D model {m}" for m in self.models])
-
 
 class Library:
     def __init__(self, profile: LibraryProfile, project_dir: Optional[Path] = None):
