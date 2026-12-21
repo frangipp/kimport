@@ -6,6 +6,10 @@ marked by a small hollow circle). Colours and labels tell what will happen to
 each symbol, footprint and 3D model. The panel on the right shows the selected
 component: a small drawing of it, the choice for each conflict, and the parts
 to remove. Nothing is written before "Apply".
+
+The page reads the session, changes the marks and choices of the change set itself, then
+calls ``window.changes_updated``. It calls the window for the rest (unstage,
+discard_changes, apply_changes, request_preview).
 """
 
 from __future__ import annotations
@@ -16,10 +20,14 @@ import wx
 
 from kimport import review
 from kimport.review import Group, Part
-from ui_common import Dark, DropDown, LogView, SvgView, ask, set_enabled, tree_icons
+from kimport.session import Session
+from dialogs import ask
+from drawings import SvgView, tree_icons
+from theme import THEME, Dark, set_enabled
+from widgets import DropDown, LogView
 
 if TYPE_CHECKING:
-    from gui_wx import MainFrame
+    from main_window import MainFrame
 
 ICON_KIMPORT, ICON_MANUAL, ICON_STAGED, ICON_SYMBOL, ICON_FOOTPRINT, ICON_MODEL = range(6)
 KIND_ICON = {"symbol": ICON_SYMBOL, "footprint": ICON_FOOTPRINT, "model": ICON_MODEL}
@@ -59,9 +67,9 @@ KIND_PLURAL = {"symbol": "symbol", "footprint": "footprint", "model": "3D model"
 
 
 class ReviewPage(wx.Panel):
-    def __init__(self, parent, frame: "MainFrame"):
+    def __init__(self, parent, session: Session, window: "MainFrame"):
         super().__init__(parent)
-        self.frame = frame
+        self.session, self.window = session, window
         self.groups: List[Group] = []
         self.by_key: Dict[str, Group] = {}
         self.expanded: set = set()
@@ -119,7 +127,7 @@ class ReviewPage(wx.Panel):
         self.discard_btn = wx.Button(self, label="Discard changes")
         self.discard_btn.Bind(wx.EVT_BUTTON, lambda e: self.on_discard())
         self.apply_btn = wx.Button(self, label="Apply changes")
-        self.apply_btn.Bind(wx.EVT_BUTTON, lambda e: self.frame.apply_changes())
+        self.apply_btn.Bind(wx.EVT_BUTTON, lambda e: self.window.apply_changes())
         for b in (self.remove_btn, self.resolve_btn, self.discard_btn):
             row.Add(b, 0, wx.RIGHT, 6)
         row.AddStretchSpacer()
@@ -134,29 +142,31 @@ class ReviewPage(wx.Panel):
     # ================================================================ state
     @property
     def lib_name(self) -> str:
-        return self.frame.active_name()
+        return self.session.active_name()
 
     @property
     def changes(self) -> review.ChangeSet:
-        return self.frame.changes
+        return self.session.changes
 
     def refresh(self) -> None:
         """Rebuild the tree from the library and the pending changes."""
-        lib = self.frame.active_library()
-        if lib is None:
-            self.groups, self.by_key = [], {}
-        else:
-            try:
-                self.groups = review.build_review(lib, self.frame.entries, self.changes,
-                                                  self.frame.content(lib))
-            except (OSError, ValueError) as e:
-                self.groups = []
-                self.log.SetValue(f"✗ Cannot read the library {lib.name}: {e}")
-            self.by_key = {g.key: g for g in self.groups}
+        try:
+            self.groups = self.session.review_groups()
+        except (OSError, ValueError) as e:
+            self.groups = []
+            self.say(f"✗ Cannot read the library {self.lib_name}: {e}")
+        self.by_key = {g.key: g for g in self.groups}
         self._fill_tree()
         self._fill_totals()
         self.update_buttons()
         self.show_inspector()
+
+    def say(self, text: str) -> None:
+        self.log.SetValue(text)
+
+    def clear_selection(self) -> None:
+        """Show no component (another library, or the shown one may be gone)."""
+        self.shown_key = None
 
     def _filtered(self) -> List[Group]:
         mode = review.FILTERS[max(0, self.mode.GetSelection())]
@@ -230,7 +240,7 @@ class ReviewPage(wx.Panel):
         if conflicts:
             chips.append((f"⚠ {conflicts} conflict{'s' if conflicts > 1 else ''} to resolve",
                           Dark.CHANGES[review.CONFLICT]))
-        preparing = self.frame.preparing()
+        preparing = self.session.preparing()
         if preparing:
             chips.append((f"Preparing {preparing} import(s)…", Dark.MUTED))
         if not chips:
@@ -251,7 +261,7 @@ class ReviewPage(wx.Panel):
         name = self.lib_name
         count = self.changes.count(name) if name else 0
         conflicts = review.unresolved(self.groups)
-        busy = self.frame.worker.busy
+        busy = self.window.busy
         self.apply_btn.SetLabel(f"Apply {count} change{'s' if count != 1 else ''} to {name}"
                                 if count else "Apply changes")
         set_enabled(self.apply_btn, bool(count) and not conflicts and not busy)
@@ -304,7 +314,7 @@ class ReviewPage(wx.Panel):
         if staged:
             item = menu.Append(wx.ID_ANY, "Cancel this import" if len(staged) == 1
                                else "Cancel these imports")
-            menu.Bind(wx.EVT_MENU, lambda e: self.frame.unstage([g.staged for g in staged]),
+            menu.Bind(wx.EVT_MENU, lambda e: self.window.unstage([g.staged for g in staged]),
                       item)
         self.tree.PopupMenu(menu)
         menu.Destroy()
@@ -314,12 +324,12 @@ class ReviewPage(wx.Panel):
         for g in self.selected_groups():
             if g.origin != review.STAGED:
                 self.changes.mark(self.lib_name, g.key, g.component)
-        self.frame.changes_updated()
+        self.window.changes_updated()
 
     def keep(self, groups: List[Group]) -> None:
         for g in groups:
             self.changes.unmark(self.lib_name, g.key)
-        self.frame.changes_updated()
+        self.window.changes_updated()
 
     def on_resolve_menu(self, evt):
         menu = wx.Menu()
@@ -334,7 +344,7 @@ class ReviewPage(wx.Panel):
         for g in self.groups:
             for p in g.conflicts:
                 p.item.resolution = value
-        self.frame.changes_updated()
+        self.window.changes_updated()
 
     def on_discard(self) -> None:
         name = self.lib_name
@@ -342,7 +352,7 @@ class ReviewPage(wx.Panel):
                      f"Staged imports are cancelled and removal marks are cleared. "
                      f"Nothing was written to the library.", "Discard changes",
                yes="Discard", no="Keep them"):
-            self.frame.discard_changes(name)
+            self.window.discard_changes(name)
 
     # ================================================================ inspector
     def show_inspector(self) -> None:
@@ -361,7 +371,7 @@ class ReviewPage(wx.Panel):
                 sizer.Add(hint, 0, wx.ALL, 10)
             else:
                 self._inspect(panel, sizer, g)
-            if not self.frame.native_dark:  # built after the theme was applied
+            if not THEME["native"]:  # built after the theme was applied
                 panel.SetBackgroundColour(Dark.BG)
                 for child in panel.GetChildren():
                     child.SetBackgroundColour(Dark.BG)
@@ -392,7 +402,7 @@ class ReviewPage(wx.Panel):
             view = SvgView(panel, KIND_LABEL[kind], card=wx.Colour(236, 236, 232)
                            if kind == "symbol" else wx.Colour(0, 0, 0))
             previews.Add(view, 0, wx.RIGHT, 8)
-            self.frame.request_preview(g, part, view)
+            self.window.request_preview(g, part, view)
         if previews.GetItemCount():
             sizer.Add(previews, 0, wx.ALL, 10)
 
@@ -437,12 +447,12 @@ class ReviewPage(wx.Panel):
             t.Wrap(self.FromDIP(330))
             sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         cancel = wx.Button(panel, label="Cancel this import")
-        cancel.Bind(wx.EVT_BUTTON, lambda e: self.frame.unstage([g.staged]))
+        cancel.Bind(wx.EVT_BUTTON, lambda e: self.window.unstage([g.staged]))
         sizer.Add(cancel, 0, wx.ALL, 10)
 
     def _resolve(self, item, value) -> None:
         item.resolution = value
-        wx.CallAfter(self.frame.changes_updated)  # the drop-down is rebuilt
+        wx.CallAfter(self.window.changes_updated)  # the drop-down is rebuilt
 
     def _inspect_existing(self, panel, sizer, g: Group) -> None:
         marked = self.changes.marked(self.lib_name, g.key)
@@ -478,7 +488,7 @@ class ReviewPage(wx.Panel):
 
     def _mark(self, g: Group) -> None:
         self.changes.mark(self.lib_name, g.key, g.component)
-        wx.CallAfter(self.frame.changes_updated)
+        wx.CallAfter(self.window.changes_updated)
 
     def _tick(self, g: Group, part: Part, on: bool) -> None:
         marked = self.changes.marked(self.lib_name, g.key)
@@ -490,4 +500,4 @@ class ReviewPage(wx.Panel):
         elif not on and part.name in names:
             names.remove(part.name)
         self.changes.mark(self.lib_name, g.key, marked)   # nothing ticked: no removal
-        wx.CallAfter(self.frame.changes_updated)
+        wx.CallAfter(self.window.changes_updated)

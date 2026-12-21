@@ -504,9 +504,9 @@ def test_delete_never_touches_root_project_or_kimport(tmp_path, dl):
 def test_delete_dialog_defaults_to_cancel():
     wx = pytest.importorskip("wx")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
-    import config_panel as config_dialog
-    assert config_dialog.DELETE_DIALOG_STYLE & wx.CANCEL_DEFAULT
-    assert not config_dialog.DELETE_DIALOG_STYLE & wx.NO_DEFAULT
+    from libraries_page import DELETE_DIALOG_STYLE
+    assert DELETE_DIALOG_STYLE & wx.CANCEL_DEFAULT
+    assert not DELETE_DIALOG_STYLE & wx.NO_DEFAULT
 
 
 # --------------------------------------------------------------- parent KiCad
@@ -582,7 +582,8 @@ def test_legacy_french_lines_are_shown_in_english():
 def test_log_line_colours():
     pytest.importorskip("wx")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
-    from ui_common import Dark, line_colour
+    from theme import Dark
+    from widgets import line_colour
     assert line_colour("  + footprint A:B") == Dark.OK
     assert line_colour("  ! 3D model x is not linked") == Dark.WARN
     assert line_colour("✗ x.zip: unreadable archive") == Dark.ERROR
@@ -639,7 +640,7 @@ def test_worker_shutdown_finishes_current_job_and_drops_queue():
 def test_dropdown_behaves_like_choice():
     wx = pytest.importorskip("wx")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
-    from ui_common import DropDown
+    from widgets import DropDown
     app = wx.App(False) if not wx.GetApp() else wx.GetApp()  # noqa: F841
     frame = wx.Frame(None)
     dd, got = DropDown(frame, ["A", "B", "C"]), []

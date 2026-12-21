@@ -1,0 +1,379 @@
+"""kimport main window (wxPython): one window, four steps.
+
+The band at the top shows the steps in the order they are used, and every step
+can be opened at any time:
+
+1. Libraries: the project and the libraries (``libraries_page``);
+2. Import: archives and component folders (``import_page``);
+3. Standardize: place kept for a later version (``standardize_page``);
+4. Review: what will change in the active library, then "Apply" (``review_page``).
+
+What is shown lives in ``kimport.session.Session``, which knows nothing of the window. The
+window runs the jobs of the session in the background (``worker.Worker``), asks the
+questions, and tells the pages to redraw. The pages never touch each other: they read the
+session and call the window.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import List
+
+import wx
+
+from kimport import __version__, catalog, review
+from kimport.catalog import ERROR_MARK, ArchiveRow
+from kimport.config import Config
+from kimport.kicad_env import kicad_pid, process_alive
+from kimport.library import Library
+from kimport.preview import Previewer
+from kimport.session import Session
+from kimport.watcher import DownloadWatcher
+from dialogs import RELOAD_NOTE, ask, ask_save
+from drawings import StepBar
+from import_page import ImportPage
+from libraries_page import LibrariesPage
+from review_page import ReviewPage
+from standardize_page import StandardizePage
+from theme import Dark, app_icons, apply_theme, enable_dark_mode, fit_on_screen, prepare_process
+from widgets import DropDown
+from worker import Worker
+
+# Longest wait for the current task when closing (seconds).
+SHUTDOWN_TIMEOUT = 60
+STEPS = ("Libraries", "Import", "Standardize", "Review")
+LIBRARIES, IMPORT, STANDARDIZE, REVIEW = range(4)
+
+
+class MainFrame(wx.Frame):
+    def __init__(self, native_dark: bool = False):
+        super().__init__(None, title=f"kimport {__version__} - Import components into KiCad")
+        self.SetIcons(app_icons())
+        self.session = Session(Config.load())
+        self.worker = Worker()                     # writes, analyses: one at a time, in order
+        self.preview_worker = Worker()             # drawings: never wait behind an import
+        self.previewer = Previewer(self.session.kicad_cli())
+        self.session.on_plan_dropped = self.previewer.forget
+        self.watcher = None
+        self.page = -1
+
+        panel = wx.Panel(self)
+        v = wx.BoxSizer(wx.VERTICAL)
+        top = wx.BoxSizer(wx.HORIZONTAL)
+        self.steps = StepBar(panel, STEPS, self.go)
+        self.steps.muted[STANDARDIZE] = True
+        top.Add(self.steps, 1, wx.EXPAND | wx.RIGHT, 12)
+        top.Add(wx.StaticText(panel, label="Active library:"), 0,
+                wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.lib_choice = DropDown(panel)
+        self.lib_choice.SetToolTip("The library that receives the imports, and the one "
+                                   "shown in the Review step")
+        self.lib_choice.Bind(wx.EVT_CHOICE, self.on_switch_library)
+        top.Add(self.lib_choice, 0, wx.ALIGN_CENTER_VERTICAL)
+        v.Add(top, 0, wx.EXPAND | wx.ALL, 8)
+        self.notice = wx.StaticText(panel, label="")
+        self.notice.SetForegroundColour(Dark.WARN)
+        v.Add(self.notice, 0, wx.LEFT | wx.RIGHT, 10)
+
+        self.book = wx.Simplebook(panel)
+        self.libraries_page = LibrariesPage(self.book, self.session, self,
+                                            on_next=lambda: self.go(IMPORT))
+        self.import_page = ImportPage(self.book, self.session, self,
+                                      on_next=lambda: self.go(STANDARDIZE))
+        self.standardize_page = StandardizePage(self.book, on_next=lambda: self.go(REVIEW))
+        self.review_page = ReviewPage(self.book, self.session, self)
+        for page in (self.libraries_page, self.import_page, self.standardize_page,
+                     self.review_page):
+            self.book.AddPage(page, "")
+        v.Add(self.book, 1, wx.EXPAND)
+        panel.SetSizer(v)
+        frame_sizer = wx.BoxSizer(wx.VERTICAL)  # the panel always follows the window
+        frame_sizer.Add(panel, 1, wx.EXPAND)
+        self.SetSizer(frame_sizer)
+        apply_theme(self, native_dark)
+
+        self.timer = wx.Timer(self)            # watches the downloads
+        self.Bind(wx.EVT_TIMER, self.on_timer, self.timer)
+        self.kicad = kicad_pid()               # closes together with KiCad
+        self.kicad_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, self.on_kicad_timer, self.kicad_timer)
+        if self.kicad:
+            self.kicad_timer.Start(2000)
+        self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.reload()
+        fit_on_screen(self, 1060, 760)
+        self.go(IMPORT if self.configured else LIBRARIES)
+        if self.session.cfg.problem:
+            wx.CallAfter(wx.MessageBox, self.session.cfg.problem, "kimport settings",
+                         wx.OK | wx.ICON_WARNING, self)
+
+    # ================================================================ display
+    @property
+    def configured(self) -> bool:
+        return self.session.cfg.configured
+
+    @property
+    def busy(self) -> bool:
+        """A write or an analysis is running or queued."""
+        return self.worker.busy
+
+    def info(self, text: str, title: str = "kimport", icon: int = wx.ICON_INFORMATION) -> None:
+        wx.MessageBox(text, title, wx.OK | icon, self)
+
+    def reload(self) -> None:
+        """Read the histories and the libraries again, then redraw everything."""
+        session = self.session
+        session.reload()
+        if session.history_error:
+            self.import_page.say(session.history_error)
+        self.lib_choice.SetItems(session.cfg.names())
+        self.lib_choice.SetStringSelection(session.active_name())
+        self.lib_choice.Enable(self.configured)
+        cli = session.kicad_cli().available
+        self.notice.SetLabel("" if cli else "⚠ kicad-cli not found: legacy formats cannot be "
+                                            "converted and there is no preview")
+        self.notice.Show(not cli)
+        self.refresh()
+
+    def refresh(self) -> None:
+        self.import_page.refresh()
+        self.changes_updated()
+
+    def changes_updated(self) -> None:
+        """The pending changes are not the same any more: redraw the review."""
+        self.review_page.refresh()
+        self._update_steps()
+
+    def _update_steps(self) -> None:
+        name = self.session.active_name()
+        count = self.session.changes.count(name) if name else 0
+        conflicts = review.unresolved(self.review_page.groups)
+        self.steps.set_badge(REVIEW, f"⚠ {conflicts}" if conflicts else str(count) if count
+                             else "")
+        new = sum(1 for r in self.session.rows
+                  if r.status == catalog.PENDING and r.plan is not None)
+        self.steps.set_badge(IMPORT, str(new) if new else "")
+        self.steps.set_badge(LIBRARIES, "!" if not self.configured else "")
+        self.import_page.update_buttons()
+
+    # ================================================================ steps
+    def go(self, index: int) -> None:
+        if index == self.page:
+            return
+        if self.page == LIBRARIES and self.libraries_page.dirty and self.configured:
+            answer = ask_save(self, "The library settings have unsaved changes.",
+                              "Library settings")
+            if answer == wx.ID_CANCEL:
+                return
+            if answer == wx.ID_YES and not self.libraries_page.save():
+                return
+            if answer == wx.ID_NO:
+                self.libraries_page.load(self.session.cfg)
+        if index != LIBRARIES and not self.configured:
+            self.info("Configure a library first, then click Save.")
+            index = LIBRARIES
+        self.page = index
+        self.book.ChangeSelection(index)
+        self.steps.select(index)
+        if index == REVIEW:
+            self.review_page.refresh()
+
+    # ================================================================ step 1: settings
+    def on_settings_saved(self, msg: str, tables_changed: bool) -> None:
+        self.session.settings_saved(Config.load())
+        self.previewer.cli = self.session.kicad_cli()
+        self.previewer.forget()
+        self.libraries_page.load(self.session.cfg)
+        self.reload()
+        if tables_changed:
+            self.info(msg + "\n\n" + RELOAD_NOTE, "KiCad libraries")
+
+    def on_switch_library(self, _):
+        self.session.switch_library(self.lib_choice.GetStringSelection())
+        self.review_page.clear_selection()
+        self.refresh()
+
+    def ensure_registered(self, lib: Library) -> None:
+        """A library that receives a component must be in KiCad the way its profile
+        asks: register it there if that is not done yet."""
+        if not lib.profile.kicad or lib.is_registered():
+            return
+        try:
+            res = lib.register()
+        except (OSError, ValueError) as e:
+            self.info(f"Cannot add {lib.name} to KiCad: {e}", icon=wx.ICON_WARNING)
+            return
+        self.info(f"The library \"{lib.name}\" was added to KiCad "
+                  f"({', '.join(f'{t} {s}' for t, s in res.items())}).\n\n" + RELOAD_NOTE,
+                  "Library added")
+
+    # ================================================================ step 2: archives
+    def add_archives(self, paths: List[Path]) -> None:
+        if not self.configured:
+            self.info("Configure a library first.")
+            return
+        jobs = self.session.add_archives(paths)
+        for row, job in jobs:
+            self.worker.submit(job, lambda ok, res, r=row: self._analyzed(r, ok, res))
+        if jobs:
+            names = ", ".join(p.name for p in paths[:3]) + ("…" if len(paths) > 3 else "")
+            self.import_page.say(f"Analysing {names}…")
+            self.import_page.refresh(select=[row for row, _ in jobs])
+            self._update_steps()
+
+    def _analyzed(self, row: ArchiveRow, ok: bool, res) -> None:
+        row = self.session.analyzed(row, ok, res)
+        if row is None:
+            return
+        self.import_page.refresh()
+        if self.import_page.selected() == [row]:
+            self.import_page.show_detail()
+        self._update_steps()
+
+    def stage(self, rows: List[ArchiveRow]) -> None:
+        """Prepare the import of ``rows`` into the active library, then open the
+        review. Nothing is written."""
+        jobs, notes = self.session.prepare(rows)
+        for row, library, job in jobs:
+            self.worker.submit(job, lambda ok, res, r=row, n=library: self._prepared(r, n, ok, res))
+        if notes:
+            self.review_page.say("\n".join(notes))
+        self.import_page.refresh()
+        self.go(REVIEW)
+        self.changes_updated()
+
+    def _prepared(self, row: ArchiveRow, library: str, ok: bool, res) -> None:
+        error = self.session.prepared(row, library, ok, res)
+        if error:
+            self.review_page.say(error)
+        self.refresh()
+
+    def forget_rows(self, rows: List[ArchiveRow]) -> None:
+        if any(r.entries for r in rows) and not ask(
+                self, f"Forget {len(rows)} archive(s)?\n\nThey disappear from this list and "
+                      f"kimport no longer tracks them. Their files stay in the libraries "
+                      f"(remove them in the Review step).", "Forget",
+                yes="Forget", no="Cancel"):
+            return
+        self.session.forget(rows)
+        self.import_page.say("")
+        self.reload()
+
+    def set_watching(self, on: bool) -> None:
+        if on:
+            dirs = [Path(d) for d in self.session.cfg.watch_dirs]
+            self.watcher = DownloadWatcher(dirs, self.session.cfg.watch_pattern)
+            self.timer.Start(1500)
+            self.import_page.say("Watching: " + ", ".join(map(str, dirs)))
+        else:
+            self.timer.Stop()
+            self.watcher = None
+
+    def on_timer(self, _):
+        if self.watcher:
+            new = self.watcher.poll()
+            if new:
+                self.add_archives(new)
+                self.RequestUserAttention()
+
+    # ================================================================ step 4: review
+    def request_preview(self, group: review.Group, part: review.Part, view) -> None:
+        """Draw ``part`` in the background, then show it in ``view`` (an SvgView)."""
+        if not self.previewer.available:
+            view.set_svg(None, "kicad-cli needed")
+            return
+        view.set_svg(None, "…")
+        lib = self.session.active_library()
+        plan = group.staged.plan if group.staged else None
+
+        def job():
+            if plan is not None:
+                return self.previewer.staged_item(plan, part.kind, part.name)
+            return self.previewer.library_item(lib, part.kind, part.name)
+
+        def done(ok, res):
+            try:
+                view.set_svg(res if ok else None, "" if ok else "no preview")
+            except RuntimeError:  # the panel was rebuilt in the meantime
+                pass
+
+        self.preview_worker.submit(job, done)
+
+    def unstage(self, staged: List[review.StagedImport]) -> None:
+        self.session.unstage(staged)
+        self.review_page.clear_selection()
+        self.refresh()
+
+    def discard_changes(self, name: str) -> None:
+        self.session.discard(name)
+        self.review_page.clear_selection()
+        self.review_page.say(f"Pending changes of {name} discarded.")
+        self.refresh()
+
+    def apply_changes(self) -> None:
+        name = self.session.active_name()
+        if not name or not self.session.changes.count(name) or self.busy:
+            return
+        self.ensure_registered(self.session.active_library())
+        self.review_page.say(f"Writing the changes to {name}…")
+        self.worker.submit(self.session.apply_job(), self._applied)
+        self.review_page.update_buttons()
+
+    def _applied(self, ok: bool, res) -> None:
+        if not ok:
+            self.review_page.say(f"{ERROR_MARK}Nothing applied: {res}")
+            self.review_page.update_buttons()
+            return
+        self.session.applied(res)
+        self.review_page.say(res.text() + ("" if res.errors else (
+            "\n\nIn KiCad, reload the libraries (or reopen the editor) to see the changes.")))
+        self.review_page.clear_selection()
+        self.reload()
+
+    # ================================================================ closing
+    def on_kicad_timer(self, _):
+        """KiCad closed: close too, without asking. The current task finishes
+        (``on_close``), the pending ones are dropped."""
+        if self.kicad and not process_alive(self.kicad):
+            self.kicad_timer.Stop()
+            for win in wx.GetTopLevelWindows():  # open modal dialogs included
+                if isinstance(win, wx.Dialog) and win.IsModal():
+                    win.EndModal(wx.ID_CANCEL)
+            self.Close(force=True)
+            # An open native message box would block the exit: force it, as on_close
+            # has already stopped the worker thread.
+            wx.CallLater(3000, os._exit, 0)
+
+    def on_close(self, evt):
+        pending = self.worker.pending
+        waiting = self.session.changes.count()
+        if evt.CanVeto() and (pending or waiting):
+            lines = []
+            if waiting:
+                lines.append(f"{waiting} change(s) not applied will be lost.")
+            if pending:
+                lines.append(f"{pending} task(s) still running or queued. The task in "
+                             f"progress is finished first so no library is left half-written; "
+                             f"queued tasks are cancelled.")
+            if not ask(self, "\n\n".join(lines) + "\n\nQuit anyway?", "Quit kimport",
+                       yes="Quit", no="Keep working"):
+                evt.Veto()
+                return
+        self.timer.Stop()
+        self.kicad_timer.Stop()
+        self.Hide()
+        with wx.BusyCursor():
+            self.preview_worker.shutdown(timeout=5)
+            self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
+        self.session.close()
+        self.previewer.close()
+        evt.Skip()
+
+
+def run():
+    prepare_process()  # before wx.App: sharp text and taskbar icon
+    app = wx.App()
+    native_dark = enable_dark_mode(app)
+    MainFrame(native_dark).Show()
+    app.MainLoop()

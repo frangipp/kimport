@@ -4,29 +4,35 @@ One row per archive (or component folder), with the libraries that hold it.
 Archives are dropped on the dashed area or on the list, or chosen by clicking
 the dashed area. "Import selected" stages the selected rows for the active
 library and opens the review, where nothing is written before "Apply".
+
+The page reads the session and calls the window for every action (add_archives,
+stage, forget_rows, set_watching).
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING, Callable, List, Optional
 
 import wx
 
 from kimport.catalog import ArchiveRow
-from ui_common import Dark, DropZone, LogView, PathDrop, set_enabled
+from kimport.session import Session
+from drawings import DropZone, PathDrop
+from theme import Dark, set_enabled
+from widgets import LogView
 
 if TYPE_CHECKING:
-    from gui_wx import MainFrame
+    from main_window import MainFrame
 
 
 class ImportPage(wx.Panel):
     COLS = (("Archive", 220), ("Source", 230), ("Reference", 150), ("Libraries", 150),
             ("Status", 90), ("Date", 120))
 
-    def __init__(self, parent, frame: "MainFrame"):
+    def __init__(self, parent, session: Session, window: "MainFrame",
+                 on_next: Callable[[], None]):
         super().__init__(parent)
-        self.frame = frame
+        self.session, self.window = session, window
         self.rows: List[ArchiveRow] = []
         v = wx.BoxSizer(wx.VERTICAL)
 
@@ -43,14 +49,14 @@ class ImportPage(wx.Panel):
         search.Add(self.search_btn, 0)
         v.Add(search, 0, wx.EXPAND | wx.ALL, 8)
 
-        self.drop = DropZone(self, frame.add_archives)
+        self.drop = DropZone(self, window.add_archives)
         v.Add(self.drop, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
 
         self.list = wx.ListCtrl(self, style=wx.LC_REPORT)
         for i, (c, w) in enumerate(self.COLS):
             self.list.InsertColumn(i, c, width=self.FromDIP(w))
         self.list.SetMinSize(self.FromDIP(wx.Size(300, 120)))
-        self.list.SetDropTarget(PathDrop(frame.add_archives))
+        self.list.SetDropTarget(PathDrop(window.add_archives))
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_selection)
         self.list.Bind(wx.EVT_LIST_ITEM_DESELECTED, self.on_selection)
         self.list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda e: self.on_import(None))
@@ -69,11 +75,11 @@ class ImportPage(wx.Panel):
         row.Add(self.import_btn, 0, wx.RIGHT, 6)
         row.Add(self.forget_btn, 0, wx.RIGHT, 12)
         self.watch = wx.CheckBox(self, label="Watch the Downloads folder")
-        self.watch.Bind(wx.EVT_CHECKBOX, lambda e: frame.set_watching(self.watch.GetValue()))
+        self.watch.Bind(wx.EVT_CHECKBOX, lambda e: window.set_watching(self.watch.GetValue()))
         row.Add(self.watch, 0, wx.ALIGN_CENTER_VERTICAL)
         row.AddStretchSpacer()
         nxt = wx.Button(self, label="Next: Standardize  →")
-        nxt.Bind(wx.EVT_BUTTON, lambda e: frame.go(2))
+        nxt.Bind(wx.EVT_BUTTON, lambda e: on_next())
         row.Add(nxt, 0)
         v.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
 
@@ -84,10 +90,10 @@ class ImportPage(wx.Panel):
         self.update_buttons()
 
     # ----------------------------------------------------------- list
-    def show(self, rows: List[ArchiveRow], select: List[ArchiveRow] = None) -> None:
+    def refresh(self, select: Optional[List[ArchiveRow]] = None) -> None:
         """Redraw the list; keeps the selection unless ``select`` is given."""
         keep = {id(r) for r in (select if select is not None else self.selected())}
-        self.rows = list(rows)
+        self.rows = list(self.session.rows)
         self.list.Freeze()
         try:
             self.list.DeleteAllItems()
@@ -122,7 +128,7 @@ class ImportPage(wx.Panel):
 
     def update_buttons(self) -> None:
         sel = self.selected()
-        target = self.frame.active_name()
+        target = self.session.active_name()
         importable = [r for r in sel if not r.busy and not r.error and r.available]
         set_enabled(self.import_btn, bool(importable) and bool(target))
         self.import_btn.SetLabel(f"Import selected into {target}  →" if target
@@ -131,19 +137,26 @@ class ImportPage(wx.Panel):
         self.Layout()
 
     def on_selection(self, _):
+        self.show_detail()
+        self.update_buttons()
+
+    def show_detail(self) -> None:
+        """What is known of the selected archive, in the log."""
         sel = self.selected()
         if len(sel) == 1:
-            self.log.SetValue(sel[0].detail)
-        self.update_buttons()
+            self.say(sel[0].detail)
+
+    def say(self, text: str) -> None:
+        self.log.SetValue(text)
 
     # ----------------------------------------------------------- actions
     def on_import(self, _):
         if self.import_btn.IsEnabled():
-            self.frame.stage(self.selected())
+            self.window.stage(self.selected())
 
     def on_forget(self, _):
         if self.forget_btn.IsEnabled():
-            self.frame.forget_rows([r for r in self.selected() if not r.busy])
+            self.window.forget_rows([r for r in self.selected() if not r.busy])
 
     def copy_selection(self) -> None:
         rows = ["\t".join(r.row()) for r in self.selected()]
@@ -175,7 +188,3 @@ class ImportPage(wx.Panel):
         menu.Bind(wx.EVT_MENU, self.on_forget, item)
         self.list.PopupMenu(menu)
         menu.Destroy()
-
-    def add_paths_hint(self, paths: List[Path]) -> None:
-        names = ", ".join(p.name for p in paths[:3]) + ("…" if len(paths) > 3 else "")
-        self.log.SetValue(f"Analysing {names}…")
