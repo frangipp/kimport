@@ -42,7 +42,7 @@ Pads, pins and graphics are never modified.
 
 ## Status
 
-Version 0.5.0, under development.
+Version 0.5.1, under development.
 
 | Step | State |
 | --- | --- |
@@ -66,8 +66,7 @@ Current limits:
    ```powershell
    & "C:\Program Files\KiCad\10.0\bin\python.exe" tools\install_plugin.py
    ```
-3. Start KiCad and open the PCB editor: **Import components** is in the toolbar. The
-   first start can take a minute while KiCad prepares the plugin's environment.
+3. Start KiCad and open the PCB editor: **Import components** is in the toolbar.
 4. Click it. The first time, the **Libraries** step opens: choose your project folder,
    then a name and a folder for your library, and click **Save**.
 
@@ -78,7 +77,7 @@ To uninstall, run the same command with `--uninstall`.
 ## Documentation
 
 - [Usage](doc/usage.md): command line, settings, troubleshooting
-- [Architecture](doc/architecture.md): tools, project structure, how an import works
+- [Architecture](doc/architecture.md): tools, role of each module, how an import works
 - [Development](doc/development.md): setup, tests, adding a provider
 
 ## Why an LLM?

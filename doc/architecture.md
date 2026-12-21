@@ -6,47 +6,83 @@
 | --- | --- |
 | Python ≥ 3.9, standard library only | The core (`kimport/`) |
 | wxPython, shipped with KiCad | The plugin window |
-| KiCad IPC API | Launching the plugin from the PCB editor |
+| KiCad IPC API | Launching the plugin from the PCB editor, finding the open project |
 | `kicad-cli` | Converting legacy and older file formats, drawing the previews |
-| `kicad-python` (optional) | Finding the open project and `kicad-cli` |
 | pytest | Tests |
 
-The plugin installs no dependency. KiCad only shows the button once
-`pip install -r requirements.txt` has succeeded in the plugin's environment, so an
-empty `requirements.txt` keeps it working offline.
+The plugin installs no dependency.
 
 ## Structure
 
 ```
-kimport/              core, independent of the UI
-  archive.py          safe extraction, inventory of the files
-  sources.py          provider detection
-  importer.py         analysis (plan), then import
-  library.py          library files, KiCad tables, backups, history
-  catalog.py          component list: one row per archive, history
-  review.py           pending changes, review tree, conflicts, applying
-  preview.py          drawings of symbols and footprints (kicad-cli)
-  kicad_items.py      names, properties and 3D models of symbols and footprints
-  sexpr.py            lossless S-expression parser and writer
-  kicadcli.py         calls to kicad-cli
-  kicad_env.py        KiCad folders, executables and parent process
-  config.py           settings
-  watcher.py          Downloads folder watcher
-  cli.py              command line
-plugin/               KiCad plugin
-  plugin.json         manifest read by KiCad
-  kimport_action.py   entry point
-  gui_wx.py           main window: step band, active library, Standardize step
-  config_panel.py     Libraries step (settings)
-  import_page.py      Import step
-  review_page.py      Review step
-  ui_common.py        shared controls and dark theme
-  worker.py           background tasks
-tools/                plugin installation, icon generation
-tests/                automated tests
+kimport/     core: everything that reads or writes files, no user interface
+plugin/      the window opened by the KiCad button
+tools/       plugin installation, icon generation
+tests/       automated tests
 ```
 
-The window and the command line both call the core; neither contains import logic.
+The window and the command line both call the core, and both write through the same
+function (`review.apply_changes`). Dependencies go one way: `plugin/` uses `kimport/`,
+never the opposite.
+
+### Core (`kimport/`)
+
+Reading an archive:
+
+| Module | Role | Must not |
+| --- | --- | --- |
+| `archive.py` | Safe extraction, inventory of the files | Run or trust anything in an archive |
+| `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
+| `importer.py` | `Importer.analyze` builds an `ImportPlan`; `Importer.apply` writes it | Write while analysing; apply a plan with an open conflict |
+| `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
+
+The library:
+
+| Module | Role | Must not |
+| --- | --- | --- |
+| `profile.py` | `LibraryProfile`: name, folders, layout of a library; path helpers | Touch files |
+| `library.py` | `Library`: symbols, footprints, 3D models, history, backups, move, delete | Decide what to do with a conflict |
+| `kicad_tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
+| `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
+| `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
+
+State and settings:
+
+| Module | Role | Must not |
+| --- | --- | --- |
+| `config.py` | `Config`: the settings file, its backup and its repair | Lose a damaged file (it is set aside) |
+| `settings.py` | `SettingsEdit`: a set of changes to the libraries, checked then applied | Write or move anything before every check has passed |
+| `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
+| `cli.py` | Command line | Have its own import logic |
+
+KiCad and files:
+
+| Module | Role | Must not |
+| --- | --- | --- |
+| `kicad_items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or graphics |
+| `sexpr.py` | Lossless S-expression parser and writer | Interpret or round numbers |
+| `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
+| `preview.py` | Cached drawings of symbols and footprints | Write in a library |
+| `kicad_api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
+| `kicad_env.py` | KiCad folders, executables and parent process | |
+| `files.py` | Atomic writes, path comparison, free names | |
+
+### Window (`plugin/`)
+
+| Module | Role |
+| --- | --- |
+| `plugin.json` | Manifest read by KiCad |
+| `kimport_action.py` | Entry point |
+| `main_window.py` | `MainFrame`: step band, active library; runs the jobs of the session, asks the questions, tells the pages to redraw |
+| `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
+| `theme.py` | Colours, dark mode, icons |
+| `widgets.py` | Shared controls: lists, logs, copyable texts, path fields |
+| `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
+| `dialogs.py` | Questions asked in several places |
+| `worker.py` | Background thread |
+
+A page receives the session and the window. It reads the session, calls the window to
+act, and is redrawn by it. Pages do not know each other.
 
 ## How an import works
 
@@ -65,8 +101,8 @@ Steps 1 to 5 produce an `ImportPlan` and leave the library untouched. In the win
 the plan then waits in a `ChangeSet` (`review.py`) with the removals the user marked;
 the Review step shows the library as it will be, and the user chooses what to do with
 each conflict. Step 6 applies everything at once: removals first, then imports, each
-item in conflict following its own choice. Copying a component between libraries builds the same kind of plan from an existing
-library.
+item in conflict following its own choice. Copying a component between libraries builds
+the same kind of plan from an existing library.
 
 ## Design choices
 
@@ -76,6 +112,8 @@ library.
   suspicious compression ratios are refused. Nothing in an archive is executed.
 - **Safe writes.** Files are written to a temporary file, then renamed, after a backup.
   Deleting a library never touches its root folder, the project or `.kimport`.
+- **No broken library.** KiCad refuses a whole symbol library if the parent of a derived
+  symbol is missing, so a parent still in use is not removed.
 - **One task at a time.** Long operations run in order on a single background thread.
   On closing, the current task is given time to finish and the pending ones are dropped.
   Drawings for the preview use a second thread, so they never wait behind an import.
@@ -83,6 +121,16 @@ library.
   "Apply" in the Review step (settings are written by "Save" in the Libraries step).
 
 ## KiCad integration
+
+KiCad knows two types of plugins. For a `python` plugin it prepares a Python environment
+and runs `pip` at each start, before the button appears. For an `exec` plugin
+the button is there at once. So on Windows `tools/install_plugin.py` writes a small
+launcher, `kimport.cmd`, which starts `kimport_action.py` with KiCad's own Python, and
+installs the plugin as `exec`. The `plugin.json` of the repository keeps the `python`
+type, for the other systems.
+
+KiCad gives the plugin the address of its API in the environment. `kicad_api.py` sends it
+one request (the open documents) without the `kicad-python` package.
 
 Libraries are registered in `sym-lib-table` and `fp-lib-table`, either the project's
 (with `${KIPRJMOD}` paths) or the global ones. They can also be pinned as favourites, in

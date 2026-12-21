@@ -30,7 +30,7 @@ step. Each step has its own log under its buttons.
      `kicad-cli`), choose what to do for each conflict, or remove it.
    - **Remove selected** (or Del) marks whole components; untick on the right the
      symbol, footprint or 3D model to keep. A 3D model still used by a footprint is
-     kept.
+     kept, and so is a symbol from which another one is derived.
    - **Apply** writes everything. It is greyed out while a conflict has no choice.
 
 ## Command line
@@ -70,6 +70,8 @@ the policy (`--policy`) decides for all of them:
 
 ## Files written
 
+Characters that KiCad does not accept in a library name, such as spaces, become `_`.
+
 Default layout of a library. It can be edited, with `{name}` standing for the library
 name:
 
@@ -84,7 +86,9 @@ name:
 Deleting a library together with its files moves them to `.kimport/trash/`. Empty
 that folder by hand when you no longer need them.
 
-The settings are stored in `%APPDATA%\kimport\config.json`.
+The settings are stored in `%APPDATA%\kimport\config.json`, with a copy of the previous
+version in `config.json.bak`. If the file is damaged, it is set aside as
+`config.damaged-<date>.json`, the copy is used, and kimport tells you.
 
 ## 3D model paths
 
@@ -102,10 +106,8 @@ footprints are updated.
 
 - Check in **Preferences > Plugins** that the API is enabled and that kimport is listed
   without an error.
-- KiCad shows the button only once the plugin's Python environment is ready. If this
-  fails, recreate the environment from the same panel, then restart KiCad.
-- The environment is in
-  `%LOCALAPPDATA%\kicad\10.0\python-environments\io.github.kimport.importer`.
+- Close KiCad and run `tools/install_plugin.py` again, for example after moving or
+  updating KiCad: the plugin starts with the Python of the KiCad it was installed for.
 
 **A new library does not appear in KiCad**
 
