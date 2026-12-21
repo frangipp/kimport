@@ -57,14 +57,19 @@ class KicadCli:
         with tempfile.TemporaryDirectory(prefix="kimport_fp_") as tmp:
             src_dir = Path(tmp) / "src.pretty"
             src_dir.mkdir()
-            legacy = [f for f in files if f.suffix.lower() == ".mod"]
+            sources = [f for f in files if f.suffix.lower() == ".mod"]  # holds several footprints
             for f in files:
                 if f.suffix.lower() == ".kicad_mod":
                     shutil.copy2(f, src_dir / f.name)
             if any(src_dir.iterdir()):
-                self._run(["fp", "upgrade", "--force", "--output", str(out_dir), str(src_dir)])
-            for f in legacy:  # legacy library: one file holds several footprints
-                self._run(["fp", "upgrade", "--force", "--output", str(out_dir), str(f)])
+                sources.append(src_dir)
+            for i, src in enumerate(sources):
+                # kicad-cli refuses an existing output folder, and writes nothing
+                # (without an error) when its name does not end with .pretty.
+                converted = Path(tmp) / f"out{i}.pretty"
+                self._run(["fp", "upgrade", "--force", "--output", str(converted), str(src)])
+                for f in converted.glob("*.kicad_mod"):
+                    shutil.copy2(f, out_dir / f.name)
         return sorted(out_dir.glob("*.kicad_mod"))
 
     def export_svg(self, kind: str, library: Path, name: str, out_dir: Path) -> Path:
