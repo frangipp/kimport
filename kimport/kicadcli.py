@@ -72,10 +72,10 @@ class KicadCli:
                     shutil.copy2(f, out_dir / f.name)
         return sorted(out_dir.glob("*.kicad_mod"))
 
-    def export_svg(self, kind: str, library: Path, name: str, out_dir: Path) -> Path:
+    def export_svg(self, kind: str, library: Path, name: str, out_dir: Path) -> List[Path]:
         """Draw one symbol (``kind`` "symbol", from a .kicad_sym) or one footprint
-        ("footprint", from a .pretty folder) as an SVG file in the empty folder
-        ``out_dir``."""
+        ("footprint", from a .pretty folder) as SVG files in the empty folder
+        ``out_dir``: one per unit for a symbol."""
         out_dir.mkdir(parents=True, exist_ok=True)
         if kind == "symbol":
             self._run(["sym", "export", "svg", "--symbol", name, "--output", str(out_dir),
@@ -83,7 +83,8 @@ class KicadCli:
         else:
             self._run(["fp", "export", "svg", "--footprint", name, "--output", str(out_dir),
                        str(library)], timeout=60)
-        found = sorted(out_dir.glob("*.svg"))
+        found = [f for f in out_dir.glob("*.svg") if not f.stem.endswith("_demorgan")]
+        found.sort(key=lambda f: (len(f.name), f.name))      # unit 10 after unit 9
         if not found:
             raise KicadCliError(f"no drawing produced for {name}")
-        return found[0]
+        return found

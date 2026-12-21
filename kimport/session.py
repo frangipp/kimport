@@ -6,6 +6,7 @@ receives its result (``ok``, then the result or the exception), in the UI thread
 
     add_archives -> jobs -> analyzed        an archive becomes a row of the Import step
     prepare      -> jobs -> prepared        a row becomes a pending import, standardized
+    set_rule, set_fix -> jobs -> standardized    the fixes of a pending import change
     apply_job    -> job  -> applied         the pending changes are written
 """
 
@@ -36,6 +37,7 @@ class Session:
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
         self._content: Dict[str, review.LibraryContent] = {}
         self._stale: Set[int] = set()    # pending imports whose conflicts must be checked
+        self._updating: Dict[int, int] = {}    # pending import -> updates not received yet
 
     # ================================================================ libraries
     @property
@@ -203,7 +205,10 @@ class Session:
             return ""
         staged = review.StagedImport(library, res, current.archive)
         self.changes.stage(staged)
-        self._standardize([staged])                # the rules may have changed meanwhile
+        options = self.cfg.profile(library).standardize
+        if res.standard is None or res.standard.options != standardize.rules_in_use(options):
+            standardize.standardize(res, options)  # the rules have changed meanwhile
+            self._stale.add(staged.id)
         current.staged.append(library)
         current.reference = current.reference or res.reference
         return ""
@@ -216,25 +221,43 @@ class Session:
     def rules(self) -> Dict[str, bool]:
         """Which rules are on for the active library."""
         options = self.cfg.profile().standardize if self.cfg.configured else {}
-        return {r.id: standardize.rule_on(options, r.id) for r in standardize.RULES}
+        return standardize.rules_in_use(options)
 
-    def set_rule(self, rule: str, on: bool) -> None:
-        """Switch a rule of the active library, for its pending imports and the next ones."""
+    def set_rule(self, rule: str, on: bool) -> List[Tuple[review.StagedImport, Job]]:
+        """Switch a rule of the active library, for its pending imports and the next ones.
+        Returns the jobs that update the pending ones."""
         self.cfg.profile().standardize[rule] = on
         self.cfg.save()
-        self._standardize(self.staged())
+        return [self._standardize(s) for s in self.staged()]
 
-    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool) -> None:
+    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool
+                ) -> List[Tuple[review.StagedImport, Job]]:
         """Apply or leave out one fix of a pending import."""
         staged.plan.standard.choices[fix.key] = on
-        self._standardize([staged])
+        return [self._standardize(staged)]
 
-    def _standardize(self, staged: List[review.StagedImport]) -> None:
-        for s in staged:
-            profile = self.cfg.profile(s.library)
-            if profile is not None:
-                standardize.standardize(s.plan, profile.standardize)
-                self._stale.add(s.id)
+    def _standardize(self, staged: review.StagedImport) -> Tuple[review.StagedImport, Job]:
+        options = dict(self.cfg.profile(staged.library).standardize)
+        self._updating[staged.id] = self._updating.get(staged.id, 0) + 1
+        return staged, lambda: standardize.compute(staged.plan, options)
+
+    def standardized(self, staged: review.StagedImport, ok: bool, res) -> str:
+        """Returns the error to show, if any."""
+        left = self._updating.pop(staged.id, 0) - 1
+        if left > 0:
+            self._updating[staged.id] = left       # a newer result is on its way
+            return ""
+        if not ok:
+            return f"{ERROR_MARK}{staged.reference or staged.archive}: {res}"
+        if left == 0:
+            standardize.commit(staged.plan, res)
+            self._stale.add(staged.id)
+        return ""
+
+    @property
+    def updating(self) -> bool:
+        """Fixes are being applied to a pending import: not the time to write it."""
+        return bool(self._updating)
 
     def _check_stale(self) -> None:
         """Compare with the library again the imports changed since the last time. Not at each
@@ -244,8 +267,12 @@ class Session:
                 self.importer().check_conflicts(s.plan)
                 self._stale.discard(s.id)
 
-    def preparing(self) -> int:
-        return sum(1 for r in self.rows if r.task == catalog.PREPARING)
+    def preparing(self) -> List[ArchiveRow]:
+        return [r for r in self.rows if r.task == catalog.PREPARING]
+
+    def conflicts(self) -> int:
+        """Items of the active library that wait for a choice."""
+        return sum(len(s.plan.unresolved()) for s in self.staged())
 
     def _row_of(self, staged: review.StagedImport) -> Optional[ArchiveRow]:
         return next((r for r in self.rows if r.archive == staged.archive
@@ -257,6 +284,7 @@ class Session:
             row = self._row_of(s)
             if row is not None:
                 row.staged.remove(s.library)
+            self._updating.pop(s.id, None)
             self.on_plan_dropped(s.plan)
             self.changes.unstage(s)
 

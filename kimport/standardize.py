@@ -9,7 +9,11 @@ unless the user unticks them; the others wait to be ticked.
 can be undone at any time. Nothing is written to a library here.
 
 Pads and pins are never changed. This is checked after each fix, and a fix that breaks the
-rule is dropped.
+rule is dropped. One rule, off by default, moves and renames pins: "Merge similar pins". It
+keeps every pin, with its number and its type, so every pad stays connected.
+
+:func:`compute` works on copies and :func:`commit` puts the result in the plan, so that the
+window can do the first one in the background.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from __future__ import annotations
 import copy
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from . import geometry as geo
 from . import kicad_items as ki
@@ -28,6 +32,7 @@ from .sexpr import Node, QStr, dumps, find, find_all, head
 from .step_model import StepError, read_solids
 
 KEEP_REFERENCES = "keep_references"     # option of the rule "fields"
+MERGE = "merge_pins"
 
 TEXT = 1.27                 # symbols: text size (S3.2)
 BODY_LINE = 0.254           # symbols: outline (S3.3)
@@ -61,6 +66,10 @@ RULES = (
     Rule("body", "symbol", "Body", "Outline of 0.254 mm, filled with the background colour"),
     Rule("arrows", "symbol", "Arrows over the pins",
          "Remove the small arrows some providers draw on the pins"),
+    Rule(MERGE, "symbol", "Merge similar pins",
+         "Several GND pins become one, named GND[5] for five pins. They are stacked at the "
+         "same place, and the pad numbers are hidden with a text size of 0. Every pad stays "
+         "connected.", default=False),
     Rule("courtyard", "footprint", "Courtyard",
          "Rectangle around the pads and the body, with the margin of the convention"),
     Rule("lines", "footprint", "Line widths",
@@ -88,22 +97,32 @@ class Fix:
     sure: bool = True
     applied: bool = False
     note: str = ""               # why it is not sure, or why it was dropped
+    part: str = ""               # what it is about, for a rule that makes several fixes
 
     @property
-    def key(self) -> Tuple[str, str]:
-        return self.rule, self.item
+    def key(self) -> Tuple[str, str, str]:
+        return self.rule, self.item, self.part
 
 
 @dataclass
 class State:
     """What the standardization knows of a plan (``ImportPlan.standard``)."""
     originals: Dict[int, Tuple[str, Node]] = field(default_factory=dict)  # id(item) -> as read
-    choices: Dict[Tuple[str, str], bool] = field(default_factory=dict)    # ticked by the user
+    choices: Dict[Tuple[str, str, str], bool] = field(default_factory=dict)    # ticked by the user
     fixes: List[Fix] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
     solids: Dict[int, object] = field(default_factory=dict)  # id(item) -> 3D shape, or why not
     verdicts: Dict[int, placement.Verdict] = field(default_factory=dict)
     revision: int = 0            # changes with the content of the items
+    options: Dict[str, bool] = field(default_factory=dict)   # rules in use
+
+
+@dataclass
+class Outcome:
+    """Result of :func:`compute`, not in the plan yet."""
+    state: State
+    symbols: List[Tuple[object, str, Node]]      # item, its new name and content
+    footprints: List[Tuple[object, str, Node]]
 
 
 class _Unsure(str):
@@ -120,34 +139,56 @@ def _unsure(text: str, note: str) -> _Unsure:
 def standardize(plan: ImportPlan, options: Mapping[str, bool]) -> State:
     """Apply the rules to the items of ``plan``, from the state they had in the archive.
     The conflicts with the library must be checked again afterwards."""
-    state = plan.standard = plan.standard or State()
+    return commit(plan, compute(plan, options))
+
+
+def rules_in_use(options: Mapping[str, bool]) -> Dict[str, bool]:
+    return {r.id: rule_on(options, r.id) for r in RULES}
+
+
+def compute(plan: ImportPlan, options: Mapping[str, bool]) -> Outcome:
+    """What the rules make of ``plan``. Its items are not changed."""
+    known = plan.standard = plan.standard or State()
     for item in plan.items:
-        if id(item) not in state.originals:
-            state.originals[id(item)] = (item.name, item.node)
-    state.fixes, state.notes = [], []
-    state.revision += 1
+        if id(item) not in known.originals:
+            known.originals[id(item)] = (item.name, item.node)
+    # The copies of the choices and the lists are ours, what is slow to read is shared.
+    state = State(known.originals, dict(known.choices), solids=known.solids,
+                  verdicts=known.verdicts, options=rules_in_use(options))
+    out = Outcome(state, [], [])
     taken = {state.originals[id(s)][0] for s in plan.symbols}
     renamed: Dict[str, str] = {}
     for s in plan.symbols:
         name, node = state.originals[id(s)]
         ctx = _Context(options, plan, taken=taken - {name})
         node = _run(state, options, "symbol", name, copy.deepcopy(node), SYMBOL_RULES, ctx)
+        node = _merge_pins(state, options, name, node)
         new = ki.symbol_name(node)
         if new != name:
             renamed[name] = new
             taken = taken - {name} | {new}
-        if new != s.name:
-            s.resolution = None        # the choice was about another item
-        s.name, s.node = new, node
-    for s in plan.symbols:
-        parent = ki.symbol_extends(s.node)
+        out.symbols.append((s, new, node))
+    for _, _, node in out.symbols:
+        parent = ki.symbol_extends(node)
         if parent in renamed:
-            ki.set_extends(s.node, renamed[parent])
+            ki.set_extends(node, renamed[parent])
     for f in plan.footprints:
         name, node = state.originals[id(f)]
         ctx = _Context(options, plan, connector=_is_connector(plan, name, node))
         node = _run(state, options, "footprint", name, copy.deepcopy(node), FOOTPRINT_RULES, ctx)
-        f.node = _place_model(plan, options, f, name, node)
+        out.footprints.append((f, f.name, _place_model(plan, state, options, f, name, node)))
+    return out
+
+
+def commit(plan: ImportPlan, outcome: Outcome) -> State:
+    """Put the result of :func:`compute` in the plan."""
+    state, new = plan.standard, outcome.state
+    state.fixes, state.notes, state.options = new.fixes, new.notes, new.options
+    for item, name, node in outcome.symbols + outcome.footprints:
+        if name != item.name:
+            item.resolution = None     # the choice was about another item
+        item.name, item.node = name, node
+    state.revision += 1
     return state
 
 
@@ -360,25 +401,24 @@ def _prefix(sym: Node, ctx: _Context) -> Optional[str]:
 
 def _symbol_body(sym: Node) -> Optional[Box]:
     """Rectangle that holds the drawings, or the inner end of the pins if there is none."""
+    lines = _pin_lines(p for _, p in _pins(sym))
     boxes = [geo.shapes_box([n]) for _, u in _units(sym) for n in u
-             if head(n) in ("rectangle", "polyline", "circle", "arc") and not _over_a_pin(sym, n)]
+             if head(n) in ("rectangle", "polyline", "circle", "arc") and not _over_a_pin(lines, n)]
     ends = [e for e in (_pin_ends(p) for _, p in _pins(sym)) if e]
     return geo.union(*boxes) or Box.around(e[1] for e in ends)
 
 
-def _over_a_pin(sym: Node, shape: Node) -> bool:
-    """Small drawing lying on a pin, outside the body."""
+def _pin_lines(pins: Iterable[Node]) -> List[Box]:
+    return [Box.around(e[:2]).grown(0.7) for e in map(_pin_ends, pins) if e]
+
+
+def _over_a_pin(lines: List[Box], shape: Node) -> bool:
+    """Small drawing lying on one of these pins, outside the body."""
     box = geo.shapes_box([shape])
     if box is None or max(box.width, box.height) > 2.0:
         return False
-    for _, p in _pins(sym):
-        ends = _pin_ends(p)
-        if ends:
-            line = Box.around(ends[:2]).grown(0.7)
-            if (line.x1 <= box.x1 and box.x2 <= line.x2 and line.y1 <= box.y1
-                    and box.y2 <= line.y2):
-                return True
-    return False
+    return any(line.x1 <= box.x1 and box.x2 <= line.x2 and line.y1 <= box.y1
+               and box.y2 <= line.y2 for line in lines)
 
 
 def _text(sym: Node, ctx: _Context) -> Optional[str]:
@@ -460,8 +500,9 @@ def _close_rectangle(unit: Node) -> bool:
 
 def _arrows(sym: Node, ctx: _Context) -> Optional[str]:
     count = 0
+    lines = _pin_lines(p for _, p in _pins(sym))
     for _, unit in _units(sym):
-        marks = {id(n) for n in find_all(unit, "polyline") if _over_a_pin(sym, n)}
+        marks = {id(n) for n in find_all(unit, "polyline") if _over_a_pin(lines, n)}
         unit[:] = [n for n in unit if id(n) not in marks]
         count += len(marks)
     return _unsure(f"{count} small lines removed",
@@ -471,6 +512,90 @@ def _arrows(sym: Node, ctx: _Context) -> Optional[str]:
 SYMBOL_RULES: Dict[str, RuleFunction] = {
     "name": _name, "fields": _fields, "prefix": _prefix, "body": _body, "arrows": _arrows,
     "text": _text}
+
+
+# ---------------------------------------------------------------- merging pins
+_NOT_CONNECTED = re.compile(r"(NC|N\.C\.?|DNC|DNU|RES|RSVD?|RESERVED)$", re.I)
+_GROUND = re.compile(r"([ADPS]|EP_?)?GND[ADPS]?|VSS[A-Z]?|VEE|EP|EPAD|PAD|THERMAL(_?PAD)?|"
+                     r"SHIELD|SH|SHELL", re.I)
+_SUPPLY = re.compile(r"[ADPL]?V(DD|CC|IN|BAT|BUS|SYS|S|PP)[A-Z]?|[AP]VIN", re.I)
+
+
+def _merge_pins(state: State, options, name: str, sym: Node) -> Node:
+    """Stack the pins that carry the same signal: one fix per signal. The first pin takes
+    the name ``GND[5]``. The others lie under it with texts of size 0 rather than hidden:
+    KiCad connects a hidden power pin to the net of its name, without a wire."""
+    if not rule_on(options, MERGE):
+        return sym
+    keys = []
+    for suffix, pin in _pins(sym):
+        key = _signal(suffix, pin)
+        if key and key not in keys:
+            keys.append(key)
+    for key in keys:
+        trial = copy.deepcopy(sym)
+        pins = [p for suffix, p in _pins(trial) if _signal(suffix, p) == key]
+        if len(pins) < 2:
+            continue
+        signal = key[1]
+        names = list(dict.fromkeys(_pin_text(p, "name") for p in pins))
+        fix = Fix(MERGE, "symbol", name, f"{', '.join(names)} (pads "
+                  f"{', '.join(_pin_text(p, 'number') for p in pins)}) → {signal}[{len(pins)}]",
+                  *_same_signal(signal, len(names) > 1), part=signal)
+        state.fixes.append(fix)
+        if not state.choices.get(fix.key, fix.sure):
+            continue
+        _stack(trial, pins, f"{signal}[{len(pins)}]")
+        if _connections(trial) != _connections(sym):
+            fix.note = "dropped: it would have lost a pin"
+            continue
+        fix.applied, sym = True, trial
+    return sym
+
+
+def _signal(suffix: str, pin: Node) -> Optional[Tuple[str, str, str]]:
+    """Pins with the same result may be merged: unit, name without the number some providers
+    add (VSS_1, VSS_2), shape."""
+    name = _pin_text(pin, "name")
+    base = re.sub(r"_\d+$", "", name) or name
+    if _hidden(pin) or _pin_ends(pin) is None or base in ("", "~") or _NOT_CONNECTED.match(base):
+        return None
+    if str(pin[1]) == "no_connect":
+        return None
+    return suffix, base, str(pin[2])
+
+
+def _same_signal(name: str, numbered: bool) -> Tuple[bool, bool, str]:
+    """``sure``, ``applied`` and ``note`` of a fix. Two outputs or two inputs of the same name
+    may belong to two channels: only grounds and supplies are sure."""
+    if _GROUND.fullmatch(name) or _SUPPLY.fullmatch(name):
+        return True, False, ""
+    return False, False, ("their names differ by a number: " if numbered else "") + \
+        "check in the datasheet that these pads are the same signal"
+
+
+def _stack(sym: Node, pins: List[Node], name: str) -> None:
+    """Put ``pins`` at the place of the highest one, which shows the name for all."""
+    pins = sorted(pins, key=lambda p: (-_pin_ends(p)[0][1], _pin_ends(p)[0][0]))
+    first = pins[0]
+    lines = _pin_lines(pins[1:])
+    for _, unit in _units(sym):         # the arrows of the pins that move
+        unit[:] = [n for n in unit if head(n) != "polyline" or not _over_a_pin(lines, n)]
+    for p in pins:
+        for what in ("at", "length"):
+            new, old = find(first, what), find(p, what)
+            if p is not first and new is not None and old is not None:
+                old[:] = copy.deepcopy(new)
+        _set_font(find(p, "number"), 0)
+        if p is first:
+            find(p, "name")[1] = QStr(name)
+        else:
+            _set_font(find(p, "name"), 0)
+
+
+def _connections(sym: Node) -> List[Tuple[str, ...]]:
+    """What merging must keep: every pin, with its unit, number, type and shape."""
+    return sorted((unit, _pin_text(p, "number"), str(p[1]), str(p[2])) for unit, p in _pins(sym))
 
 
 # ===================================================================== footprints
@@ -612,10 +737,10 @@ def model_placement(fp: Node) -> Optional[placement.Placement]:
     return placement.Placement(offset, triple("rotate", (0.0, 0.0, 0.0)))
 
 
-def _place_model(plan: ImportPlan, options, item: FootprintItem, name: str, fp: Node) -> Node:
+def _place_model(plan: ImportPlan, state: State, options, item: FootprintItem, name: str,
+                 fp: Node) -> Node:
     if item.model is None or not rule_on(options, "model"):
         return fp
-    state = plan.standard
     solids = model_shape(plan, item)
     if solids is None:
         state.notes.append(f"{item.model.name}: position not checked "

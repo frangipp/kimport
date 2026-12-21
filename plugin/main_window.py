@@ -53,7 +53,8 @@ class MainFrame(wx.Frame):
         self.SetIcons(app_icons())
         self.session = Session(Config.load())
         self.worker = Worker()                     # writes, analyses: one at a time, in order
-        self.preview_worker = Worker()             # drawings: never wait behind an import
+        self.fix_worker = Worker()                 # fixes ticked by the user: in order too
+        self.preview_worker = Worker(threads=2)    # drawings: never wait behind an import
         self.previewer = Previewer(self.session.kicad_cli())
         self.session.on_plan_dropped = self.previewer.forget
         self.watcher = None
@@ -117,7 +118,7 @@ class MainFrame(wx.Frame):
     @property
     def busy(self) -> bool:
         """A write or an analysis is running or queued."""
-        return self.worker.busy
+        return self.worker.busy or self.session.updating
 
     def info(self, text: str, title: str = "kimport", icon: int = wx.ICON_INFORMATION) -> None:
         wx.MessageBox(text, title, wx.OK | icon, self)
@@ -138,24 +139,25 @@ class MainFrame(wx.Frame):
         self.refresh()
 
     def refresh(self) -> None:
-        self.import_page.refresh()
-        self.changes_updated()
-
-    def changes_updated(self) -> None:
-        """The pending changes are not the same any more: redraw what shows them."""
-        self.standardize_page.refresh()
-        self.review_page.refresh()
+        """Redraw the page in front. The others are redrawn when they are opened: results
+        come from the background while the user works, so this must stay quick."""
+        page = {IMPORT: self.import_page, STANDARDIZE: self.standardize_page,
+                REVIEW: self.review_page}.get(self.page)
+        if page is not None:
+            page.refresh()
         self._update_steps()
 
     def _update_steps(self) -> None:
         name = self.session.active_name()
         count = self.session.changes.count(name) if name else 0
-        conflicts = review.unresolved(self.review_page.groups)
+        conflicts = self.session.conflicts()
         self.steps.set_badge(REVIEW, f"⚠ {conflicts}" if conflicts else str(count) if count
                              else "")
         new = sum(1 for r in self.session.rows
                   if r.status == catalog.PENDING and r.plan is not None)
         self.steps.set_badge(IMPORT, str(new) if new else "")
+        preparing = len(self.session.preparing())
+        self.steps.set_badge(STANDARDIZE, str(preparing) if preparing else "")
         self.steps.set_badge(LIBRARIES, "!" if not self.configured else "")
         self.import_page.update_buttons()
 
@@ -178,10 +180,7 @@ class MainFrame(wx.Frame):
         self.page = index
         self.book.ChangeSelection(index)
         self.steps.select(index)
-        if index == STANDARDIZE:
-            self.standardize_page.refresh()
-        elif index == REVIEW:                 # the fixes may have changed the items
-            self.changes_updated()
+        self.refresh()
 
     # ================================================================ step 1: settings
     def on_settings_saved(self, msg: str, tables_changed: bool) -> None:
@@ -242,9 +241,7 @@ class MainFrame(wx.Frame):
         for row, library, job in jobs:
             self.worker.submit(job, lambda ok, res, r=row, n=library: self._prepared(r, n, ok, res))
         self.standardize_page.say("\n".join(notes))
-        self.import_page.refresh()
         self.go(STANDARDIZE)
-        self.changes_updated()
 
     def _prepared(self, row: ArchiveRow, library: str, ok: bool, res) -> None:
         error = self.session.prepared(row, library, ok, res)
@@ -282,14 +279,23 @@ class MainFrame(wx.Frame):
 
     # ================================================================ step 3: standardize
     def set_rule(self, rule: str, on: bool) -> None:
-        self.session.set_rule(rule, on)
+        jobs = self.session.set_rule(rule, on)
         self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
-        self.standardize_page.refresh()
+        self._update_fixes(jobs)
 
     def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool) -> None:
-        self.session.set_fix(staged, fix, on)
-        # Later: the box that was clicked is about to be replaced.
-        wx.CallAfter(self.standardize_page.refresh)
+        self._update_fixes(self.session.set_fix(staged, fix, on))
+
+    def _update_fixes(self, jobs) -> None:
+        for staged, job in jobs:
+            self.fix_worker.submit(job, lambda ok, res, s=staged: self._standardized(s, ok, res))
+        self.standardize_page.refresh()
+
+    def _standardized(self, staged: review.StagedImport, ok: bool, res) -> None:
+        error = self.session.standardized(staged, ok, res)
+        if error:
+            self.standardize_page.say(error)
+        self.refresh()
 
     def draw_item(self, plan, kind: str, item, original: bool, view) -> None:
         """Draw a symbol or footprint of a pending import, before or after its fixes."""
@@ -316,14 +322,18 @@ class MainFrame(wx.Frame):
         if view.svg is None:
             view.set_svg(None, "…")
 
+        def wanted():            # another component may have been selected since
+            return job() if view.request is request else None
+
         def done(ok, res):
             try:
                 if view.request is request:
-                    view.set_svg(res if ok else None, "" if ok and res else "no preview")
+                    view.set_svg(res if ok else None, "" if ok and res else "no preview",
+                                 reason="" if ok else str(res))
             except RuntimeError:  # the panel was rebuilt in the meantime
                 pass
 
-        self.preview_worker.submit(job, done)
+        self.preview_worker.submit(wanted, done)
 
     # ================================================================ step 4: review
     def request_preview(self, group: review.Group, part: review.Part, view) -> None:
@@ -400,6 +410,7 @@ class MainFrame(wx.Frame):
         self.Hide()
         with wx.BusyCursor():
             self.preview_worker.shutdown(timeout=5)
+            self.fix_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
         self.session.close()
         self.previewer.close()

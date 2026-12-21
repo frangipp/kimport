@@ -7,10 +7,11 @@ Drawings are cached until the file they come from changes.
 
 from __future__ import annotations
 
+import re
 import tempfile
 import threading
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from . import kicad_items as ki
 from . import standardize
@@ -18,6 +19,42 @@ from .importer import ImportPlan
 from .kicadcli import KicadCli
 from .library import Library
 from .sexpr import dumps
+
+
+_SVG = re.compile(rb"<svg\b[^>]*>", re.S)
+_VIEW = re.compile(rb'viewBox="\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)')
+
+
+def side_by_side(drawings: List[bytes]) -> bytes:
+    """One drawing with every unit of a symbol, in as many rows as makes it about one and a
+    half times wider than high, like the place it is shown in."""
+    units = []
+    for data in drawings:
+        head, view = _SVG.search(data), _VIEW.search(data)
+        if head is None or view is None:
+            return drawings[0]
+        units.append((data[head.end():data.rindex(b"</svg>")], *map(float, view.groups())))
+    if len(units) < 2:
+        return drawings[0]
+    gap = 0.05 * max(u[4] for u in units)
+
+    def layout(columns: int):
+        places, y, width = [], 0.0, 0.0
+        for i in range(0, len(units), columns):
+            x, row = 0.0, units[i:i + columns]
+            for _, _, _, w, h in row:
+                places.append((x, y))
+                x += w + gap
+            width, y = max(width, x - gap), y + max(u[4] for u in row) + gap
+        return width, y - gap, places
+
+    width, height, places = min((layout(n) for n in range(1, len(units) + 1)),
+                                key=lambda r: max(r[0] / 1.5, r[1]))
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.4f}mm" '
+           f'height="{height:.4f}mm" viewBox="0 0 {width:.4f} {height:.4f}">'.encode()]
+    for (body, x0, y0, _, _), (x, y) in zip(units, places):
+        out += [f'<g transform="translate({x - x0:.4f} {y - y0:.4f})">'.encode(), body, b"</g>"]
+    return b"\n".join(out + [b"</svg>\n"])
 
 
 class Previewer:
@@ -28,6 +65,7 @@ class Previewer:
         self._staged: Dict[Tuple, Tuple[Path, Path]] = {}   # plan -> (.kicad_sym, .pretty)
         self._count = 0
         self._lock = threading.Lock()
+        self._files_lock = threading.Lock()
 
     @property
     def available(self) -> bool:
@@ -39,7 +77,8 @@ class Previewer:
             return Path(self._tmp.name) / f"out{self._count}"
 
     def _draw(self, kind: str, library: Path, name: str) -> bytes:
-        return self.cli.export_svg(kind, library, name, self._out_dir()).read_bytes()
+        return side_by_side([f.read_bytes() for f in
+                             self.cli.export_svg(kind, library, name, self._out_dir())])
 
     def library_item(self, lib: Library, kind: str, name: str) -> bytes:
         """SVG of a symbol or footprint stored in ``lib``."""
@@ -58,7 +97,8 @@ class Previewer:
         revision = 0 if original or plan.standard is None else plan.standard.revision
         key = ("staged", id(plan), kind, name, revision, original)
         if key not in self._cache:
-            sym_file, pretty = self._plan_files(plan, revision, original)
+            with self._files_lock:         # several drawings are made at the same time
+                sym_file, pretty = self._plan_files(plan, revision, original)
             self._cache[key] = self._draw(kind, sym_file if kind == "symbol" else pretty, name)
         return self._cache[key]
 

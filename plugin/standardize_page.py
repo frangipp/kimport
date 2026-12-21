@@ -36,6 +36,7 @@ class StandardizePage(wx.Panel):
         self.session, self.window = session, window
         self.staged: List[StagedImport] = []
         self.shown: Optional[int] = None           # id of the component on the right
+        self.drawn: object = None                  # its state when it was last drawn
         v = wx.BoxSizer(wx.VERTICAL)
         h = wx.BoxSizer(wx.HORIZONTAL)
 
@@ -134,6 +135,11 @@ class StandardizePage(wx.Panel):
                                   if fixes else "nothing to fix")
                 if s.id == self.shown:
                     self.list.Select(i)
+            for row in self.session.preparing():           # shown here as soon as it is ready
+                i = self.list.GetItemCount()
+                self.list.InsertItem(i, row.reference or row.archive)
+                self.list.SetItem(i, 1, "preparing…")
+                self.list.SetItemTextColour(i, Dark.MUTED)
         finally:
             self.list.Thaw()
 
@@ -153,6 +159,10 @@ class StandardizePage(wx.Panel):
         else:
             title = "Nothing to standardize: import components in step 2"
         self.title.SetLabel(title)
+        state = (s.id, s.plan.standard.revision) if s is not None else None
+        if state is not None and state == self.drawn:
+            return                             # another component has just arrived
+        self.drawn = state
         self._draw(s, changed)
         self._list_fixes(s, changed)
         self.Layout()
@@ -191,7 +201,8 @@ class StandardizePage(wx.Panel):
                     head.SetForegroundColour(Dark.FG)
                     sizer.Add(head, 0, wx.TOP, 6)
                 rule = standardize.BY_ID[fix.rule]
-                box = wx.CheckBox(panel, label=rule.label + (f"  ({fix.item})" if several else ""))
+                label = rule.label + (f": {fix.part}" if fix.part else "")
+                box = wx.CheckBox(panel, label=label + (f"  ({fix.item})" if several else ""))
                 box.SetValue(state.choices.get(fix.key, fix.sure))
                 box.SetToolTip(rule.help)
                 box.SetForegroundColour(Dark.FG if fix.sure and not fix.note else Dark.WARN)

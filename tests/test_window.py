@@ -41,8 +41,8 @@ def _wait(frame):
     end = time.time() + 10
     while frame.busy and time.time() < end:
         time.sleep(0.01)
+        wx.GetApp().ProcessPendingEvents()           # delivers the results
     assert not frame.busy
-    wx.GetApp().ProcessPendingEvents()
 
 
 def test_first_start_to_applied_import(window, tmp_path):
@@ -66,9 +66,21 @@ def test_first_start_to_applied_import(window, tmp_path):
     assert window.steps.badges[mw.IMPORT] == "1"
 
     window.import_page.on_import(None)
-    assert window.page == mw.STANDARDIZE
+    assert window.page == mw.STANDARDIZE and window.steps.badges[mw.STANDARDIZE] == "1"
+    assert window.standardize_page.list.GetItemText(0, 1) == "preparing…"
+    window.go(mw.LIBRARIES)                               # the user goes on meanwhile
     _wait(window)
-    assert window.steps.badges[mw.REVIEW] == "1" and window.review_page.apply_btn.IsEnabled()
+    assert window.steps.badges[mw.REVIEW] == "1" and window.steps.badges[mw.STANDARDIZE] == ""
+    window.go(mw.STANDARDIZE)
+    (staged,) = window.standardize_page.staged
+    fix = staged.plan.standard.fixes[0]
+    window.set_fix(staged, fix, not fix.applied)          # computed in the background
+    window.go(mw.REVIEW)
+    assert window.busy and not window.review_page.apply_btn.IsEnabled()
+    window.apply_changes()                                # refused: not up to date yet
+    _wait(window)
+    assert staged.plan.standard.fixes[0].applied != fix.applied
+    assert window.review_page.apply_btn.IsEnabled()
     window.review_page.shown_key = window.review_page.groups[0].key
     window.review_page.refresh()                          # with the panel of the component
 
@@ -80,7 +92,7 @@ def test_first_start_to_applied_import(window, tmp_path):
 
     (group,) = window.review_page.groups                  # then remove it
     window.review_page._mark(group)
-    window.changes_updated()
+    window.refresh()
     window.apply_changes()
     _wait(window)
     assert window.session.active_library().symbol_names() == []

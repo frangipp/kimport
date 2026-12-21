@@ -301,3 +301,72 @@ def test_step_assembly(tmp_path, part_first):
     path.write_text("not a STEP file")
     with pytest.raises(StepError):
         read_solids(path)
+
+
+# --------------------------------------------------------------- merging pins
+def _pins_symbol(pins, marks=""):
+    """``pins``: type, number, name, y; all on the left side."""
+    text = "".join(
+        f'(pin {kind} line (at -7.62 {y} 0) (length 2.54) '
+        f'(name "{name}" (effects (font (size 1.27 1.27)))) '
+        f'(number "{number}" (effects (font (size 1.27 1.27)))))' for kind, number, name, y in pins)
+    return parse(f'(symbol "P" (property "Reference" "U" (at 0 0 0)) (property "Value" "P" '
+                 f'(at 0 0 0)) (symbol "P_1_1" (rectangle (start -5.08 20) (end 5.08 -20) '
+                 f'(stroke (width 0.254) (type default)) (fill (type none))) '
+                 f'{marks}{text}))')
+
+
+def _drawn(node):
+    """number -> name, position, size of the name, size of the number"""
+    out = {}
+    for _, p in st._pins(node):
+        size = [geo.numbers(find(find(find(p, w), "effects"), "font")[1])[0]
+                for w in ("name", "number")]
+        out[st._pin_text(p, "number")] = (st._pin_text(p, "name"), geo.numbers(find(p, "at"))[1],
+                                          *size)
+    return out
+
+
+def test_similar_pins_are_merged_on_request():
+    arrow = "(polyline (pts (xy -6 {0}) (xy -7 {0})))"
+    pins = [("power_in", "4", "VSS_1", 0), ("power_in", "9", "VSS_2", 10), ("passive", "7", "VSS", 5),
+            ("input", "1", "EN", 15), ("passive", "2", "NC", -5), ("passive", "3", "NC", -10)]
+    node = _pins_symbol(pins, arrow.format(0) + arrow.format(10))
+    plan = _plan([node])
+    assert st.MERGE not in _fixes(plan)                       # off by default
+    before = _drawn(plan.symbols[0].node)
+    fix = _fixes(plan, {st.MERGE: True})[st.MERGE]
+    assert fix.applied and fix.part == "VSS" and fix.text.endswith("(pads 4, 9, 7) → VSS[3]")
+    drawn = _drawn(plan.symbols[0].node)
+    assert drawn["9"] == ("VSS[3]", 10, 1.27, 0)              # the highest shows the name
+    assert drawn["4"] == ("VSS_1", 10, 0, 0) and drawn["7"] == ("VSS", 10, 0, 0)
+    assert all(drawn[n] == before[n] for n in "123")          # not connected is not a signal
+    # A hidden power pin would join the net of its name by itself.
+    assert not any(st._hidden(p) for _, p in st._pins(plan.symbols[0].node))
+    assert {str(p[1]) for _, p in st._pins(plan.symbols[0].node)} == {"power_in", "passive", "input"}
+    assert len(find_all(find_all(plan.symbols[0].node, "symbol")[0], "polyline")) == 1
+
+    plan.standard.choices[fix.key] = False
+    _fixes(plan, {st.MERGE: True})
+    assert _drawn(plan.symbols[0].node) == before
+
+
+def test_pins_that_may_be_two_signals_wait_for_the_user():
+    plan = _plan([_pins_symbol([("passive", "1", "OUT_1", 0), ("passive", "2", "OUT_2", 5),
+                                ("passive", "3", "VIN", 10), ("passive", "4", "VIN", 15),
+                                ("passive", "5", "VCCIO_1", -5), ("passive", "6", "VCCIO_2", -10)])])
+    fixes = {f.part: f for f in st.standardize(plan, {st.MERGE: True}).fixes if f.rule == st.MERGE}
+    assert {k: f.applied for k, f in fixes.items()} == {"OUT": False, "VIN": True, "VCCIO": False}
+    assert "datasheet" in fixes["OUT"].note
+    plan.standard.choices[fixes["OUT"].key] = True
+    st.standardize(plan, {st.MERGE: True})
+    assert _drawn(plan.symbols[0].node)["2"][0] == "OUT[2]"
+
+
+def test_computing_changes_nothing_until_it_is_committed():
+    plan = _plan([_symbol("PART_1", _prop("MPN", "PART-1"))])
+    node = plan.symbols[0].node
+    outcome = st.compute(plan, {})
+    assert plan.symbols[0].node is node and not plan.standard.fixes and not plan.standard.revision
+    st.commit(plan, outcome)
+    assert plan.symbols[0].name == "PART-1" and plan.standard.revision == 1

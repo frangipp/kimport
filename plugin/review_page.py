@@ -8,7 +8,7 @@ component: a small drawing of it, the choice for each conflict, and the parts
 to remove. Nothing is written before "Apply".
 
 The page reads the session, changes the marks and choices of the change set itself, then
-calls ``window.changes_updated``. It calls the window for the rest (unstage,
+calls ``window.refresh``. It calls the window for the rest (unstage,
 discard_changes, apply_changes, request_preview).
 """
 
@@ -242,7 +242,7 @@ class ReviewPage(wx.Panel):
                           Dark.CHANGES[review.CONFLICT]))
         preparing = self.session.preparing()
         if preparing:
-            chips.append((f"Preparing {preparing} import(s)…", Dark.MUTED))
+            chips.append((f"Preparing {len(preparing)} import(s)…", Dark.MUTED))
         if not chips:
             chips.append(("No pending change in " + (self.lib_name or "the library"), Dark.MUTED))
         for text, colour in chips:
@@ -324,12 +324,12 @@ class ReviewPage(wx.Panel):
         for g in self.selected_groups():
             if g.origin != review.STAGED:
                 self.changes.mark(self.lib_name, g.key, g.component)
-        self.window.changes_updated()
+        self.window.refresh()
 
     def keep(self, groups: List[Group]) -> None:
         for g in groups:
             self.changes.unmark(self.lib_name, g.key)
-        self.window.changes_updated()
+        self.window.refresh()
 
     def on_resolve_menu(self, evt):
         menu = wx.Menu()
@@ -344,7 +344,7 @@ class ReviewPage(wx.Panel):
         for g in self.groups:
             for p in g.conflicts:
                 p.item.resolution = value
-        self.window.changes_updated()
+        self.window.refresh()
 
     def on_discard(self) -> None:
         name = self.lib_name
@@ -452,7 +452,7 @@ class ReviewPage(wx.Panel):
 
     def _resolve(self, item, value) -> None:
         item.resolution = value
-        wx.CallAfter(self.window.changes_updated)  # the drop-down is rebuilt
+        wx.CallAfter(self.window.refresh)  # the drop-down is rebuilt
 
     def _inspect_existing(self, panel, sizer, g: Group) -> None:
         marked = self.changes.marked(self.lib_name, g.key)
@@ -488,7 +488,7 @@ class ReviewPage(wx.Panel):
 
     def _mark(self, g: Group) -> None:
         self.changes.mark(self.lib_name, g.key, g.component)
-        wx.CallAfter(self.window.changes_updated)
+        wx.CallAfter(self.window.refresh)
 
     def _tick(self, g: Group, part: Part, on: bool) -> None:
         marked = self.changes.marked(self.lib_name, g.key)
@@ -500,4 +500,4 @@ class ReviewPage(wx.Panel):
         elif not on and part.name in names:
             names.remove(part.name)
         self.changes.mark(self.lib_name, g.key, marked)   # nothing ticked: no removal
-        wx.CallAfter(self.window.changes_updated)
+        wx.CallAfter(self.window.refresh)

@@ -13,10 +13,12 @@ the user's libraries. Core in `kimport/`, window in `plugin/`. Overview:
 - No import logic in the window or the command line: both go through
   `review.apply_changes`.
 - Pages of the window read `Session` and call the window; they never touch each other.
-- Never change pads or pins. Only `standardize.py` changes drawings and texts. Keep unknown
+- Never change pads or pins (only exception: the rule "Merge similar pins", which keeps every
+  pin, its number and its type). Only `standardize.py` changes drawings and texts. Keep unknown
   elements of KiCad files.
 - Nothing is written to a library before "Apply". Back up before changing a file, write
   with `files.atomic_write`.
+- Nothing slow in the UI thread, not even in the function that receives a result.
 - Every bug fix comes with a test. Code, comments, texts and docs are in simple English.
 
 ## Commands

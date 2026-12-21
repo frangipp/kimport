@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import platform
+import sys
 from pathlib import Path
 
 import wx
@@ -19,7 +20,10 @@ def prepare_process() -> None:
       included) is blurred.
     * Gives the application its own identifier, so that the taskbar shows the
       window's icon and not python.exe's.
+    * Lets the window interrupt the background threads ten times more often: by default,
+      each call to wx waits up to 5 ms while another thread computes.
     """
+    sys.setswitchinterval(0.0005)
     if platform.system() != "Windows":
         return
     import ctypes

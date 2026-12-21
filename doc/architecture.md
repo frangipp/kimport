@@ -83,7 +83,7 @@ KiCad and files:
 | `widgets.py` | Shared controls: lists, logs, copyable texts, path fields |
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
 | `dialogs.py` | Questions asked in several places |
-| `worker.py` | Background thread |
+| `worker.py` | Background threads |
 
 A page receives the session and the window. It reads the session, calls the window to
 act, and is redrawn by it. Pages do not know each other.
@@ -116,7 +116,10 @@ the same kind of plan from an existing library.
 - **Lossless files.** Numbers stay as text, and unknown elements are kept, so KiCad data
   that kimport does not know about survives a rewrite.
 - **Pads and pins are checked, not trusted to the rules.** They are compared after each
-  fix, and a fix that changed one is dropped.
+  fix, and a fix that changed one is dropped. "Merge similar pins" moves and renames pins,
+  so it has its own check: every pin is still there, with its number and type. The pins
+  under the first one are not hidden, because KiCad connects a hidden power pin to the net
+  of its name.
 - **Untrusted archives.** Paths leaving the target folder, oversized archives and
   suspicious compression ratios are refused. Nothing in an archive is executed.
 - **Safe writes.** Files are written to a temporary file, then renamed, after a backup.
@@ -125,7 +128,11 @@ the same kind of plan from an existing library.
   symbol is missing, so a parent still in use is not removed.
 - **One task at a time.** Long operations run in order on a single background thread.
   On closing, the current task is given time to finish and the pending ones are dropped.
-  Drawings for the preview use a second thread, so they never wait behind an import.
+  Drawings and the fixes ticked by the user have their own threads, so they never wait
+  behind an import.
+- **The window stays free.** A result coming from the background redraws the page in front
+  only. `standardize.compute` works on copies, in the background; `standardize.commit` puts
+  the result in the plan, in the UI thread. "Apply" waits for the last result.
 - **Nothing written without a review.** The window never writes to a library before
   "Apply" in the Review step (settings are written by "Save" in the Libraries step).
 

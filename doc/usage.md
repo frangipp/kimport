@@ -39,7 +39,8 @@ step. Each step has its own log under its buttons.
 ## Standardization
 
 The values are those of the [KiCad Library Convention](https://klc.kicad.org/). Pads, and
-the number, name, type and position of the pins, are never changed.
+the number, name, type and position of the pins, are never changed, except by "Merge
+similar pins", which is off by default.
 
 | Rule | What it does |
 | --- | --- |
@@ -50,10 +51,17 @@ the number, name, type and position of the pins, are never changed.
 | Text size and position | 1.27 mm, reference and value above the body |
 | Body | Outline of 0.254 mm, background colour |
 | Arrows over the pins | Removes the arrows Ultra Librarian draws on the pins. Never ticked for you |
+| Merge similar pins | Several `VSS` pins (or `VSS_1`, `VSS_2`…) become one, named `VSS[4]` for four pins. Off by default, see below |
 | Courtyard | Rectangle around the pads and the body. Margin: 0.25 mm, or 0.5 mm for a connector or a crystal, 1 mm for a BGA, 0.15 mm for a very small part |
 | Line widths | Silkscreen 0.12 mm, fabrication layer 0.10 mm, courtyard 0.05 mm |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer |
 | 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong |
+
+**Merge similar pins.** The pins are stacked at the place of the highest one, and their pad
+numbers are hidden with a text size of 0. Each pin keeps its number and its type, so one wire
+connects all the pads. Grounds and supplies are ticked for you. Other names (`OUT_1` and
+`OUT_2`, for example) may be two different signals: check the datasheet, then tick them. Pins
+marked as not connected are never merged. The place of the merged pins stays empty.
 
 A component already in the library is not changed, unless you import it again.
 

@@ -39,6 +39,12 @@ def _run(job):
         return False, e
 
 
+def _update(session, jobs):
+    for staged, job in jobs:
+        assert session.updating and session.standardized(staged, *_run(job)) == ""
+    assert not session.updating
+
+
 def _add(session, archive):
     ((row, job),) = session.add_archives([archive])
     assert row.busy
@@ -47,7 +53,7 @@ def _add(session, archive):
 
 def _stage(session, row):
     ((row, library, job),), notes = session.prepare([row])
-    assert notes == [] and session.preparing() == 1
+    assert notes == [] and session.preparing() == [row]
     assert session.prepared(row, library, *_run(job)) == ""
 
 
@@ -117,14 +123,14 @@ def test_standardize_step(session, tmp_path):
     (staged,) = session.staged()
     (symbol,) = staged.plan.symbols
     assert "Manufacturer_Name" not in str(symbol.node)
-    session.set_rule("keep_references", True)             # saved, applied at once
+    _update(session, session.set_rule("keep_references", True))  # saved, applied at once
     assert "Texas Instruments" in str(symbol.node)
     assert Config.load().profile("A").standardize == {"keep_references": True}
-    session.set_rule("fields", False)
+    _update(session, session.set_rule("fields", False))
     assert "Manufacturer_Name" in str(symbol.node)
-    session.set_rule("fields", True)
+    _update(session, session.set_rule("fields", True))
     fix = next(f for f in staged.plan.standard.fixes if f.rule == "fields")
-    session.set_fix(staged, fix, False)
+    _update(session, session.set_fix(staged, fix, False))
     assert "Manufacturer_Name" in str(symbol.node)
     session.applied(session.apply_job()())
     assert "Manufacturer_Name" in session.libraries["A"].sym_file.read_text()
@@ -136,5 +142,23 @@ def test_conflict_with_the_standardized_item(session, tmp_path):
     session.applied(session.apply_job()())
     _stage(session, _add(session, archive))               # the same again: identical
     assert not review.unresolved(session.review_groups())
-    session.set_rule("fields", False)                     # now it differs from the library
+    _update(session, session.set_rule("fields", False))    # now it differs from the library
     assert review.unresolved(session.review_groups()) == 1
+
+
+def test_only_the_last_click_counts(session, tmp_path):
+    _stage(session, _add(session, fx.generic(tmp_path)))
+    (staged,) = session.staged()
+    fix = next(f for f in staged.plan.standard.fixes if f.applied)
+    ((_, first),) = session.set_fix(staged, fix, False)
+    old = first()
+    ((_, second),) = session.set_fix(staged, fix, True)
+    revision = staged.plan.standard.revision
+    session.standardized(staged, True, old)                # overtaken: not shown
+    assert staged.plan.standard.revision == revision and session.updating
+    session.standardized(staged, *_run(second))
+    assert next(f for f in staged.plan.standard.fixes if f.key == fix.key).applied
+
+    ((_, late),) = session.set_fix(staged, fix, False)
+    session.unstage([staged])                              # cancelled before the result
+    assert session.standardized(staged, *_run(late)) == "" and not session.updating

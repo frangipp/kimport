@@ -185,6 +185,8 @@ class SvgView(wx.Panel):
         self.caption = caption
         self.card = card
         self.svg: Optional[bytes] = None
+        self._bitmap: Optional[wx.Bitmap] = None           # the drawing, at the size shown
+        self._fit = (0, 0)
         self.message = ""
         self.request: object = None      # last drawing asked for, see MainFrame._draw
         self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
@@ -209,17 +211,21 @@ class SvgView(wx.Panel):
             dlg.SetEscapeId(wx.ID_CANCEL)
             dlg.ShowModal()
 
-    def set_svg(self, data: Optional[bytes], message: str = "") -> None:
-        self.svg = data if data and self._bitmap(data, 16, 16) else None
+    def set_svg(self, data: Optional[bytes], message: str = "", reason: str = "") -> None:
+        """Show a drawing, or ``message`` if there is none (``reason``: in the tooltip)."""
+        if data is not None and data == self.svg:
+            return
+        self._bitmap = None
+        self.svg = data if data and self._render(data, 16, 16) else None
         if data and not self.svg:
             message = message or "cannot display the drawing"
         self.message = message
-        self.SetToolTip("Click to enlarge" if self.svg else "")
+        self.SetToolTip("Click to enlarge" if self.svg else reason[:500])
         self.SetCursor(wx.Cursor(wx.CURSOR_MAGNIFIER) if self.svg else wx.NullCursor)
         self.Refresh()
 
     @staticmethod
-    def _bitmap(data: bytes, max_w: int, max_h: int) -> Optional[wx.Bitmap]:
+    def _render(data: bytes, max_w: int, max_h: int) -> Optional[wx.Bitmap]:
         """The drawing, as large as fits. Not with ``wx.svg``: KiCad ships
         wxPython without the compiled part of that module."""
         w, h = svg_size(data)
@@ -229,6 +235,13 @@ class SvgView(wx.Panel):
         size = wx.Size(max(1, round(w * scale)), max(1, round(h * scale)))
         bundle = wx.BitmapBundle.FromSVG(data, size)
         return bundle.GetBitmap(size) if bundle.IsOk() else None
+
+    def _fitted(self, max_w: int, max_h: int) -> Optional[wx.Bitmap]:
+        """The drawing at the size of the panel, made again only when that size changes."""
+        if self._bitmap is None or self._fit != (max_w, max_h):
+            self._bitmap = self._render(self.svg, max_w, max_h) if self.svg else None
+            self._fit = (max_w, max_h)
+        return self._bitmap
 
     def _paint(self, _):
         dc = wx.AutoBufferedPaintDC(self)
@@ -241,7 +254,7 @@ class SvgView(wx.Panel):
         dc.SetBrush(wx.Brush(self.card if self.svg else Dark.INPUT))
         dc.DrawRoundedRectangle(0, 0, w, card_h, self.FromDIP(4))
         pad = self.FromDIP(8)
-        bmp = self._bitmap(self.svg, w - 2 * pad, card_h - 2 * pad) if self.svg else None
+        bmp = self._fitted(w - 2 * pad, card_h - 2 * pad)
         if bmp:
             dc.DrawBitmap(bmp, (w - bmp.GetWidth()) // 2, (card_h - bmp.GetHeight()) // 2, True)
         elif self.message:

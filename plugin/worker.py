@@ -1,6 +1,6 @@
 """Runs long tasks (analysis, import, copy, removal) outside the UI, one at a
 time and in order: writes to a library never overlap, and the window stays
-responsive.
+responsive. Tasks that only read may use several threads.
 
 On closing, ``shutdown`` drops the pending tasks and lets the current one finish:
 a write is never cut in half."""
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 from typing import Any, Callable
 
 import wx
@@ -17,13 +18,15 @@ _STOP = object()
 
 
 class Worker:
-    def __init__(self):
+    def __init__(self, threads: int = 1):
         self._jobs: "queue.Queue" = queue.Queue()
         self._pending = 0
         self._lock = threading.Lock()
         self.alive = True
-        self._thread = threading.Thread(target=self._run, name="kimport-worker", daemon=True)
-        self._thread.start()
+        self._threads = [threading.Thread(target=self._run, name="kimport-worker", daemon=True)
+                         for _ in range(threads)]
+        for t in self._threads:
+            t.start()
 
     @property
     def busy(self) -> bool:
@@ -32,7 +35,7 @@ class Worker:
 
     @property
     def pending(self) -> int:
-        """Running or pending tasks."""
+        """Tasks whose result was not delivered yet."""
         with self._lock:
             return self._pending
 
@@ -66,9 +69,14 @@ class Worker:
         with self._lock:
             self.alive = False
         self.cancel_pending()
-        self._jobs.put(_STOP)
-        self._thread.join(timeout)
-        return not self._thread.is_alive()
+        for _ in self._threads:
+            self._jobs.put(_STOP)
+        end = time.monotonic() + timeout
+        for t in self._threads:
+            t.join(max(0.0, end - time.monotonic()))
+        with self._lock:
+            self._pending = 0
+        return not any(t.is_alive() for t in self._threads)
 
     def _run(self) -> None:
         while True:
@@ -80,12 +88,11 @@ class Worker:
                 ok, result = True, job()
             except Exception as e:  # noqa: BLE001 - passed on to the UI
                 ok, result = False, e
-            with self._lock:
-                self._pending -= 1
-                deliver = self.alive
-            if deliver:
+            if self.alive:
                 wx.CallAfter(self._deliver, done, ok, result)
 
     def _deliver(self, done, ok, result) -> None:
+        with self._lock:
+            self._pending -= 1
         if self.alive:
             done(ok, result)

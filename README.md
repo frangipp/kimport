@@ -46,7 +46,7 @@ Pads and pins are never modified.
 
 ## Status
 
-Version 0.6.0, under development.
+Version 0.7.0, under development.
 
 | Step | State |
 | --- | --- |

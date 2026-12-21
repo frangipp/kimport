@@ -125,7 +125,8 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
     target = _Pads(pads)
     pad_box = Box.around(c for b in target.boxes for c in b.corners)
 
-    placed = [apply(current.matrix, p) for p in points]
+    m = current.matrix
+    placed = [apply(m, p) for p in points]
     contacts, low = _contacts(placed)
     now, now_inside = target.score(contacts, 0, 0)
     height_ok = abs(low) <= FLOATING
@@ -134,14 +135,14 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
     case = max(solids, key=_volume)
     found: List[Tuple[Tuple[float, float], Placement]] = []
     for rotate in _rotations():
-        turned = [apply(Placement(rotate=rotate).matrix, p) for p in points]
+        m = Placement(rotate=rotate).matrix
+        turned = [apply(m, p) for p in points]
         contacts, bottom = _contacts(turned)
         moves = [(current.offset[0], current.offset[1])]
         if body is not None:
             cx, cy = body.center
-            for part in (case, points):
-                x, y = Box.around(apply(Placement(rotate=rotate).matrix, p)[:2]
-                                  for p in part).center
+            for part in ([apply(m, p) for p in case], turned):
+                x, y = Box.around(p[:2] for p in part).center
                 moves.append((cx - x, -cy - y))
         touch = Box.around(contacts)
         moves.append((pad_box.center[0] - touch.center[0], pad_box.center[1] - touch.center[1]))
