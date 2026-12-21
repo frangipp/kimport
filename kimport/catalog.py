@@ -213,3 +213,127 @@ def find(entries: List[Entry], query: str, library: Optional[str] = None) -> Opt
                  *(s.lower() for s in e.component.symbols)):
             return e
     return None
+
+
+# ----------------------------------------------------------------- one row per archive
+STAGED = "To review"   # waiting in the change set
+
+
+@dataclass(eq=False)
+class ArchiveRow:
+    """An archive and everything known about it: the libraries it was imported
+    into (one history entry each), and its analysis if it was just added."""
+    archive: str
+    reference: str = ""
+    source: SourceInfo = field(default_factory=SourceInfo)
+    archive_path: Optional[str] = None
+    entries: List[Entry] = field(default_factory=list)   # history, one per library
+    plan: Optional[ImportPlan] = None                    # fresh analysis, not staged yet
+    staged: List[str] = field(default_factory=list)      # libraries it is staged for
+    task: str = ""                                       # ANALYZING / IMPORTING while busy
+    error: str = ""
+    analysis: str = ""                                   # text of the last analysis
+
+    @property
+    def key(self) -> tuple:
+        return row_key(self.archive, self.reference)
+
+    @property
+    def busy(self) -> bool:
+        return bool(self.task)
+
+    @property
+    def libraries(self) -> List[str]:
+        """Libraries that hold the component now."""
+        return [e.library for e in self.entries if e.status == IMPORTED]
+
+    @property
+    def date(self) -> str:
+        return max((e.date for e in self.entries), default="")
+
+    @property
+    def status(self) -> str:
+        if self.task:
+            return self.task
+        if self.error:
+            return ERROR
+        if self.staged:
+            return STAGED
+        if self.libraries:
+            return IMPORTED
+        if self.entries and not self.plan:
+            return REMOVED
+        return PENDING
+
+    @property
+    def available(self) -> bool:
+        """Can be imported again: analysed, archive still there, or in a library."""
+        return (self.plan is not None or bool(self.libraries)
+                or bool(self.archive_path and Path(self.archive_path).exists()))
+
+    def row(self) -> List[str]:
+        libs = self.libraries + [f"→ {n}" for n in self.staged if n not in self.libraries]
+        return [self.archive, self.source.display, self.reference, ", ".join(libs),
+                self.status, self.date.replace("T", " ")[:16]]
+
+    @property
+    def detail(self) -> str:
+        if self.error:
+            return self.error
+        parts = [self.analysis] if self.analysis else []
+        parts += [e.detail for e in reversed(self.entries)]
+        if self.staged:
+            parts.insert(0, "Waiting in the review for: " + ", ".join(self.staged))
+        return "\n\n".join(p for p in parts if p)
+
+    def set_plan(self, plan: ImportPlan) -> None:
+        self.discard_plan()
+        self.plan = plan
+        self.reference = self.reference or plan.reference
+        if plan.source.source != "generic" or not self.source.source:
+            self.source = plan.source
+        self.analysis = plan.summary()
+        self.error = ""
+
+    def discard_plan(self) -> None:
+        if self.plan is not None:
+            self.plan.cleanup()
+            self.plan = None
+
+
+def row_key(archive: str, reference: str) -> tuple:
+    return (archive.lower(), reference.lower()) if archive else ("", reference.lower())
+
+
+def archive_rows(entries: List[Entry]) -> List[ArchiveRow]:
+    """History entries grouped by archive, oldest first (by their latest import)."""
+    rows: Dict[tuple, ArchiveRow] = {}
+    for e in entries:
+        key = row_key(e.archive, e.reference)
+        row = rows.get(key)
+        if row is None:
+            row = rows[key] = ArchiveRow(archive=e.archive or e.reference, reference=e.reference,
+                                         source=e.source, archive_path=e.archive_path)
+        row.entries = [x for x in row.entries if x.library != e.library] + [e]
+        if e.archive_path:
+            row.archive_path = e.archive_path
+        if e.source.source != "generic":
+            row.source = e.source
+    return sorted(rows.values(), key=lambda r: r.date)
+
+
+def plan_for(row: ArchiveRow, target: Importer, libraries: Dict[str, Library]) -> ImportPlan:
+    """A new plan importing the row's component into ``target``: from its archive
+    (or folder) if it is still there, otherwise copied from a library holding it."""
+    if row.archive_path and Path(row.archive_path).exists():
+        return target.analyze(Path(row.archive_path))
+    for e in reversed(row.entries):
+        src = libraries.get(e.library)
+        if e.status == IMPORTED and src is not None and src.name != target.lib.name:
+            return target.plan_from_library(src, e.component, e.reference, e.source, e.archive)
+    for e in reversed(row.entries):  # only in the target library itself
+        src = libraries.get(e.library)
+        if e.status == IMPORTED and src is not None:
+            return target.plan_from_library(src, e.component, e.reference, e.source, e.archive)
+    raise ArchiveError(f"{row.reference or row.archive} is no longer available: neither in "
+                       f"a library nor in its original archive")

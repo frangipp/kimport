@@ -64,3 +64,19 @@ class KicadCli:
             for f in legacy:  # legacy library: one file holds several footprints
                 self._run(["fp", "upgrade", "--force", "--output", str(out_dir), str(f)])
         return sorted(out_dir.glob("*.kicad_mod"))
+
+    def export_svg(self, kind: str, library: Path, name: str, out_dir: Path) -> Path:
+        """Draw one symbol (``kind`` "symbol", from a .kicad_sym) or one footprint
+        ("footprint", from a .pretty folder) as an SVG file in the empty folder
+        ``out_dir``."""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        if kind == "symbol":
+            self._run(["sym", "export", "svg", "--symbol", name, "--output", str(out_dir),
+                       str(library)], timeout=60)
+        else:
+            self._run(["fp", "export", "svg", "--footprint", name, "--output", str(out_dir),
+                       str(library)], timeout=60)
+        found = sorted(out_dir.glob("*.svg"))
+        if not found:
+            raise KicadCliError(f"no drawing produced for {name}")
+        return found[0]

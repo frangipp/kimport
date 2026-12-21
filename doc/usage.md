@@ -1,5 +1,38 @@
 # Usage
 
+## The window
+
+kimport works in a single window. The band at the top lists the steps in the order
+they are used; click any of them to open it. The library chosen on the right of the
+band (**Active library**) receives the imports and is the one shown in the Review
+step. Each step has its own log under its buttons.
+
+1. **Libraries**: the KiCad project, the libraries and their folder layout, and how
+   each one is added to KiCad. Changes are written by **Save**; leaving the step with
+   unsaved changes asks whether to save them.
+2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
+   list, or click the dashed area to choose archives. The list keeps one row per
+   archive, with every library that holds it. Select rows and click **Import
+   selected**: kimport prepares them and opens the Review step. **Forget selected**
+   removes rows from the list (the files stay in the libraries). The field to search a
+   part by its reference is a placeholder for a later version.
+3. **Standardize**: placeholder for a later version.
+4. **Review**: the active library as it will be once the changes are applied.
+   - Components are grouped: symbol, footprint, 3D model. A small hollow circle marks
+     the ones added outside kimport; the kimport icon marks the imported ones; a blue
+     `+` marks a pending import.
+   - Colours and labels say what will happen: new (green), replaced (orange),
+     removed (red), conflict (yellow).
+   - The totals at the top count the changes. The filter field and the **Show** list
+     narrow the tree (pending changes, conflicts, imported with kimport, added outside
+     kimport).
+   - Select a component to see a small drawing of its symbol and footprint (needs
+     `kicad-cli`), choose what to do for each conflict, or remove it.
+   - **Remove selected** (or Del) marks whole components; untick on the right the
+     symbol, footprint or 3D model to keep. A 3D model still used by a footprint is
+     kept.
+   - **Apply** writes everything. It is greyed out while a conflict has no choice.
+
 ## Command line
 
 The core runs without KiCad (Python 3.9 or later, no dependency). Run it from the
@@ -27,8 +60,9 @@ python -m kimport import LIB_TPS62130RGTR.zip
 
 ## Conflicts
 
-A component identical to the one in the library is skipped. If it differs, the policy
-(`--policy`, or the choice in the window) decides:
+A component identical to the one in the library is skipped. If it differs, the window
+asks, in the Review step, what to do with each item in conflict. On the command line
+the policy (`--policy`) decides for all of them:
 
 - `replace`: the new version takes over, the old one is backed up;
 - `rename`: both are kept, the new one with a suffix (`_1`);

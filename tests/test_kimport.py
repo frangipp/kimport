@@ -497,7 +497,7 @@ def test_delete_never_touches_root_project_or_kimport(tmp_path, dl):
 def test_delete_dialog_defaults_to_cancel():
     wx = pytest.importorskip("wx")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
-    import config_dialog
+    import config_panel as config_dialog
     assert config_dialog.DELETE_DIALOG_STYLE & wx.CANCEL_DEFAULT
     assert not config_dialog.DELETE_DIALOG_STYLE & wx.NO_DEFAULT
 

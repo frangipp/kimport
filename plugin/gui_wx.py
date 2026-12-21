@@ -1,132 +1,125 @@
-"""kimport main window (wxPython).
+"""kimport main window (wxPython): one window, four steps.
+
+The band at the top shows the steps in the order they are used, and every step
+can be opened at any time:
+
+1. Libraries: the project and the libraries (``config_panel``);
+2. Import: archives and component folders (``import_page``);
+3. Standardize: place kept for a later version;
+4. Review: what will change in the active library, then "Apply" (``review_page``).
 
 Launched by KiCad through the IPC API: the plugin's venv is created with
 ``--system-site-packages``, so the wxPython shipped with KiCad is used.
 
-The logic (import, copy, removal, history) lives in the ``kimport`` package; this
-module only displays it. Long operations go through ``worker.Worker``
-(background). See also ``config_dialog`` and ``ui_common``.
+The logic (import, removal, history, review) lives in the ``kimport`` package;
+this module only displays it. Long operations go through ``worker.Worker``
+(background).
 """
 
 from __future__ import annotations
 
-import copy
 import os
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import wx
 
-from config_dialog import ConfigDialog
-from kimport import __version__, catalog
-from kimport.catalog import ERROR_MARK, Entry
+from config_panel import LibrariesPage
+from import_page import ImportPage
+from kimport import __version__, catalog, review
+from kimport.catalog import ERROR_MARK, ArchiveRow
 from kimport.config import Config
-from kimport.importer import POLICIES, Importer
+from kimport.importer import Importer
 from kimport.kicad_env import find_kicad_cli, kicad_pid, process_alive
 from kimport.kicadcli import KicadCli
 from kimport.library import Library
-from ui_common import (RELOAD_NOTE, CopyableLines, CopyableText, Dark, DropDown, LogView,
-                       app_icons, apply_theme, ask, enable_dark_mode, fit_on_screen, prepare_process,
-                       show_error)
+from kimport.preview import Previewer
+from review_page import ReviewPage
+from ui_common import (RELOAD_NOTE, Dark, DropDown, LogView, StepBar, app_icons, apply_theme,
+                       ask, ask_save, enable_dark_mode, fit_on_screen, prepare_process)
 from worker import Worker
 
 # Longest wait for the current task when closing (seconds).
 SHUTDOWN_TIMEOUT = 60
-
-POLICY_LABELS = {
-    "replace": "Replace (with backup)",
-    "rename": "Keep both (rename)",
-    "skip": "Keep the existing one",
-}
+STEPS = ("Libraries", "Import", "Standardize", "Review")
+LIBRARIES, IMPORT, STANDARDIZE, REVIEW = range(4)
+PREPARING = "Preparing…"
 
 
-class FileDrop(wx.FileDropTarget):
-    def __init__(self, frame: "MainFrame"):
-        super().__init__()
-        self.frame = frame
+class StandardizePage(wx.Panel):
+    """Third step: the place is ready, the feature comes later."""
 
-    def OnDropFiles(self, x, y, filenames):
-        self.frame.add_archives([Path(f) for f in filenames])
-        return True
+    def __init__(self, parent, frame: "MainFrame"):
+        super().__init__(parent)
+        v = wx.BoxSizer(wx.VERTICAL)
+        v.AddStretchSpacer()
+        title = wx.StaticText(self, label="Standardize components")
+        title.SetFont(title.GetFont().Bold().Larger().Larger())
+        v.Add(title, 0, wx.ALIGN_CENTER | wx.BOTTOM, 10)
+        text = wx.StaticText(self, label=(
+            "Coming soon: make the imported components follow your conventions (names, "
+            "fields, reference prefixes, 3D model placement) before they are written to "
+            "the library."), style=wx.ALIGN_CENTER_HORIZONTAL)
+        text.Wrap(self.FromDIP(520))
+        text.SetForegroundColour(Dark.MUTED)
+        v.Add(text, 0, wx.ALIGN_CENTER)
+        v.AddStretchSpacer()
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.AddStretchSpacer()
+        nxt = wx.Button(self, label="Next: Review  →")
+        nxt.Bind(wx.EVT_BUTTON, lambda e: frame.go(REVIEW))
+        row.Add(nxt, 0)
+        v.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.log = LogView(self)
+        self.log.SetMinSize(self.FromDIP(wx.Size(-1, 90)))
+        v.Add(self.log, 0, wx.EXPAND | wx.ALL, 8)
+        self.SetSizer(v)
 
 
 class MainFrame(wx.Frame):
-    COLS = (("Archive", 220), ("Source", 240), ("Reference", 150), ("Library", 110),
-            ("Status", 90), ("Date", 130))
-
     def __init__(self, native_dark: bool = False):
         super().__init__(None, title=f"kimport {__version__} - Import components into KiCad")
         self.SetIcons(app_icons())
         self.native_dark = native_dark
         self.cfg = Config.load()
-        self.entries: List[Entry] = []
-        self.report: List[str] = []   # report of the running tasks
-        self.worker = Worker()
+        self.entries: List[catalog.Entry] = []     # history of every library
+        self.rows: List[ArchiveRow] = []           # one per archive
+        self.changes = review.ChangeSet()
+        self._content: Dict[str, review.LibraryContent] = {}
+        self.worker = Worker()                     # writes, analyses: one at a time, in order
+        self.preview_worker = Worker()             # drawings: never wait behind an import
+        self.previewer = Previewer(KicadCli(find_kicad_cli(self.cfg.kicad_cli)))
         self.watcher = None
+        self.page = -1
 
         panel = wx.Panel(self)
         v = wx.BoxSizer(wx.VERTICAL)
-
         top = wx.BoxSizer(wx.HORIZONTAL)
+        self.steps = StepBar(panel, STEPS, self.go)
+        self.steps.muted[STANDARDIZE] = True
+        top.Add(self.steps, 1, wx.EXPAND | wx.RIGHT, 12)
         top.Add(wx.StaticText(panel, label="Active library:"), 0,
                 wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         self.lib_choice = DropDown(panel)
+        self.lib_choice.SetToolTip("The library that receives the imports, and the one "
+                                   "shown in the Review step")
         self.lib_choice.Bind(wx.EVT_CHOICE, self.on_switch_library)
-        top.Add(self.lib_choice, 0, wx.RIGHT, 6)
-        b = wx.Button(panel, label="Settings…")
-        b.Bind(wx.EVT_BUTTON, self.on_setup)
-        top.Add(b)
+        top.Add(self.lib_choice, 0, wx.ALIGN_CENTER_VERTICAL)
         v.Add(top, 0, wx.EXPAND | wx.ALL, 8)
-        self.info = CopyableLines(panel, 3, fit=True)
-        v.Add(self.info, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        self.notice = wx.StaticText(panel, label="")
+        self.notice.SetForegroundColour(Dark.WARN)
+        v.Add(self.notice, 0, wx.LEFT | wx.RIGHT, 10)
 
-        self.list = wx.ListCtrl(panel, style=wx.LC_REPORT)
-        for i, (c, w) in enumerate(self.COLS):
-            self.list.InsertColumn(i, c, width=self.FromDIP(w))
-        self.list.SetMinSize(self.FromDIP(wx.Size(300, 120)))
-        self.list.SetDropTarget(FileDrop(self))
-        self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_select)
-        self.list.Bind(wx.EVT_CONTEXT_MENU, self.on_context_menu)
-        self.list.Bind(wx.EVT_KEY_DOWN, self.on_list_key)
-        v.Add(self.list, 2, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
-
-        v.Add(CopyableText(panel, "Drag and drop .zip archives onto the list. Right-click a row "
-                                  "for more actions (copy, forget…)."), 0,
-              wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
-
-        self.detail = LogView(panel)
-        self.detail.SetMinSize(self.FromDIP(wx.Size(-1, 90)))
-        v.Add(self.detail, 1, wx.EXPAND | wx.ALL, 8)
-
-        row = wx.BoxSizer(wx.HORIZONTAL)
-        for label, handler in (("Open archives…", self.on_add),
-                               ("Add to a library ▾", self.on_add_to_menu),
-                               ("Remove from library", self.on_remove),
-                               ("Forget", self.on_forget)):
-            btn = wx.Button(panel, label=label)
-            btn.Bind(wx.EVT_BUTTON, handler)
-            row.Add(btn, 0, wx.RIGHT, 6)
-            if label == "Forget":
-                btn.SetToolTip("Remove from this list: kimport no longer tracks the component "
-                               "(its files stay in the library)")
-        v.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
-
-        row = wx.BoxSizer(wx.HORIZONTAL)
-        self.watch = wx.CheckBox(panel, label="Watch the Downloads folder")
-        self.watch.Bind(wx.EVT_CHECKBOX, self.on_watch)
-        row.Add(self.watch, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 12)
-        row.AddStretchSpacer()
-        row.Add(wx.StaticText(panel, label="If the component exists:"), 0,
-                wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
-        self.policy = DropDown(panel, choices=[POLICY_LABELS[p] for p in POLICIES])
-        self.policy.SetSelection(POLICIES.index(self.cfg.policy)
-                                 if self.cfg.policy in POLICIES else 0)
-        row.Add(self.policy, 0, wx.RIGHT, 12)
-        imp = wx.Button(panel, label="Import")
-        imp.Bind(wx.EVT_BUTTON, self.on_import)
-        row.Add(imp)
-        v.Add(row, 0, wx.EXPAND | wx.ALL, 8)
-
+        self.book = wx.Simplebook(panel)
+        self.libraries_page = LibrariesPage(self.book, self.cfg, self.on_settings_saved,
+                                            lambda: self.go(IMPORT))
+        self.import_page = ImportPage(self.book, self)
+        self.standardize_page = StandardizePage(self.book, self)
+        self.review_page = ReviewPage(self.book, self)
+        for page in (self.libraries_page, self.import_page, self.standardize_page,
+                     self.review_page):
+            self.book.AddPage(page, "")
+        v.Add(self.book, 1, wx.EXPAND)
         panel.SetSizer(v)
         frame_sizer = wx.BoxSizer(wx.VERTICAL)  # the panel always follows the window
         frame_sizer.Add(panel, 1, wx.EXPAND)
@@ -142,106 +135,136 @@ class MainFrame(wx.Frame):
             self.kicad_timer.Start(2000)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.reload()
-        fit_on_screen(self, 1000, 680)
-        if not self.cfg.configured:
-            wx.CallAfter(self.on_setup, None)
+        fit_on_screen(self, 1060, 760)
+        self.go(IMPORT if self.cfg.configured else LIBRARIES)
 
-    # ----------------------------------------------------------- state
+    # ================================================================ state
     @property
     def libraries(self) -> Dict[str, Library]:
         return self.cfg.all_libraries()
 
+    def active_name(self) -> str:
+        return self.cfg.profile().name if self.cfg.configured else ""
+
+    def active_library(self) -> Optional[Library]:
+        return self.cfg.library() if self.cfg.configured else None
+
     def importer(self, name: Optional[str] = None) -> Importer:
         return Importer(self.cfg.library(name), KicadCli(find_kicad_cli(self.cfg.kicad_cli)))
 
+    def content(self, lib: Library) -> review.LibraryContent:
+        """What the library holds (read once, until it changes)."""
+        if lib.name not in self._content:
+            self._content[lib.name] = review.LibraryContent.read(lib)
+        return self._content[lib.name]
+
+    def preparing(self) -> int:
+        return sum(1 for r in self.rows if r.task == PREPARING)
+
     def reload(self) -> None:
-        """Read the settings and history again; pending archives stay."""
-        pending = [e for e in self.entries
-                   if e.plan is not None or e.busy or e.status == catalog.ERROR]
+        """Read the settings and the histories again; archives being worked on stay."""
         try:
-            history = catalog.history_entries(self.libraries)
+            self.entries = catalog.history_entries(self.libraries)
         except (OSError, ValueError) as e:
-            history = []
-            self.detail.SetValue(f"{ERROR_MARK}Unreadable history: {e}")
-        self.entries = history + pending
+            self.entries = []
+            self.import_page.log.SetValue(f"{ERROR_MARK}Unreadable history: {e}")
+        old = {r.key: r for r in self.rows}
+        rows = catalog.archive_rows(self.entries)
+        for r in rows:                         # keep what is known of the archives
+            prev = old.pop(r.key, None)
+            if prev is not None:
+                r.plan, r.staged, r.task, r.error, r.analysis = (
+                    prev.plan, prev.staged, prev.task, prev.error, prev.analysis)
+                r.archive_path = prev.archive_path or r.archive_path
+        for prev in old.values():              # added in this session, not imported yet
+            if (prev.plan is not None or prev.busy or prev.error or prev.staged
+                    or (prev.archive_path and not prev.entries)):
+                prev.entries = []
+                rows.append(prev)
+        self.rows = rows
+        self._content.clear()
         self.lib_choice.SetItems(self.cfg.names())
         if self.cfg.configured:
             self.lib_choice.SetStringSelection(self.cfg.profile().name)
-            self._recheck_pending()
-        self.refresh_header()
-        self.refresh_list()
+        self.lib_choice.Enable(self.cfg.configured)
+        cli = find_kicad_cli(self.cfg.kicad_cli)
+        self.notice.SetLabel("" if cli else "⚠ kicad-cli not found: legacy formats cannot be "
+                                            "converted and there is no preview")
+        self.notice.Show(not cli)
+        self.refresh()
 
-    def refresh_header(self) -> None:
-        if not self.cfg.configured:
-            self.info.set("No library configured.")
-        else:
-            lib = self.cfg.library()
-            lines = [f"Project: {self.cfg.project_dir or 'none (absolute 3D paths)'}",
-                     f"Library folder: {lib.display(lib.root)}"]
-            if not find_kicad_cli(self.cfg.kicad_cli):
-                lines.append("⚠ kicad-cli not found: legacy formats cannot be converted")
-            self.info.set("\n".join(lines))
-        self.info.lines[-1].SetForegroundColour(Dark.WARN)
-        self.Layout()
+    def refresh(self) -> None:
+        self.import_page.show(self.rows)
+        self.review_page.refresh()
+        self._update_steps()
 
-    def refresh_list(self, select: Optional[List[int]] = None) -> None:
-        """Redraw the list; keeps the selection unless ``select`` is given."""
-        if select is None:
-            keep = {id(e) for e in self.selected()}
-            select = [i for i, e in enumerate(self.entries) if id(e) in keep]
-            scroll = False
-        else:
-            scroll = True
-        self.list.Freeze()
-        try:
-            self.list.DeleteAllItems()
-            for i, e in enumerate(self.entries):
-                for col, text in enumerate(e.row()):
-                    if col == 0:
-                        self.list.InsertItem(i, text)
-                    else:
-                        self.list.SetItem(i, col, text)
-                colour = Dark.ROWS.get(e.status)
-                if colour is not None:  # row background by state
-                    self.list.SetItemBackgroundColour(i, colour)
-                    self.list.SetItemTextColour(i, Dark.FG)
-            for i in select:
-                if 0 <= i < len(self.entries):
-                    self.list.Select(i)
-        finally:
-            self.list.Thaw()
-        if select and scroll:
-            self.list.EnsureVisible(select[-1])
+    def changes_updated(self) -> None:
+        self.review_page.refresh()
+        self._update_steps()
 
-    def selected(self) -> List[Entry]:
-        out, i = [], self.list.GetFirstSelected()
-        while i != -1:
-            if i < len(self.entries):
-                out.append(self.entries[i])
-            i = self.list.GetNextSelected(i)
-        return out
+    def _update_steps(self) -> None:
+        name = self.active_name()
+        count = self.changes.count(name) if name else 0
+        conflicts = review.unresolved(self.review_page.groups)
+        self.steps.set_badge(REVIEW, f"⚠ {conflicts}" if conflicts else str(count) if count
+                             else "")
+        new = sum(1 for r in self.rows if r.status == catalog.PENDING and r.plan is not None)
+        self.steps.set_badge(IMPORT, str(new) if new else "")
+        self.steps.set_badge(LIBRARIES, "!" if not self.cfg.configured else "")
+        self.import_page.update_buttons()
 
-    def _recheck_pending(self) -> None:
-        """Pending archives target the active library."""
-        if not self.cfg.configured:
+    # ================================================================ steps
+    def go(self, index: int) -> None:
+        if index == self.page:
             return
-        imp = Importer(self.cfg.library())
-        for e in self.entries:
-            if e.plan is not None and not e.busy:
-                imp.check_conflicts(e.plan)
-                e.set_plan(e.plan, imp.lib.name)
+        if self.page == LIBRARIES and self.libraries_page.dirty and self.cfg.configured:
+            answer = ask_save(self, "The library settings have unsaved changes.",
+                              "Library settings")
+            if answer == wx.ID_CANCEL:
+                return
+            if answer == wx.ID_YES and not self.save_settings():
+                return
+            if answer == wx.ID_NO:
+                self.libraries_page.load(self.cfg)
+        if index != LIBRARIES and not self.cfg.configured:
+            wx.MessageBox("Configure a library first, then click Save.", "kimport",
+                          wx.OK | wx.ICON_INFORMATION, self)
+            index = LIBRARIES
+        self.page = index
+        self.book.ChangeSelection(index)
+        self.steps.select(index)
+        if index == REVIEW:
+            self.review_page.refresh()
 
-    def _dedupe(self) -> None:
-        """A component appears only once per library (the latest)."""
-        seen, out = set(), []
-        for e in reversed(self.entries):
-            key = (e.library, tuple(sorted(e.component.symbols)),
-                   tuple(sorted(e.component.footprints)))
-            if e.plan is None and not e.busy and e.component and key in seen:
-                continue
-            seen.add(key)
-            out.append(e)
-        self.entries = list(reversed(out))
+    def save_settings(self) -> bool:
+        if self.worker.busy:
+            wx.MessageBox("Wait for the current tasks to finish before changing the settings.",
+                          "kimport", wx.OK | wx.ICON_INFORMATION, self)
+            return False
+        return self.libraries_page.save(self.active_name() or None)
+
+    def on_settings_saved(self, msg: str, tables_changed: bool) -> None:
+        self.cfg = Config.load()
+        names = set(self.cfg.names())
+        for name in list(self.changes.libraries()):   # library deleted or renamed
+            if name not in names:
+                self.changes.clear(name)
+                for r in self.rows:
+                    if name in r.staged:
+                        r.staged.remove(name)
+        self.previewer.cli = KicadCli(find_kicad_cli(self.cfg.kicad_cli))
+        self.previewer.forget()
+        self.libraries_page.load(self.cfg)
+        self.reload()
+        if tables_changed:
+            wx.MessageBox(msg + "\n\n" + RELOAD_NOTE, "KiCad libraries",
+                          wx.OK | wx.ICON_INFORMATION, self)
+
+    def on_switch_library(self, _):
+        self.cfg.active = self.lib_choice.GetStringSelection()
+        self.cfg.save()
+        self.review_page.shown_key = None
+        self.refresh()
 
     def ensure_registered(self, lib: Library) -> None:
         """A library that receives a component must be in KiCad the way its profile
@@ -258,272 +281,142 @@ class MainFrame(wx.Frame):
                       f"({', '.join(f'{t} {s}' for t, s in res.items())}).\n\n" + RELOAD_NOTE,
                       "Library added", wx.OK | wx.ICON_INFORMATION, self)
 
-    def _policy(self) -> str:
-        return POLICIES[self.policy.GetSelection()]
-
-    # ----------------------------------------------------------- background tasks
-    def _start_batch(self) -> None:
-        if not self.worker.busy:
-            self.report = []
-
-    def _job_done(self, text: str) -> None:
-        """A task is done: update the list and the report."""
-        self.report.append(text)
-        self._dedupe()
-        self.refresh_list()
-        tail = ["Working… (the window stays usable)"] if self.worker.busy else \
-            ["In KiCad, reload the libraries (or reopen the editor) to see the changes."]
-        self.detail.SetValue("\n\n".join(self.report + tail))
-
-    # ----------------------------------------------------------- archives
+    # ================================================================ step 2: archives
     def add_archives(self, paths: List[Path]) -> None:
         if not self.cfg.configured:
             wx.MessageBox("Configure a library first.", "kimport", parent=self)
             return
         imp = self.importer()
-        known = {e.archive_path for e in self.entries if e.plan is not None or e.busy}
-        first = len(self.entries)
+        added = []
         for p in paths:
-            if str(p) in known:
+            row = next((r for r in self.rows if r.archive_path and Path(r.archive_path) == p),
+                       None)
+            if row is None:
+                row = next((r for r in self.rows if r.key[0] == p.name.lower()), None)
+            if row is not None and row.busy:
                 continue
-            e = Entry(archive=p.name, archive_path=str(p), library=imp.lib.name,
-                      status=catalog.ANALYZING)
-            self.entries.append(e)
+            if row is None:
+                row = ArchiveRow(archive=p.name, archive_path=str(p))
+                self.rows.append(row)
+            row.archive_path, row.task, row.error = str(p), catalog.ANALYZING, ""
+            added.append(row)
             self.worker.submit(lambda p=p: imp.analyze(p),
-                               lambda ok, res, e=e: self._analyzed(e, ok, res))
-        self.refresh_list(select=list(range(first, len(self.entries))))
+                               lambda ok, res, r=row: self._analyzed(r, ok, res))
+        if added:
+            self.import_page.add_paths_hint(paths)
+            self.import_page.show(self.rows, select=added)
+            self._update_steps()
 
-    def _analyzed(self, e: Entry, ok: bool, res) -> None:
-        if not any(x is e for x in self.entries):  # forgotten in the meantime
+    def _analyzed(self, row: ArchiveRow, ok: bool, res) -> None:
+        row.task = ""
+        if not any(r is row for r in self.rows):  # forgotten in the meantime
             if ok:
                 res.cleanup()
             return
-        if ok:  # conflicts with the current active library (it may have changed)
-            Importer(self.cfg.library()).check_conflicts(res)
-            e.set_plan(res, self.cfg.profile().name)
-        else:
-            e.status, e.detail = catalog.ERROR, f"{ERROR_MARK}{e.archive}: {res}"
-        self.refresh_list()
-        if self.list.GetSelectedItemCount() == 1 and self.selected()[0] is e:
-            self.detail.SetValue(e.detail)
-
-    def on_add(self, _):
-        with wx.FileDialog(self, "Choose archives", wildcard="Zip archives (*.zip)|*.zip",
-                           style=wx.FD_OPEN | wx.FD_MULTIPLE | wx.FD_FILE_MUST_EXIST) as dlg:
-            if dlg.ShowModal() == wx.ID_OK:
-                self.add_archives([Path(p) for p in dlg.GetPaths()])
-
-    def on_import(self, _):
-        if not self.cfg.configured:
-            return
-        targets = [e for e in self.selected() if e.importable] or \
-                  [e for e in self.entries if e.importable]
-        if not targets:
-            return
-        imp = self.importer()
-        self.ensure_registered(imp.lib)
-        self._start_batch()
-        policy = self._policy()
-        for e in targets:
-            e.status = catalog.IMPORTING
-            self.worker.submit(lambda e=e: imp.apply(e.plan, policy),
-                               lambda ok, res, e=e: self._imported(e, ok, res))
-        self.refresh_list()
-        self.detail.SetValue(f"Importing {len(targets)} component(s)… (the window stays usable)")
-
-    def _imported(self, e: Entry, ok: bool, res) -> None:
         if ok:
-            e.mark_imported(res)
-            text = res.summary()
+            row.set_plan(res)
+            # Same archive as a row of the history (found once the reference is known).
+            twin = next((r for r in self.rows if r is not row and r.key == row.key), None)
+            if twin is not None:
+                twin.set_plan(row.plan)
+                row.plan = None
+                twin.archive_path = row.archive_path
+                self.rows = [r for r in self.rows if r is not row]
+                row = twin
         else:
-            e.status, e.detail = catalog.ERROR, f"{ERROR_MARK}{e.archive}: {res}"
-            text = e.detail
-        e.discard_plan()
-        self._job_done(text)
+            row.error = f"{ERROR_MARK}{row.archive}: {res}"
+        self.import_page.show(self.rows)
+        sel = self.import_page.selected()
+        if len(sel) == 1 and sel[0] is row:
+            self.import_page.log.SetValue(row.detail)
+        self._update_steps()
 
-    # ----------------------------------------------------------- add / remove
-    def on_add_to_menu(self, evt):
-        btn = evt.GetEventObject()
-        menu = self._library_menu()
-        btn.PopupMenu(menu, (0, btn.GetSize().height))
-        menu.Destroy()
-
-    def _library_menu(self) -> wx.Menu:
-        menu = wx.Menu()
-        for name in self.cfg.names():
-            item = menu.Append(wx.ID_ANY, name)
-            menu.Bind(wx.EVT_MENU, lambda e, n=name: self.add_to_library(n), item)
-        return menu
-
-    def add_to_library(self, target: str) -> None:
-        entries = [e for e in self.selected() if e.status != catalog.ERROR and not e.busy]
-        if not entries:
-            wx.MessageBox("Select one or more components in the list.", "kimport", parent=self)
-            return
-        imp = self.importer(target)
-        self.ensure_registered(imp.lib)
-        self._start_batch()
-        libs, policy = self.libraries, self._policy()
-        for e in entries:
-            if e.imported and e.library == target:
-                self.report.append(f"{e.reference} is already in {target}.")
+    def stage(self, rows: List[ArchiveRow]) -> None:
+        """Prepare the import of ``rows`` into the active library, then open the
+        review. Nothing is written."""
+        name = self.active_name()
+        imp, libs = self.importer(), self.libraries
+        report = []
+        for row in rows:
+            if row.busy or row.error or not row.available:
                 continue
-            new = not (e.plan is not None or (e.library == target and not e.imported))
-            if new:  # copy: a new row for the target library
-                dest = copy.copy(e)
-                dest.library = target
-                self.entries.append(dest)
-            else:    # import (or re-import) of this row
-                dest = e
-            source, previous = copy.copy(e), e.status
-            dest.status = catalog.IMPORTING
-            self.worker.submit(
-                lambda src=source: catalog.add_to_library(src, imp, libs, policy),
-                lambda ok, res, d=dest, p=previous, n=new: self._added(d, ok, res, p, n))
-        self.refresh_list()
-
-    def _added(self, dest: Entry, ok: bool, res, previous: str, new: bool) -> None:
-        if ok:
-            dest.discard_plan()
-            dest.mark_imported(res)
-            self._job_done(res.summary())
-        else:
-            dest.status = previous
-            if new:  # the copy failed: no row for the target library
-                self.entries = [x for x in self.entries if x is not dest]
-            self._job_done(f"{ERROR_MARK}{dest.reference or dest.archive}: {res}")
-
-    def on_remove(self, _):
-        entries = [e for e in self.selected() if e.imported]
-        pending = [e for e in self.selected() if (e.plan is not None or e.status == catalog.ERROR)
-                   and not e.busy]
-        if pending:  # an archive not imported yet is simply dropped from the list
-            self._drop(pending)
-        if not entries:
-            if not pending:
-                wx.MessageBox("Select an imported component.", "kimport", parent=self)
-            return
-        lines = "\n".join(f"  {e.reference} ({e.library}): "
-                          + ", ".join(e.component.symbols + e.component.footprints)
-                          for e in entries)
-        if not ask(self, f"Remove from their library:\n\n{lines}\n\nThe files are backed up "
-                         f"in .kimport/backups.", "Remove from library", yes="Remove", no="Cancel"):
-            return
-        self._start_batch()
-        libs = self.libraries
-        for e in entries:
-            lib = libs.get(e.library)
-            if lib is None:
+            if name in row.staged:
+                report.append(f"{row.reference or row.archive} is already waiting in the review.")
                 continue
-            self.worker.submit(lambda lib=lib, comp=e.component: lib.remove(comp),
-                               lambda ok, res, e=e: self._removed(e, ok, res))
+            plan, row.plan = row.plan, None   # the staged import takes the analysis over
+            row.task = PREPARING
 
-    def _removed(self, e: Entry, ok: bool, res) -> None:
+            def job(plan=plan, row=row):
+                if plan is not None:
+                    imp.check_conflicts(plan)  # the active library may have changed
+                    return plan
+                return catalog.plan_for(row, imp, libs)
+
+            self.worker.submit(job, lambda ok, res, r=row, n=name: self._staged(r, n, ok, res))
+        if report:
+            self.review_page.log.SetValue("\n".join(report))
+        self.import_page.show(self.rows)
+        self.go(REVIEW)
+        self.review_page.refresh()
+        self._update_steps()
+
+    def _staged(self, row: ArchiveRow, library: str, ok: bool, res) -> None:
+        row.task = ""
         if not ok:
-            self._job_done(f"{ERROR_MARK}{e.reference}: {res}")
-            return
-        e.status = catalog.REMOVED
-        text = f"Removed from {e.library}:\n" + ("\n".join(f"  - {r}" for r in res) or "  (nothing)")
-        e.detail += "\n\n" + text
-        self._job_done(text)
+            row.error = f"{ERROR_MARK}{row.reference or row.archive}: {res}"
+            self.review_page.log.SetValue(row.error)
+        elif library not in self.cfg.names():
+            res.cleanup()
+        else:
+            self.changes.stage(review.StagedImport(library, res, row.archive))
+            row.staged.append(library)
+            row.reference = row.reference or res.reference
+        self.import_page.show(self.rows)
+        self.changes_updated()
 
-    def on_forget(self, _):
-        entries = [e for e in self.selected() if not e.busy]
-        if not entries:
-            wx.MessageBox("Select one or more rows.", "kimport", parent=self)
-            return
-        tracked = [e for e in entries if e.status in (catalog.IMPORTED, catalog.REMOVED)]
+    def unstage(self, staged: List[review.StagedImport]) -> None:
+        for s in staged:
+            if s is None:
+                continue
+            self.previewer.forget(s.plan)
+            self.changes.unstage(s)
+            for r in self.rows:
+                if r.archive == s.archive and s.library in r.staged and (
+                        not r.reference or r.reference == s.reference):
+                    r.staged.remove(s.library)
+                    break
+        self.review_page.shown_key = None
+        self.import_page.show(self.rows)
+        self.changes_updated()
+
+    def forget_rows(self, rows: List[ArchiveRow]) -> None:
+        tracked = [r for r in rows if r.entries]
         if tracked and not ask(
-                self, f"Forget {len(tracked)} component(s)?\n\nThey disappear from this list and "
-                      f"kimport no longer tracks them. Their files stay in the library (use "
-                      f"\"Remove from library\" first to delete them).", "Forget",
+                self, f"Forget {len(rows)} archive(s)?\n\nThey disappear from this list and "
+                      f"kimport no longer tracks them. Their files stay in the libraries "
+                      f"(remove them in the Review step).", "Forget",
                 yes="Forget", no="Cancel"):
             return
         libs = self.libraries
-        for e in entries:
-            catalog.forget(e, libs)
-        self._drop(entries)
-
-    def _drop(self, entries: List[Entry]) -> None:
-        for e in entries:
-            e.discard_plan()
-        self.entries = [e for e in self.entries if all(e is not x for x in entries)]
-        self.refresh_list(select=[])
-        self.detail.SetValue("")
-
-    # ----------------------------------------------------------- list
-    def on_select(self, evt):
-        if evt.GetIndex() < len(self.entries):
-            self.detail.SetValue(self.entries[evt.GetIndex()].detail)
-
-    def copy_selection(self) -> None:
-        rows = ["\t".join(e.row()) for e in self.selected()]
-        if rows and wx.TheClipboard.Open():
-            wx.TheClipboard.SetData(wx.TextDataObject("\n".join(rows)))
-            wx.TheClipboard.Close()
-
-    def on_list_key(self, evt):
-        key = evt.GetKeyCode()
-        if evt.ControlDown() and key == ord("C"):
-            self.copy_selection()
-        elif evt.ControlDown() and key == ord("A"):
-            for i in range(self.list.GetItemCount()):
-                self.list.Select(i)
-        elif key == wx.WXK_DELETE:
-            self.on_forget(None)
-        else:
-            evt.Skip()
-
-    def on_context_menu(self, _):
-        menu = wx.Menu()
-        menu.Bind(wx.EVT_MENU, lambda e: self.copy_selection(), menu.Append(wx.ID_COPY, "Copy"))
-        menu.AppendSeparator()
-        menu.AppendSubMenu(self._library_menu(), "Add to a library")
-        menu.Bind(wx.EVT_MENU, self.on_remove, menu.Append(wx.ID_ANY, "Remove from library"))
-        menu.Bind(wx.EVT_MENU, self.on_forget,
-                  menu.Append(wx.ID_ANY, "Forget (remove from this list)\tDel"))
-        self.list.PopupMenu(menu)
-        menu.Destroy()
-
-    # ----------------------------------------------------------- settings
-    def on_switch_library(self, _):
-        self.cfg.active = self.lib_choice.GetStringSelection()
-        self.cfg.save()
-        self._recheck_pending()
-        self.refresh_header()
-        self.refresh_list()
-
-    def on_setup(self, _):
-        if self.worker.busy:
-            wx.MessageBox("Wait for the current imports to finish before changing the settings.",
-                          "kimport", wx.OK | wx.ICON_INFORMATION, self)
-            return
-        dlg = ConfigDialog(self, self.cfg)
-        apply_theme(dlg, self.native_dark)
-        try:
-            if dlg.ShowModal() == wx.ID_OK:
-                try:
-                    msg = dlg.apply()
-                    self.detail.SetValue("Settings saved.\n\n" + msg)
-                    if dlg.tables_changed:
-                        wx.MessageBox(msg + "\n\n" + RELOAD_NOTE, "KiCad libraries",
-                                      wx.OK | wx.ICON_INFORMATION, self)
-                except Exception as e:  # noqa: BLE001 - shown to the user
-                    show_error(self, "Settings", e)
-        finally:
-            dlg.Destroy()
-        self.cfg = Config.load()
+        for r in rows:
+            for e in r.entries:
+                catalog.forget(e, libs)
+            r.discard_plan()
+            for s in [s for s in self.changes.imports if s.archive == r.archive
+                      and s.library in r.staged]:
+                self.changes.unstage(s)
+        self.rows = [r for r in self.rows if all(r is not x for x in rows)]
+        self.import_page.log.SetValue("")
         self.reload()
 
-    # ----------------------------------------------------------- watching
-    def on_watch(self, _):
+    def set_watching(self, on: bool) -> None:
         from kimport.watcher import DownloadWatcher
 
-        if self.watch.GetValue():
+        if on:
             dirs = [Path(d) for d in self.cfg.watch_dirs]
             self.watcher = DownloadWatcher(dirs, self.cfg.watch_pattern)
             self.timer.Start(1500)
-            self.detail.SetValue("Watching: " + ", ".join(map(str, dirs)))
+            self.import_page.log.SetValue("Watching: " + ", ".join(map(str, dirs)))
         else:
             self.timer.Stop()
             self.watcher = None
@@ -535,6 +428,74 @@ class MainFrame(wx.Frame):
                 self.add_archives(new)
                 self.RequestUserAttention()
 
+    # ================================================================ step 4: review
+    def request_preview(self, group: review.Group, part: review.Part, view) -> None:
+        if not self.previewer.available:
+            view.set_svg(None, "kicad-cli needed")
+            return
+        view.set_svg(None, "…")
+        lib = self.active_library()
+        plan = group.staged.plan if group.staged else None
+
+        def job():
+            if plan is not None:
+                return self.previewer.staged_item(plan, part.kind, part.name)
+            return self.previewer.library_item(lib, part.kind, part.name)
+
+        def done(ok, res):
+            try:
+                view.set_svg(res if ok else None, "" if ok else "no preview")
+            except RuntimeError:  # the panel was rebuilt in the meantime
+                pass
+
+        self.preview_worker.submit(job, done)
+
+    def discard_changes(self, name: str) -> None:
+        for s in self.changes.imports_for(name):
+            self.previewer.forget(s.plan)
+        self.changes.clear(name)
+        for r in self.rows:
+            if name in r.staged:
+                r.staged.remove(name)
+        self.review_page.shown_key = None
+        self.review_page.log.SetValue(f"Pending changes of {name} discarded.")
+        self.import_page.show(self.rows)
+        self.changes_updated()
+
+    def apply_changes(self) -> None:
+        name = self.active_name()
+        if not name or not self.changes.count(name) or self.worker.busy:
+            return
+        lib, imp = self.cfg.library(name), self.importer(name)
+        staged = list(self.changes.imports_for(name))
+        removals = dict(self.changes.removals.get(name, {}))
+        self.ensure_registered(lib)
+        self.review_page.log.SetValue(f"Writing the changes to {name}…")
+        self.worker.submit(lambda: review.apply_changes(lib, imp, staged, removals),
+                           lambda ok, res: self._applied(name, staged, ok, res))
+        self.review_page.update_buttons()
+
+    def _applied(self, name: str, staged: List[review.StagedImport], ok: bool, res) -> None:
+        if not ok:
+            self.review_page.log.SetValue(f"{ERROR_MARK}Nothing applied: {res}")
+            self.review_page.update_buttons()
+            return
+        self.changes.removals.pop(name, None)
+        for s in res.applied:
+            self.previewer.forget(s.plan)
+            self.changes.unstage(s)
+            for r in self.rows:
+                if r.archive == s.archive and name in r.staged:
+                    r.staged.remove(name)
+                    r.analysis = ""
+                    break
+        tail = "" if res.errors else (
+            "\n\nIn KiCad, reload the libraries (or reopen the editor) to see the changes.")
+        self.review_page.log.SetValue(res.text() + tail)
+        self.review_page.shown_key = None
+        self.reload()
+
+    # ================================================================ closing
     def on_kicad_timer(self, _):
         """KiCad closed: close too, without asking. The current task finishes
         (``on_close``), the pending ones are dropped."""
@@ -550,20 +511,29 @@ class MainFrame(wx.Frame):
 
     def on_close(self, evt):
         pending = self.worker.pending
-        if pending and evt.CanVeto() and not ask(
-                self, f"{pending} task(s) still running or queued.\n\n"
-                      "Quit anyway? The task in progress is finished first so no "
-                      "library is left half-written; queued tasks are cancelled.",
-                "Quit kimport", yes="Quit", no="Keep working"):
-            evt.Veto()
-            return
+        waiting = self.changes.count()
+        if evt.CanVeto() and (pending or waiting):
+            lines = []
+            if waiting:
+                lines.append(f"{waiting} change(s) not applied will be lost.")
+            if pending:
+                lines.append(f"{pending} task(s) still running or queued. The task in "
+                             f"progress is finished first so no library is left half-written; "
+                             f"queued tasks are cancelled.")
+            if not ask(self, "\n\n".join(lines) + "\n\nQuit anyway?", "Quit kimport",
+                       yes="Quit", no="Keep working"):
+                evt.Veto()
+                return
         self.timer.Stop()
         self.kicad_timer.Stop()
         self.Hide()
         with wx.BusyCursor():
+            self.preview_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
-        for e in self.entries:
-            e.discard_plan()
+        for r in self.rows:
+            r.discard_plan()
+        self.changes.discard_all()
+        self.previewer.close()
         evt.Skip()
 
 

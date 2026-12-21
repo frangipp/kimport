@@ -1,7 +1,8 @@
-"""Settings window: project folder, libraries (add, delete, layout) and the KiCad
-integration of each library.
+"""First step of the window: the project folder, the libraries (add, delete,
+layout) and the KiCad integration of each library.
 
-It works on a copy of the settings: nothing is written before OK.
+The page works on a copy of the settings: nothing is written before "Save".
+Leaving the page with unsaved changes asks what to do with them.
 """
 
 from __future__ import annotations
@@ -9,31 +10,66 @@ from __future__ import annotations
 import copy
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 import wx
 
 from kimport.config import Config
 from kimport.kicad_env import open_project_dir
 from kimport.library import DEFAULT_LAYOUT, Library, LibraryProfile, layout_tree
-from ui_common import (Dark, CopyableLines, CopyableText, DropDown, PathPicker, app_icons, ask,
-                       fit_on_screen, ok_cancel_buttons)
+from ui_common import (Dark, CopyableLines, CopyableText, DropDown, LogView, PathPicker, ask,
+                       set_enabled)
 
 # Enter = Cancel: the option that deletes files is never the default choice.
 DELETE_DIALOG_STYLE = wx.YES_NO | wx.CANCEL | wx.CANCEL_DEFAULT | wx.ICON_WARNING
 TREE_LINES = 10
 
 
-class ConfigDialog(wx.Dialog):
+class LibrariesPage(wx.Panel):
     FIELDS = (("name", "Library name:"),
               ("symbols", "Symbol file:"),
               ("footprints", "Footprint folder:"),
               ("models", "3D model folder:"))
 
-    def __init__(self, parent, cfg: Config):
-        super().__init__(parent, title="kimport settings",
-                         style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
-        self.SetIcons(app_icons())
+    def __init__(self, parent, cfg: Config, on_saved: Callable[[str, bool], None],
+                 on_next: Callable[[], None]):
+        super().__init__(parent)
+        self.on_saved, self.on_next = on_saved, on_next
+        self.loading = False
+
+        # Scrollable body: on a small screen the page scrolls instead of overflowing.
+        self.body = wx.ScrolledWindow(self, style=wx.VSCROLL)
+        self.body.SetScrollRate(0, self.FromDIP(12))
+        inner = wx.BoxSizer(wx.VERTICAL)
+        inner.Add(self._project_box(), 0, wx.EXPAND | wx.ALL, 8)
+        inner.Add(self._library_box(), 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        self.body.SetSizer(inner)
+
+        actions = wx.BoxSizer(wx.HORIZONTAL)
+        self.save_btn = wx.Button(self, label="Save")
+        self.save_btn.Bind(wx.EVT_BUTTON, lambda e: self.save())
+        self.revert_btn = wx.Button(self, label="Undo changes")
+        self.revert_btn.Bind(wx.EVT_BUTTON, lambda e: self.load(Config.load()))
+        actions.Add(self.save_btn, 0, wx.RIGHT, 6)
+        actions.Add(self.revert_btn, 0)
+        actions.AddStretchSpacer()
+        nxt = wx.Button(self, label="Next: Import  →")
+        nxt.Bind(wx.EVT_BUTTON, lambda e: self.on_next())
+        actions.Add(nxt, 0)
+
+        self.log = LogView(self)
+        self.log.SetMinSize(self.FromDIP(wx.Size(-1, 80)))
+
+        outer = wx.BoxSizer(wx.VERTICAL)
+        outer.Add(self.body, 1, wx.EXPAND)
+        outer.Add(actions, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        outer.Add(self.log, 0, wx.EXPAND | wx.ALL, 8)
+        self.SetSizer(outer)
+        self.load(cfg)
+
+    def load(self, cfg: Config) -> None:
+        """Show ``cfg`` (a copy of it is edited)."""
+        self.loading = True
         self.cfg = copy.deepcopy(cfg)
         self.old_cfg = cfg
         self.tables_changed = False
@@ -50,26 +86,29 @@ class ConfigDialog(wx.Dialog):
             detected = open_project_dir()
             if detected:
                 self.cfg.project_dir = str(detected)
-
-        # Scrollable body: on a small screen the window scrolls instead of overflowing.
-        self.body = wx.ScrolledWindow(self, style=wx.VSCROLL)
-        self.body.SetScrollRate(0, self.FromDIP(12))
-        inner = wx.BoxSizer(wx.VERTICAL)
-        inner.Add(self._project_box(), 0, wx.EXPAND | wx.ALL, 8)
-        inner.Add(self._library_box(), 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
-        self.body.SetSizer(inner)
-        outer = wx.BoxSizer(wx.VERTICAL)
-        outer.Add(self.body, 1, wx.EXPAND)
-        outer.Add(ok_cancel_buttons(self), 0, wx.EXPAND | wx.ALL, 8)
-        self.SetSizer(outer)
+        self.choice.Set(self.cfg.names())
+        self.project.SetPath(self.cfg.project_dir)
         self._load(self.cur)
-        self.body.SetMinSize(inner.GetMinSize())  # best size = all the content...
-        fit_on_screen(self, width=720, min_height=320, grow=1.25)
-        self.body.SetMinSize((-1, -1))            # ... but the body can scroll
-        # Focus on the library list: otherwise Windows gives it to the first field
-        # (the project path) and selects all its text.
-        wx.CallAfter(self._initial_focus)
-        self.Bind(wx.EVT_BUTTON, self.on_ok, id=wx.ID_OK)
+        self.saved = None if not cfg.configured else self._state()
+        self.loading = False
+        self._update_buttons()
+
+    def _state(self) -> tuple:
+        """What can be changed on the page, to know whether it was."""
+        p = self._read()
+        libs = list(self.cfg.libraries)
+        libs[self.cur] = p
+        return (self.project.GetPath().strip(), tuple(repr(x) for x in libs), len(self.deleted))
+
+    @property
+    def dirty(self) -> bool:
+        return self.saved is None or self._state() != self.saved
+
+    def _update_buttons(self) -> None:
+        if self.loading:
+            return
+        set_enabled(self.save_btn, self.dirty)
+        set_enabled(self.revert_btn, self.dirty and self.saved is not None)
 
     # ------------------------------------------------------------ construction
     def _project_box(self):
@@ -77,7 +116,6 @@ class ConfigDialog(wx.Dialog):
         sb = box.GetStaticBox()
         row = wx.BoxSizer(wx.HORIZONTAL)
         self.project = PathPicker(sb, on_change=self.on_project)  # the only absolute path
-        self.project.SetPath(self.cfg.project_dir)
         row.Add(self.project, 1, wx.EXPAND | wx.RIGHT, 6)
         b = wx.Button(sb, label="Project open in KiCad")
         b.Bind(wx.EVT_BUTTON, self.on_detect_project)
@@ -92,7 +130,7 @@ class ConfigDialog(wx.Dialog):
         box = wx.StaticBoxSizer(wx.VERTICAL, self.body, "Libraries")
         sb = box.GetStaticBox()
         row = wx.BoxSizer(wx.HORIZONTAL)
-        self.choice = DropDown(sb, choices=self.cfg.names())
+        self.choice = DropDown(sb)
         self.choice.Bind(wx.EVT_CHOICE, self.on_choose)
         row.Add(self.choice, 1, wx.RIGHT, 6)
         for label, handler in (("New", self.on_new), ("Duplicate", self.on_duplicate),
@@ -190,6 +228,7 @@ class ConfigDialog(wx.Dialog):
     def on_project(self):
         if hasattr(self, "problems"):  # not while the window is being built
             self.root.refresh()   # library path relative to the new project
+            self._update_buttons()
 
     def on_field(self, _=None):
         # The typed name shows up in the library list right away.
@@ -214,11 +253,8 @@ class ConfigDialog(wx.Dialog):
         self.body.FitInside()
         for w in (self.local, self.glob, self.favorite):
             w.Enable(self.kicad.GetValue())
-
-    def _initial_focus(self) -> None:
-        self.choice.SetFocus()
-        for picker in (self.project, self.root):
-            picker.text.SetSelection(0, 0)
+        if hasattr(self, "save_btn"):
+            self._update_buttons()
 
     def on_choose(self, _):
         self._commit()
@@ -256,7 +292,7 @@ class ConfigDialog(wx.Dialog):
             dlg = wx.MessageDialog(
                 self, f"Delete the library \"{name}\"?\n\nLibrary files:\n{listing}\n\n"
                       f"With \"Delete the files too\", they are moved to .kimport/trash when you "
-                      f"click OK, and the library is removed from KiCad. A folder used by "
+                      f"click Save, and the library is removed from KiCad. A folder used by "
                       f"another library is kept.", "Delete a library", DELETE_DIALOG_STYLE)
             dlg.SetYesNoCancelLabels("Remove from settings", "Delete the files too", "Cancel")
             answer = dlg.ShowModal()
@@ -268,6 +304,7 @@ class ConfigDialog(wx.Dialog):
         del self.origins[self.cur]
         self.choice.Delete(self.cur)
         self._load(0)
+        self._update_buttons()
 
     def on_default_layout(self, _):
         for key, value in DEFAULT_LAYOUT.items():
@@ -284,7 +321,22 @@ class ConfigDialog(wx.Dialog):
                           "enabled and kicad-python installed). Choose the folder manually.",
                           "kimport", parent=self)
 
-    def on_ok(self, evt):
+    def save(self, active: Optional[str] = None) -> bool:
+        """Check and write the settings. ``active``: the library chosen in the band
+        (kept if it still exists). Returns False if nothing was saved."""
+        if not self.validate(active):
+            return False
+        try:
+            msg = self.apply()
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            self.log.SetValue(f"✗ Settings not saved: {e}")
+            return False
+        self.log.SetValue("Settings saved.\n" + msg)
+        changed = self.tables_changed
+        self.on_saved(msg, changed)
+        return True
+
+    def validate(self, active: Optional[str] = None) -> bool:
         self._commit()
         errors = []
         names = [p.name for p in self.cfg.libraries]
@@ -295,11 +347,14 @@ class ConfigDialog(wx.Dialog):
         if len(set(n.lower() for n in names)) != len(names):
             errors.append("two libraries have the same name")
         if errors:
+            self.log.SetValue("✗ Settings not saved:\n" + "\n".join("  ! " + e for e in errors))
             wx.MessageBox("\n".join(errors), "Incomplete settings", wx.ICON_WARNING, self)
-            return
+            return False
+        if active in names:
+            self.cfg.active = active
         if self.cfg.active not in names:
             self.cfg.active = self._profile().name
-        evt.Skip()
+        return True
 
     # ------------------------------------------------------------ applying
     def apply(self) -> str:

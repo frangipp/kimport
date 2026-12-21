@@ -7,7 +7,7 @@
 | Python ≥ 3.9, standard library only | The core (`kimport/`) |
 | wxPython, shipped with KiCad | The plugin window |
 | KiCad IPC API | Launching the plugin from the PCB editor |
-| `kicad-cli` | Converting legacy and older file formats |
+| `kicad-cli` | Converting legacy and older file formats, drawing the previews |
 | `kicad-python` (optional) | Finding the open project and `kicad-cli` |
 | pytest | Tests |
 
@@ -23,7 +23,9 @@ kimport/              core, independent of the UI
   sources.py          provider detection
   importer.py         analysis (plan), then import
   library.py          library files, KiCad tables, backups, history
-  catalog.py          component list: pending and imported
+  catalog.py          component list: one row per archive, history
+  review.py           pending changes, review tree, conflicts, applying
+  preview.py          drawings of symbols and footprints (kicad-cli)
   kicad_items.py      names, properties and 3D models of symbols and footprints
   sexpr.py            lossless S-expression parser and writer
   kicadcli.py         calls to kicad-cli
@@ -34,8 +36,10 @@ kimport/              core, independent of the UI
 plugin/               KiCad plugin
   plugin.json         manifest read by KiCad
   kimport_action.py   entry point
-  gui_wx.py           main window
-  config_dialog.py    settings window
+  gui_wx.py           main window: step band, active library, Standardize step
+  config_panel.py     Libraries step (settings)
+  import_page.py      Import step
+  review_page.py      Review step
   ui_common.py        shared controls and dark theme
   worker.py           background tasks
 tools/                plugin installation, icon generation
@@ -57,8 +61,11 @@ The window and the command line both call the core; neither contains import logi
 5. **Compare** with the target library to find duplicates and conflicts.
 6. **Write** the result using the chosen conflict policy, and add it to the history.
 
-Steps 1 to 5 produce an `ImportPlan` and leave the library untouched. Step 6 applies
-it. Copying a component between libraries builds the same kind of plan from an existing
+Steps 1 to 5 produce an `ImportPlan` and leave the library untouched. In the window,
+the plan then waits in a `ChangeSet` (`review.py`) with the removals the user marked;
+the Review step shows the library as it will be, and the user chooses what to do with
+each conflict. Step 6 applies everything at once: removals first, then imports, each
+item in conflict following its own choice. Copying a component between libraries builds the same kind of plan from an existing
 library.
 
 ## Design choices
@@ -71,6 +78,9 @@ library.
   Deleting a library never touches its root folder, the project or `.kimport`.
 - **One task at a time.** Long operations run in order on a single background thread.
   On closing, the current task is given time to finish and the pending ones are dropped.
+  Drawings for the preview use a second thread, so they never wait behind an import.
+- **Nothing written without a review.** The window never writes to a library before
+  "Apply" in the Review step (settings are written by "Save" in the Libraries step).
 
 ## KiCad integration
 

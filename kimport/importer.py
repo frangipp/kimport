@@ -35,6 +35,7 @@ class SymbolItem:
     node: Node
     footprint: Optional[str] = None       # name of the linked imported footprint
     conflict: Optional[str] = None        # None | "identical" | "different"
+    resolution: Optional[str] = None      # policy chosen for this item (else the global one)
 
 
 @dataclass
@@ -43,6 +44,7 @@ class FootprintItem:
     node: Node
     model: Optional[Path] = None          # linked source 3D file
     conflict: Optional[str] = None
+    resolution: Optional[str] = None
 
 
 @dataclass
@@ -58,6 +60,14 @@ class ImportPlan:
     sha256: Optional[str] = None
     from_library: Optional[str] = None    # copied from this library
     _tmp: Optional[tempfile.TemporaryDirectory] = None
+
+    @property
+    def items(self) -> list:
+        return [*self.symbols, *self.footprints]
+
+    def unresolved(self) -> list:
+        """Items in conflict with the library for which no choice was made."""
+        return [x for x in self.items if x.conflict == "different" and x.resolution is None]
 
     def cleanup(self) -> None:
         if self._tmp is not None:
@@ -333,8 +343,14 @@ class Importer:
 
     # ============================================================ application
     def apply(self, plan: ImportPlan, policy: str = "replace") -> ImportResult:
+        """Write the plan into the library. An item in conflict follows its own
+        ``resolution`` when it has one, otherwise ``policy``."""
         if policy not in POLICIES:
             raise ValueError(f"unknown policy: {policy}")
+        for item in plan.items:
+            if item.resolution is not None and item.resolution not in POLICIES:
+                raise ValueError(f"unknown policy: {item.resolution}")
+        global_policy = policy
         lib = self.lib
         res = ImportResult(plan, library=lib.name)
         comp = res.component
@@ -346,6 +362,7 @@ class Importer:
         fp_rename: Dict[str, str] = {}
         for f in plan.footprints:
             name = f.name
+            policy = f.resolution or global_policy
             if f.conflict == "identical":
                 res.skipped.append(f"footprint {name} (already present, identical)")
                 comp.footprints.append(name)
@@ -376,6 +393,7 @@ class Importer:
         to_replace: List[str] = []
         sym_rename: Dict[str, str] = {}
         for s in plan.symbols:
+            policy = s.resolution or global_policy
             if s.conflict == "identical":
                 res.skipped.append(f"symbol {s.name} (already present, identical)")
                 comp.symbols.append(s.name)
@@ -424,7 +442,7 @@ class Importer:
             "written": res.written,
             "skipped": res.skipped,
             "warnings": plan.warnings,
-            "policy": policy,
+            "policy": global_policy,
             "backup": str(res.backup_dir) if res.backup_dir else None,
         })
         return res

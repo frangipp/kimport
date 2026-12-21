@@ -7,7 +7,7 @@ Give it the `.zip` you got from Mouser/SamacSys, SnapEDA, Ultra Librarian, etc.:
 kimport sorts the files into your library, links them together and registers the
 library in KiCad.
 
-![kimport main window with imported components](doc/images/kimport_in_use_exemple.png)
+![kimport review step: pending changes of the library, a conflict to resolve](doc/images/kimport_review.png)
 
 ## Features
 
@@ -17,10 +17,15 @@ library in KiCad.
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project
   tables or the global ones.
-- **Component list**: see what was imported and where, copy a component to another
-  library, or remove it.
-- **Conflict handling**: replace, keep both, or skip. Files are backed up before
-  they are changed.
+- **One window, four steps**: libraries, import, standardize (coming), review. The
+  band at the top follows that order, and every step can be opened at any time.
+- **Review before writing**: imports and removals wait in the Review step, where the
+  whole library is shown as a tree (symbols, footprints, 3D models) with what will
+  change, a small drawing of the selected part, and a filter. Nothing is written
+  before "Apply".
+- **Conflict handling, item by item**: replace, keep both, or keep the existing one.
+  Files are backed up before they are changed.
+- **Archive history**: one row per archive, with every library that holds it.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
@@ -37,7 +42,7 @@ Pads, pins and graphics are never modified.
 
 ## Status
 
-Version 0.4.2, under development.
+Version 0.5.0, under development.
 
 | Step | State |
 | --- | --- |
@@ -63,9 +68,10 @@ Current limits:
    ```
 3. Start KiCad and open the PCB editor: **Import components** is in the toolbar. The
    first start can take a minute while KiCad prepares the plugin's environment.
-4. Click it, choose your project folder, then a name and a folder for your library.
+4. Click it. The first time, the **Libraries** step opens: choose your project folder,
+   then a name and a folder for your library, and click **Save**.
 
-   ![kimport settings window](doc/images/kimport_editing_settings.png)
+   ![kimport Libraries step](doc/images/kimport_libraries.png)
 
 To uninstall, run the same command with `--uninstall`.
 
