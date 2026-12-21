@@ -31,11 +31,13 @@ class KicadCli:
 
     def _run(self, args: List[str], timeout: int = 120) -> None:
         if not self.exe:
-            raise KicadCliError("kicad-cli introuvable")
+            raise KicadCliError("kicad-cli not found")
         kwargs = {}
         if hasattr(subprocess, "CREATE_NO_WINDOW"):
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # no console window on Windows
-        proc = subprocess.run([str(self.exe), *args], capture_output=True, text=True,
+        # stdin closed: without a console, the inherited handle may be invalid.
+        proc = subprocess.run([str(self.exe), *args], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, errors="replace",
                               timeout=timeout, **kwargs)
         if proc.returncode != 0:
             raise KicadCliError((proc.stderr or proc.stdout or "").strip()
