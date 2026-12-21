@@ -33,7 +33,8 @@ library in KiCad.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
-Pads and pins are never modified.
+The size, position and number of the pads never change. Two options, on by default, round the
+corners of rectangular pads and set the solder mask.
 
 ## Compatibility
 
@@ -46,7 +47,7 @@ Pads and pins are never modified.
 
 ## Status
 
-Version 0.7.0, under development.
+Version 0.8.0, under development.
 
 | Step | State |
 | --- | --- |

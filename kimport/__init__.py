@@ -1,3 +1,3 @@
 """kimport: import components (symbols, footprints, 3D models) into KiCad."""
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"

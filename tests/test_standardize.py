@@ -140,7 +140,8 @@ def test_footprint_courtyard_lines_and_texts():
     fp = _old_footprint('(fp_line (start -9 -9) (end 9 9) (layer F.CrtYd) (width 0.05))')
     pads = [dumps(p) for p in find_all(fp, "pad")]
     plan = _plan(footprints=[fp])
-    assert all(f.applied for f in _fixes(plan).values())
+    options = {"round_pads": False}
+    assert all(f.applied for f in _fixes(plan, options).values())
     node = plan.footprints[0].node
     assert geo.shapes_box(geo.shapes(node, "F.CrtYd")) == geo.Box(-2.25, -1.25, 2.25, 1.25)
     assert [dumps(p) for p in find_all(node, "pad")] == pads
@@ -165,6 +166,46 @@ def test_new_footprint_format_keeps_its_shape():
     _fixes(plan)
     (rect,) = geo.shapes(plan.footprints[0].node, "F.CrtYd")
     assert find(find(rect, "stroke"), "width")[1] == "0.05"
+
+
+def _pads_of(plan):
+    return {str(p[1]): p for p in find_all(plan.footprints[0].node, "pad")}
+
+
+def test_rectangular_pads_are_rounded():
+    plan = _plan(footprints=[_old_footprint('''
+      (pad 3 thru_hole rect (at 5 0) (size 1.7 1.7) (drill 1) (layers *.Cu *.Mask))
+      (pad 4 smd rect (at 9 0) (size 4 5) (layers F.Cu F.Mask))
+      (pad 5 smd oval (at 0 9) (size 1 2) (layers F.Cu F.Mask))
+      (pad 6 smd roundrect (at 0 5) (size 1 1) (layers F.Cu F.Mask) (roundrect_rratio 0.3))''')])
+    assert _fixes(plan)["round_pads"].text.startswith("4 rectangular pads")
+    pads = _pads_of(plan)
+    ratio = {n: geo.numbers(find(p, "roundrect_rratio")) for n, p in pads.items()}
+    assert ratio == {"1": [0.125], "2": [0.125], "3": [0.125], "4": [0.0625], "5": [], "6": [0.3]}
+    assert pads["5"][3] == "oval" and pads["4"][3] == "roundrect"
+    assert _pads_of(plan)["4"][4:6] == [["at", "9", "0"], ["size", "4", "5"]]
+    _fixes(plan, {"round_pads": False})
+    assert _pads_of(plan)["1"][3] == "rect"
+
+
+def test_solder_mask_expansion():
+    pad = "(pad {} smd rect (at {} 9) (size 1 1) (layers F.Cu F.Mask) (solder_mask_margin {}))"
+    plan = _plan(footprints=[_old_footprint(
+        pad.format(3, 0, 0.102) + pad.format(4, 5, -0.1) + pad.format(5, 9, 1))])
+    fix = _fixes(plan)["mask"]
+    assert fix.applied and "(was 0.102)" in fix.text and "2 pad(s) keep" in fix.note
+    node, pads = plan.footprints[0].node, _pads_of(plan)
+    assert find(node, "solder_mask_margin") == ["solder_mask_margin", "0.05"]
+    own = {n: geo.numbers(find(p, "solder_mask_margin")) for n, p in pads.items()}
+    assert own == {"1": [], "2": [], "3": [], "4": [-0.1], "5": [1]}
+
+    close = "(pad {} smd rect (at {} 9) (size 0.2 1) (layers F.Cu F.Mask) (solder_mask_margin {}))"
+    plan = _plan(footprints=[_old_footprint(close.format(3, 0, 0) + close.format(4, 0.35, 0))])
+    fix = _fixes(plan)["mask"]
+    assert fix.applied and "0.05 mm of solder mask between" in fix.note
+    every = "".join(close.format(n, n, 0.05) for n in range(3))
+    fp = parse(f'(footprint "FP" (layer "F.Cu") {every})')
+    assert "mask" not in _fixes(_plan(footprints=[fp]))       # already right, pad by pad
 
 
 def test_connectors_have_a_wider_courtyard():

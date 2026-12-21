@@ -38,9 +38,9 @@ step. Each step has its own log under its buttons.
 
 ## Standardization
 
-The values are those of the [KiCad Library Convention](https://klc.kicad.org/). Pads, and
-the number, name, type and position of the pins, are never changed, except by "Merge
-similar pins", which is off by default.
+The values are those of the [KiCad Library Convention](https://klc.kicad.org/), except for
+the pads. The number, size, position and layers of the pads never change, nor do the number
+and type of the pins.
 
 | Rule | What it does |
 | --- | --- |
@@ -52,6 +52,8 @@ similar pins", which is off by default.
 | Body | Outline of 0.254 mm, background colour |
 | Arrows over the pins | Removes the arrows Ultra Librarian draws on the pins. Never ticked for you |
 | Merge similar pins | Several `VSS` pins (or `VSS_1`, `VSS_2`…) become one, named `VSS[4]` for four pins. Off by default, see below |
+| Rounded pads | Rectangular pads become rounded rectangles of the same size. Radius: 12.5 % of the short side, 0.25 mm at most (reached by pads 2 mm wide). Other shapes stay as they are |
+| Solder mask +0.05 mm | The opening is 0.05 mm larger than the pad on each side. A pad with a negative value, or more than 0.2 mm, keeps its own. A warning tells when less than 0.1 mm of solder mask is left between two pads |
 | Courtyard | Rectangle around the pads and the body. Margin: 0.25 mm, or 0.5 mm for a connector or a crystal, 1 mm for a BGA, 0.15 mm for a very small part |
 | Line widths | Silkscreen 0.12 mm, fabrication layer 0.10 mm, courtyard 0.05 mm |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer |

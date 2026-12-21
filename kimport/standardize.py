@@ -9,8 +9,12 @@ unless the user unticks them; the others wait to be ticked.
 can be undone at any time. Nothing is written to a library here.
 
 Pads and pins are never changed. This is checked after each fix, and a fix that breaks the
-rule is dropped. One rule, off by default, moves and renames pins: "Merge similar pins". It
-keeps every pin, with its number and its type, so every pad stays connected.
+rule is dropped. Three rules are allowed one change each, and are checked on the rest:
+
+* "Rounded pads" turns rectangles into rounded rectangles of the same size;
+* "Solder mask" sets the expansion of the solder mask;
+* "Merge similar pins", off by default, moves and renames pins. It keeps every pin, with its
+  number and its type, so every pad stays connected.
 
 :func:`compute` works on copies and :func:`commit` puts the result in the plan, so that the
 window can do the first one in the background.
@@ -19,6 +23,7 @@ window can do the first one in the background.
 from __future__ import annotations
 
 import copy
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Mapping, Optional, Tuple
@@ -39,6 +44,10 @@ BODY_LINE = 0.254           # symbols: outline (S3.3)
 PIN_NAME_OFFSET = 0.508     # symbols: (S3.6)
 SILK_LINE, FAB_LINE, COURTYARD_LINE = 0.12, 0.1, 0.05    # footprints (F5.1, F5.2, F5.3)
 FP_TEXT, FP_TEXT_LINE = 1.0, 0.15
+PAD_RATIO, PAD_RADIUS = 0.125, 0.25    # corner: share of the short side, longest radius
+MASK = 0.05                 # solder mask expansion
+MASK_USUAL = 0.2            # beyond this (or below 0), a pad has its own value for a reason
+MASK_WEB = 0.1              # thinner solder mask between two pads may not hold
 DOT = 0.5                   # footprints: smaller drawings are marks, left as they are
 
 
@@ -70,6 +79,11 @@ RULES = (
          "Several GND pins become one, named GND[5] for five pins. They are stacked at the "
          "same place, and the pad numbers are hidden with a text size of 0. Every pad stays "
          "connected.", default=False),
+    Rule("round_pads", "footprint", "Rounded pads",
+         "Rectangular pads get rounded corners: 12.5 % of the short side, 0.25 mm at most. "
+         "Their size and position stay the same."),
+    Rule("mask", "footprint", "Solder mask +0.05 mm",
+         "The opening in the solder mask is 0.05 mm larger than the pad, on each side"),
     Rule("courtyard", "footprint", "Courtyard",
          "Rectangle around the pads and the body, with the margin of the convention"),
     Rule("lines", "footprint", "Line widths",
@@ -125,15 +139,23 @@ class Outcome:
     footprints: List[Tuple[object, str, Node]]
 
 
-class _Unsure(str):
-    """Text of a fix the user must confirm; ``note`` tells why."""
+class _Noted(str):
+    """Text of a fix, with something the user should know in ``note``."""
     note = ""
 
 
-def _unsure(text: str, note: str) -> _Unsure:
-    out = _Unsure(text)
+class _Unsure(_Noted):
+    """The same, for a fix the user must confirm."""
+
+
+def _noted(text: str, note: str, kind=_Noted) -> _Noted:
+    out = kind(text)
     out.note = note
     return out
+
+
+def _unsure(text: str, note: str) -> _Noted:
+    return _noted(text, note, _Unsure)
 
 
 def standardize(plan: ImportPlan, options: Mapping[str, bool]) -> State:
@@ -211,7 +233,6 @@ RuleFunction = Callable[[Node, _Context], Optional[str]]
 
 def _run(state: State, options, kind: str, name: str, node: Node,
          functions: Mapping[str, RuleFunction], ctx: _Context) -> Node:
-    before = _untouchable(node)
     for rule, function in functions.items():
         if not rule_on(options, rule):
             continue
@@ -224,21 +245,29 @@ def _run(state: State, options, kind: str, name: str, node: Node,
         state.fixes.append(fix)
         if not state.choices.get(fix.key, fix.sure):
             continue
-        if _untouchable(trial) != before:
+        if _untouchable(trial, rule) != _untouchable(node, rule):
             fix.note = "dropped: it would have changed a pad or a pin"
             continue
         fix.applied, node = True, trial
     return node
 
 
-def _untouchable(node: Node) -> List[str]:
-    """Everything a fix must leave as it is: pads, and pins without their text sizes."""
+def _untouchable(node: Node, rule: str = "") -> List[str]:
+    """Everything a fix must leave as it is: pads (but for the one thing ``rule`` is there to
+    change), and pins without their text sizes."""
     if head(node) == "symbol":
         return sorted(f"{unit} {pin[1:3]} {_pin_text(pin, 'name')!r} {_pin_text(pin, 'number')!r} "
                       + " ".join(dumps(c) for c in pin[3:] if isinstance(c, list)
                                  and head(c) not in ("name", "number"))
                       + " ".join(c for c in pin[3:] if not isinstance(c, list))
                       for unit, pin in _pins(node))
+    if rule == "round_pads":
+        return [dumps([*p[:3], "rect" if p[3] == "roundrect" else p[3],
+                       *(c for c in p[4:] if head(c) != "roundrect_rratio")])
+                for p in find_all(node, "pad")]
+    if rule == "mask":
+        return [dumps([c for c in p if head(c) != "solder_mask_margin"])
+                for p in find_all(node, "pad")]
     return [dumps(p) for p in find_all(node, "pad")]
 
 
@@ -619,6 +648,66 @@ def _margin(fp: Node, ctx: _Context, body: Optional[Box]) -> float:
     return 0.25
 
 
+def _round_pads(fp: Node, ctx: _Context) -> Optional[str]:
+    count = 0
+    for p in find_all(fp, "pad"):
+        size = geo.numbers(find(p, "size"))
+        if len(p) < 5 or p[3] != "rect" or not size or min(size) <= 0:
+            continue
+        p[3] = "roundrect"
+        p[:] = [c for c in p if head(c) != "roundrect_rratio"]
+        place = next((i for i, c in enumerate(p) if head(c) == "layers"), len(p) - 1)
+        p.insert(place + 1, ["roundrect_rratio", fmt(min(PAD_RATIO, PAD_RADIUS / min(size)))])
+        count += 1
+    return (f"{count} rectangular pad{'s' if count > 1 else ''}, radius of 12.5 % of the short "
+            f"side ({fmt(PAD_RADIUS)} mm at most)") if count else None
+
+
+def _mask(fp: Node, ctx: _Context) -> Optional[str]:
+    """One value for the footprint, that the pads follow. A pad defined by the mask (negative
+    value) or with a wide opening (a fiducial) keeps its own."""
+    def value(node: Node) -> Optional[float]:
+        n = geo.numbers(find(node, "solder_mask_margin"))
+        return n[0] if n else None
+
+    pads = find_all(fp, "pad")
+    special = [p for p in pads if value(p) is not None and not 0 <= value(p) <= MASK_USUAL]
+    usual = [p for p in pads if not any(p is s for s in special)]
+    old = {value(fp) if value(p) is None else value(p) for p in usual}
+    if not usual or old == {MASK}:
+        return None
+    for p in usual:
+        p[:] = [c for c in p if head(c) != "solder_mask_margin"]
+    fp[:] = [c for c in fp if head(c) != "solder_mask_margin"]
+    place = next((i for i, n in enumerate(fp) if (head(n) or "").startswith("fp_") or head(n) in (
+        "attr", "pad", "model", "zone", "group", "embedded_fonts")), len(fp))
+    fp.insert(place, ["solder_mask_margin", fmt(MASK)])
+    was = ", ".join(fmt(v) for v in sorted(v for v in old if v is not None))
+    text = f"{fmt(MASK)} mm around the pads" + (f" (was {was})" if was else "")
+    notes = []
+    if special:
+        notes.append(f"{len(special)} pad(s) keep their own value")
+    web = _smallest_gap(geo.pads(fp)) - 2 * MASK
+    if web < MASK_WEB - 0.005:
+        notes.append(f"{max(web, 0):.2f} mm of solder mask between the closest pads: check what "
+                     f"your board manufacturer accepts")
+    return _noted(text, "; ".join(notes)) if notes else text
+
+
+def _smallest_gap(pads: List[geo.Pad]) -> float:
+    """Between two pads that do not touch and have different numbers."""
+    best, near = math.inf, []
+    for p in sorted(pads, key=lambda p: p.box.x1):
+        near = [q for q in near if q.box.x2 + best > p.box.x1]
+        for q in near:
+            gap = math.hypot(max(0.0, p.box.x1 - q.box.x2),
+                             max(0.0, p.box.y1 - q.box.y2, q.box.y1 - p.box.y2))
+            if gap > 1e-6 and p.number != q.number:
+                best = min(best, gap)
+        near.append(p)
+    return best
+
+
 def _courtyard(fp: Node, ctx: _Context) -> Optional[str]:
     body = geo.shapes_box(geo.shapes(fp, "F.Fab"))
     around = geo.union(geo.pads_box(fp), body or geo.shapes_box(geo.shapes(fp, "F.SilkS")))
@@ -700,7 +789,8 @@ def _fp_text(fp: Node, ctx: _Context) -> Optional[str]:
 
 
 FOOTPRINT_RULES: Dict[str, RuleFunction] = {
-    "courtyard": _courtyard, "lines": _lines, "fp_text": _fp_text}
+    "round_pads": _round_pads, "mask": _mask, "courtyard": _courtyard, "lines": _lines,
+    "fp_text": _fp_text}
 
 
 # ===================================================================== 3D model

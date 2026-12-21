@@ -34,7 +34,7 @@ Reading an archive:
 | `archive.py` | Safe extraction, inventory of the files | Run or trust anything in an archive |
 | `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
 | `importer.py` | `Importer.analyze` builds an `ImportPlan`; `Importer.apply` writes it | Write while analysing; apply a plan with an open conflict |
-| `standardize.py` | `RULES`, and `standardize(plan, options)`: applies the convention to the items of a plan | Change a pad or a pin; write to a library |
+| `standardize.py` | `RULES`, and `standardize(plan, options)`: applies the convention to the items of a plan | Change a pad or a pin, except for the rules made for it; write to a library |
 | `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
@@ -116,7 +116,8 @@ the same kind of plan from an existing library.
 - **Lossless files.** Numbers stay as text, and unknown elements are kept, so KiCad data
   that kimport does not know about survives a rewrite.
 - **Pads and pins are checked, not trusted to the rules.** They are compared after each
-  fix, and a fix that changed one is dropped. "Merge similar pins" moves and renames pins,
+  fix, and a fix that changed one is dropped. The rules on rounded pads and solder mask are
+  compared on all the rest: size, position, number, layers. "Merge similar pins" moves and renames pins,
   so it has its own check: every pin is still there, with its number and type. The pins
   under the first one are not hidden, because KiCad connects a hidden power pin to the net
   of its name.
