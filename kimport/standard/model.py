@@ -68,10 +68,11 @@ def place_model(plan: ImportPlan, state: State, options, item: FootprintItem, na
     verdict = state.verdicts[id(item)]
     if verdict.placement is None:
         state.notes.append(f"{item.model.name}: " + (
-            verdict.note or f"well placed, {verdict.current:.0%} of the pads have a contact"))
+            verdict.note
+            or f"well placed, {verdict.current:.0%} of the pads have a contact or a pin"))
         return fp
     fix = Fix("model", "model", name,
-              f"{verdict.placement} (pads with a contact: {verdict.current:.0%} → "
+              f"{verdict.placement} (pads with a contact or a pin: {verdict.current:.0%} → "
               f"{verdict.best:.0%})", verdict.sure, note=verdict.note)
     state.fixes.append(fix)
     if state.choices.get(fix.key, fix.sure):

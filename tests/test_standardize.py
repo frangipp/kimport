@@ -309,6 +309,88 @@ def test_a_model_that_does_not_match_is_not_moved():
     assert verdict.placement is None and "do not match" in verdict.note
 
 
+# A body on the board, with its pins 3 mm below: matches HOLES.
+HOLES = ('(pad "1" thru_hole rect (at -2 -1) (size 1.6 1.6) (drill 1)) '
+         '(pad "2" thru_hole circle (at -2 1) (size 1.6 1.6) (drill 1)) '
+         '(pad "3" thru_hole oval (at 2 0 90) (size 2 1.6) (drill oval 1.4 1))')
+PINS = [_block(x - .2, y - .2, -3, x + .2, y + .2, 0.5) for x, y in ((-2, 1), (-2, -1), (2, 0))]
+PIN_PART = [_block(-2.6, -1.5, 0, 2.6, 1.5, 4)] + PINS
+PIN_BODY = geo.Box(-2.6, -1.5, 2.6, 1.5)
+
+
+def _pads(text):
+    return geo.pads(parse(f'(footprint "F" {text})'))
+
+
+def _moved(solids, by):
+    return [[apply(by.matrix, p) for p in s] for s in solids]
+
+
+def test_the_hole_of_a_pad_is_read():
+    holes = [p.hole for p in _pads(HOLES)]
+    assert holes[0] == geo.Box(-2.5, -1.5, -1.5, -0.5)
+    assert (round(holes[2].width, 3), round(holes[2].height, 3)) == (1, 1.4)
+    assert PADS[0].hole is None
+
+
+@pytest.mark.parametrize("wrong", [
+    Placement((0.7, -3, 1.5)), Placement(rotate=(90, 0, 0)), Placement(rotate=(0, 0, 90)),
+    Placement((1, 2, 3), (-90, 0, 180))])
+def test_the_pins_of_a_misplaced_model_go_in_the_holes(wrong):
+    verdict = check(PIN_PART, _pads(HOLES), PIN_BODY, wrong)
+    assert verdict.sure and verdict.best == 1.0
+    placed = [p for s in _moved(PIN_PART, verdict.placement) for p in s]
+    wanted = [p for s in PIN_PART for p in s]
+    assert all(max(abs(a - b) for a, b in zip(p, q)) < 0.01 for p, q in zip(placed, wanted))
+
+
+@pytest.mark.parametrize("height", [0, 1.5])         # on the board, or held above it
+def test_a_through_hole_model_in_its_holes_is_left_alone(height):
+    verdict = check(PIN_PART, _pads(HOLES), PIN_BODY, Placement((0, 0, height)))
+    assert verdict.placement is None and not verdict.note
+
+
+def test_a_height_is_not_corrected_without_asking():
+    verdict = check(PIN_PART, _pads(HOLES), PIN_BODY, Placement((0, 0, -1)))
+    assert verdict.placement.offset == (0, 0, 0)
+    assert not verdict.sure and "height" in verdict.note
+
+
+def test_two_pins_do_not_tell_the_direction():
+    solids = [_block(-3, -1, 0, 3, 1, 4), PINS[0], PINS[1]]
+    pads = _pads('(pad "1" thru_hole rect (at -2 -1) (size 1.6 1.6) (drill 1)) '
+                 '(pad "2" thru_hole circle (at -2 1) (size 1.6 1.6) (drill 1))')
+    verdict = check(solids, pads, None, Placement(rotate=(90, 0, 0)))
+    assert verdict.best == 1.0 and not verdict.sure and "pin 1" in verdict.note
+
+
+def test_a_part_with_pins_and_flat_contacts():
+    """Like many USB connectors: the tabs go through the board, the contacts lie on it."""
+    tabs = [_block(x - .2, 2.8, -1, x + .2, 3.2, 0.5) for x in (-2, 2)]
+    pads = PADS + _pads(" ".join(f'(pad "S" thru_hole oval (at {x} -3) (size 1.2 2) '
+                                 '(drill oval 0.8 1.5))' for x in (-2, 2)))
+    verdict = check(PART + tabs, pads, None, Placement((1, 1, 0), (90, 0, 0)))
+    assert verdict.sure and verdict.best == 1.0
+    assert min(p[2] for s in _moved(PART, verdict.placement) for p in s) == pytest.approx(0)
+
+
+def test_a_via_is_not_a_hole_for_a_pin():
+    vias = _pads('(pad "4" thru_hole circle (at 0 0) (size 0.5 0.5) (drill 0.2))')
+    assert check(PART, PADS + vias, BODY, Placement()).placement is None
+    assert check(PART, PADS + vias, BODY, Placement(rotate=(90, 0, 0))).sure
+
+
+def test_a_peg_goes_in_a_hole_without_copper():
+    peg = [_block(-.4, -.4, -1, .4, .4, 0.5)]
+    bare = _pads('(pad "" np_thru_hole circle (at 0 0) (size 1 1) (drill 1))')
+    assert check(PART + peg, PADS + bare, BODY, Placement()).placement is None
+
+
+def test_a_model_without_its_pins_is_not_moved():
+    verdict = check(PIN_PART[:1], _pads(HOLES), PIN_BODY, Placement((0, 0, 1)))
+    assert verdict.placement is None and "do not match" in verdict.note
+
+
 def _step(unit="SI_UNIT(.MILLI.,.METRE.)", part_first=True):
     """One segment, in a part turned a quarter around z and moved by 10 in an assembly."""
     reps, axes = ("#11,#12", "#20,#21") if part_first else ("#12,#11", "#21,#20")

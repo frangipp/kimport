@@ -67,7 +67,7 @@ once. Several libraries can follow the same configuration.
 | Courtyard | Rectangle around the pads and the body. Margin: normal, connector or crystal, BGA, very small part | 0.25, 0.5, 1, 0.15 mm | same |
 | Line widths | Silkscreen, fabrication layer, courtyard | 0.12, 0.1, 0.05 mm | same |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer | 1 mm, 0.15 mm thick | same |
-| 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong | | |
+| 3D model position | Turns and moves the model so that its contacts are on the pads and its pins in the holes. Only when the current position is wrong | | |
 
 The position, width and height of the pads never change, nor does the pad each pin goes to: a
 fix that would do so is dropped.
