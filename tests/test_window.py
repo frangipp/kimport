@@ -320,7 +320,7 @@ def test_search_by_part_number(window, tmp_path, monkeypatch):
 
     results.list.Select(0)
     results.update_buttons()
-    assert not results.sheet_btn.IsEnabled()              # EasyEDA gave no datasheet
+    assert results.sheet_btn.GetLabel() == "Product page"  # EasyEDA gives no datasheet
     _click(results.import_btn)                            # asks before it downloads a program
     _answer(window, "Cancel")
     assert not window.search_worker.busy

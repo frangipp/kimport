@@ -17,8 +17,11 @@ from kimport.search.converter import Converter
 from kimport.search.found import (EASYEDA, Found, SearchError, best, key, write_archive)
 
 SEARCH_URL = "https://easyeda.com/api/components/search"
-NOTE = ("model from EasyEDA / LCSC, not verified by the manufacturer: compare its pins and pads "
-        "with the datasheet")
+PRODUCT_URL = "https://www.lcsc.com/product-detail/{}.html"
+# EasyEDA asks to name its library as the source, with these two addresses.
+NOTE = ("source: JLCEDA/EasyEDA Official Library, https://lceda.cn/ and https://easyeda.com. Not "
+        "verified by the manufacturer: compare the pins and pads with the datasheet")
+_CHINESE = re.compile(r"\s*\([^()]*[\u4e00-\u9fff][^()]*\)$")     # "TI(德州仪器)"
 _LCSC = re.compile(r"C\d{1,12}")
 
 
@@ -57,7 +60,13 @@ def _get(data: Any, *path: str) -> Any:
 
 def _text(*values: Any) -> str:
     """The first text that says something."""
-    return next((v.strip() for v in values if isinstance(v, str) and v.strip(" -")), "")
+    return next((v.strip() for v in values if isinstance(v, str)
+                 and v.strip(" -").lower() not in ("", "null")), "")
+
+
+def _tags(part: Any) -> list:
+    tags = _get(part, "tags")
+    return tags if isinstance(tags, list) else []
 
 
 def _found(part: Any) -> Any:
@@ -67,9 +76,10 @@ def _found(part: Any) -> Any:
     if not _LCSC.fullmatch(number) or not reference:
         return None
     return Found(EASYEDA, number, reference, origin=f"EasyEDA: {number}",
-                 manufacturer=_text(_get(fields, "Manufacturer")),
+                 manufacturer=_CHINESE.sub("", _text(_get(fields, "Manufacturer"))),
                  package=_text(_get(fields, "package")),
-                 description=_text(_get(part, "description")),
+                 description=_text(_get(part, "description"), *_tags(part)),
+                 page=PRODUCT_URL.format(number),
                  contents="symbol, footprint, 3D if any")
 
 

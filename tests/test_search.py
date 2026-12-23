@@ -90,16 +90,19 @@ def test_easyeda(online, tmp_path):
     source = EasyEda(tmp_path / "tools")
     online[0] = fx.easyeda_answer(
         fx.easyeda_part(), fx.easyeda_part("C1", "LM358"), {"title": "no number"}, None,
-        fx.easyeda_part("../evil", "NE555X"))
-    (found,) = source.search("NE555")
+        fx.easyeda_part("../evil", "NE555X"),
+        fx.easyeda_part("C2", "NE555-X", Manufacturer="null"))
+    found, other = source.search("NE555")
+    assert other.manufacturer == ""
     assert (found.ident, found.manufacturer, found.package) == ("C7593", "TI", "DIP-8")
+    assert (found.description, found.page) == ("Timer", "https://www.lcsc.com/product-detail/C7593.html")
     assert [f.reference for f in source.search("c7593")] == ["NE555P"]
 
     source.converter.install()
     plan = read_archive(source.fetch(found, tmp_path / "out"), KicadCli(None))
     assert (plan.reference, plan.source.display) == ("NE555P", "EasyEDA / LCSC (lcsc)")
     assert plan.footprints[0].model.name == "DIP-8.step"
-    assert "compare its pins" in plan.warnings[0]
+    assert "compare the pins" in plan.warnings[0]
     plan.cleanup()
     with pytest.raises(SearchError, match="C404: .*Failed to fetch"):
         source.fetch(Found(EASYEDA, "C404", "X"), tmp_path / "out")

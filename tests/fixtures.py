@@ -247,8 +247,9 @@ def kicad_libraries(share: Path) -> Path:
 
 def easyeda_part(number="C7593", part="NE555P", **fields) -> dict:
     """A part as the search of EasyEDA describes it."""
-    return {"title": part, "description": "Timer", "lcsc": {"number": number},
-            "dataStr": {"head": {"c_para": {"Manufacturer": "TI", "Manufacturer Part": part,
+    return {"title": part, "description": "", "tags": ["Timer"],
+            "lcsc": {"number": number},
+            "dataStr": {"head": {"c_para": {"Manufacturer": "TI(德州仪器)", "Manufacturer Part": part,
                                             "package": "DIP-8", **fields}}}}
 
 

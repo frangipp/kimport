@@ -36,6 +36,7 @@ class Found:
     package: str = ""
     description: str = ""
     datasheet: str = ""
+    page: str = ""                      # web page of the seller, when there is no datasheet
     contents: str = ""                  # "symbol, footprint, 3D"
 
 

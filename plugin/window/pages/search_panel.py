@@ -46,9 +46,9 @@ class SearchPanel(wx.Panel):
         self.import_btn = wx.Button(self, label="Import  →")
         self.import_btn.Bind(wx.EVT_BUTTON, self.on_import)
         self.sheet_btn = wx.Button(self, label="Datasheet")
-        self.sheet_btn.SetToolTip("Open the datasheet in the browser")
+        self.sheet_btn.SetToolTip("Open it in the browser")
         self.sheet_btn.Bind(wx.EVT_BUTTON,
-                            lambda e: window.open_page(self.selected().datasheet))
+                            lambda e: window.open_page(self._document()))
         self.online = wx.CheckBox(self, label="Search EasyEDA / LCSC too")
         self.online.SetToolTip("The part number is sent to easyeda.com. When off, only your "
                                "libraries and those of KiCad are searched.")
@@ -105,13 +105,19 @@ class SearchPanel(wx.Panel):
         found = self.selected()
         return found.reference if found else self.session.finder.text
 
+    def _document(self) -> str:
+        found = self.selected()
+        return found.datasheet or found.page if found else ""
+
     def update_buttons(self) -> None:
         found = self.selected()
         name = self.session.active_name()
         set_enabled(self.import_btn, found is not None and self.session.can_import(found)
                     and not self.window.fetching(found))
         self.import_btn.SetLabel(f"Import into {name}  →" if name else "Import  →")
-        set_enabled(self.sheet_btn, bool(found and _is_page(found.datasheet)))
+        self.sheet_btn.SetLabel("Product page" if found and not found.datasheet and found.page
+                                else "Datasheet")
+        set_enabled(self.sheet_btn, _is_page(self._document()))
         for button in self.site_btns:
             set_enabled(button, bool(self.wanted()))
         self.Layout()
