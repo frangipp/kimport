@@ -583,3 +583,45 @@ def test_failed_download_is_told(window, tmp_path):
         time.sleep(0.01)
         wx.GetApp().ProcessPendingEvents()
     assert "no internet" in window.import_page.log.GetValue() and not window.fetching(found)
+
+
+class _Kicad:
+    """What the window sees of the KiCad that launched it."""
+
+    def __init__(self):
+        self.windows, self.process = True, True
+
+    def shown(self):
+        return self.windows
+
+    def running(self):
+        return self.process
+
+
+def test_kimport_hides_and_closes_with_kicad(window, monkeypatch):
+    ends = []
+    monkeypatch.setattr(mw.os, "_exit", ends.append)
+    monkeypatch.setattr(window, "Close", lambda force: ends.append("closed"))
+    window.kicad = kicad = _Kicad()
+    window.Show()
+    kicad.windows = False
+    window.on_kicad_timer(None)                 # it never had one: this says nothing
+    assert window.IsShown()
+    kicad.windows = True
+    window.on_kicad_timer(None)
+    kicad.windows = False
+    window.on_kicad_timer(None)
+    assert not window.IsShown() and not ends    # at once, before the end of the process
+    kicad.windows = True
+    window.on_kicad_timer(None)
+    assert window.IsShown()
+    kicad.windows = False
+    window.on_kicad_timer(None)
+    window.on_kicad_timer(None)
+    assert not ends
+    window.kicad_gone -= mw.KICAD_GONE + 1      # a process that never ends
+    window.on_kicad_timer(None)
+    assert ends == ["closed"]
+    kicad.windows, kicad.process = None, False  # not Windows: only the process is known
+    window.on_kicad_timer(None)
+    assert ends == ["closed"] * 2
