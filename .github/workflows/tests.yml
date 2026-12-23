@@ -30,9 +30,20 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - run: |
-          sudo add-apt-repository -y ppa:kicad/kicad-10.0-releases
-          sudo apt-get install -y --no-install-recommends kicad python3-wxgtk4.0 python3-pytest xvfb
+      # The servers of the PPA sometimes stop answering: give up after a while and try again.
+      - name: Install KiCad
+        run: |
+          cat > install.sh <<'END'
+          set -e
+          dpkg --configure -a
+          add-apt-repository -y ppa:kicad/kicad-10.0-releases
+          apt-get install -y --no-install-recommends kicad python3-wxgtk4.0 python3-pytest xvfb
+          END
+          for attempt in 1 2 3; do
+            sudo timeout --kill-after=10 240 bash install.sh && exit 0
+            echo "Attempt $attempt failed"
+          done
+          exit 1
       - run: kicad-cli version
       - run: xvfb-run -a /usr/bin/python3 -m pytest -q -rs
 
