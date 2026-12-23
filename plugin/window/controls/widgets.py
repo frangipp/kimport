@@ -19,7 +19,7 @@ class Banner(wx.Panel):
         super().__init__(parent)
         self.text = ""
         self.buttons: list = []
-        self._width = 0
+        self._width = 0                        # of the parent, when the text was last cut
         self.SetSizer(wx.BoxSizer(wx.HORIZONTAL))
         self.Bind(wx.EVT_SIZE, self._on_size)
         self.Hide()
@@ -56,17 +56,19 @@ class Banner(wx.Panel):
 
     def _on_size(self, evt) -> None:
         evt.Skip()
-        if self.IsShown() and evt.GetSize().width != self._width:
+        # Only for another width: ``_wrap`` causes a size event itself, and must not run again
+        # for it, or the window would freeze.
+        if self.IsShown() and self.GetParent().GetClientSize().width != self._width:
             wx.CallAfter(self._wrap)
 
     def _wrap(self) -> None:
         """Lines as long as the room left by the buttons, and the height they need."""
         if not self or not self.IsShown():
             return
-        self._width = self.GetParent().GetClientSize().width - self.FromDIP(16)
+        self._width = self.GetParent().GetClientSize().width
         room = self._width - sum(b.GetBestSize().width + 6 for b in self.buttons)
         self.label.SetLabel(self.text.replace("&", "&&"))
-        self.label.Wrap(max(self.FromDIP(200), room - self.FromDIP(30)))
+        self.label.Wrap(max(self.FromDIP(200), room - self.FromDIP(46)))
         self.InvalidateBestSize()
         self.GetParent().Layout()
 

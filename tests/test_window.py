@@ -178,6 +178,21 @@ def test_questions_of_the_libraries_page_are_asked_in_the_window(window, tmp_pat
     assert not (tmp_path / "libs" / "sym" / f"{name}.kicad_sym").exists()
 
 
+@pytest.mark.parametrize("scale", [1, 1.25, 1.5, 2])
+def test_a_message_does_not_freeze_the_window(window, scale):
+    """At a Windows scaling other than 100 %, the banner laid itself out for ever."""
+    banner, wrapped = window.banner, []
+    banner.FromDIP = lambda value: int(value * scale)
+    wrap = banner._wrap
+    banner._wrap = lambda: wrapped.append(1) or (len(wrapped) < 20 and wrap())
+    window.Show()
+    window.ask("Delete the library?", [("Delete", None), ("Cancel", None)])
+    for _ in range(5):                                    # as Windows does after each layout
+        banner.GetEventHandler().ProcessEvent(wx.SizeEvent(banner.GetSize(), banner.GetId()))
+        wx.GetApp().ProcessPendingEvents()
+    assert len(wrapped) <= 2
+
+
 def test_buttons_follow_what_can_be_done(window, tmp_path):
     _configure(window, tmp_path, "One")
     page = window.libraries_page
