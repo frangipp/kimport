@@ -21,6 +21,8 @@ the user's libraries. Core in `kimport/`, window in `plugin/`. Overview:
 - Nothing slow in the UI thread, not even in the function that receives a result.
 - A button is greyed out exactly when it can do nothing: change it with `theme.set_enabled`,
   in the `update_buttons` of its page.
+- Redraw only what changed: on Windows, a text written again or a rebuilt panel blinks. No
+  layout from a size event through `wx.CallAfter`: it froze the window once.
 - Folders of `kimport/`, each one using only those before it: `kicad`, `libraries`,
   `importing`, `search`, `standard`, `app`. Imports are absolute
   (`from kimport.kicad import items`).
@@ -36,7 +38,7 @@ wxPython comes with KiCad, so make the test environment from KiCad's Python (onc
     .venv\Scripts\python -m pip install pytest pyflakes
 
     .venv\Scripts\python -m pytest -q
-    .venv\Scripts\python -m pyflakes kimport plugin
+    .venv\Scripts\python -m pyflakes kimport plugin tools
     .venv\Scripts\python -m kimport --help
 
 Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
@@ -48,12 +50,12 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | --- | --- | --- |
 | Recognise a provider | `kimport/importing/sources.py`, `tests/fixtures.py` | `test_import.py` |
 | What is read from an archive, how it is linked | `kimport/importing/archive.py`, `reader.py`, `plan.py` | `test_import.py`, `test_kicadcli.py` |
+| 3D models: which one goes with a footprint, `.wrl` | `kimport/importing/reader.py`, `vrml.py` | `test_import.py` |
 | Conflicts, removals, Apply | `kimport/importing/review.py`, `importer.py` | `test_review.py`, `test_import.py` |
 | Review page | `plugin/window/pages/review_page.py`, `kimport/importing/review.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
 | Import page, history | `plugin/window/pages/import_page.py`, `kimport/importing/catalog.py`, `kimport/app/session.py` | `test_catalog.py`, `test_session.py` |
 | Libraries page, moving or deleting a library | `plugin/window/pages/libraries_page.py`, `kimport/app/settings.py`, `kimport/libraries/` | `test_library.py`, `test_settings.py` |
 | Search by part number | `kimport/search/`, `kimport/app/finder.py`, `session.py`, `plugin/window/pages/search_panel.py` | `test_search.py`, `test_window.py` |
-| 3D models without STEP (VRML) | `kimport/importing/vrml.py`, `reader.py` | `test_import.py` |
 | Settings file | `kimport/app/config.py` | `test_config.py` |
 | Library tables, favourites | `kimport/kicad/tables.py`, `kimport/libraries/registration.py` | `test_registration.py` |
 | Standardize: configurations, values of the rules | `kimport/standard/rules.py`, `kimport/app/config.py`, `session.py`, `plugin/window/pages/standard_panel.py` | `test_standardize.py`, `test_session.py`, `test_window.py` |
@@ -65,7 +67,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Button, start from KiCad, open project | `tools/install_plugin.py`, `plugin/plugin.json`, `plugin/kimport_action.py`, `kimport/kicad/api.py`, `env.py` | `test_kicad_plugin.py` |
 | Look of the window | `plugin/window/controls/` | `test_controls.py`, `test_window.py` |
 | Promises of the README on the files of the user | "Why an LLM?" in `README.md` | `test_safety.py` |
+| Tests run by GitHub, badge | `.github/workflows/tests.yml`, [doc/development.md](doc/development.md) | |
+| Pictures and animations of the docs | `tools/make_screenshots.py`, `make_gifs.py`, [doc/development.md](doc/development.md) | |
 | Command line | `kimport/cli.py` | `test_config.py`, `test_search.py` |
 | Background threads | `plugin/window/worker.py` | `test_controls.py` |
-| Pictures of the documentation | `tools/make_screenshots.py`, `make_gifs.py` | |
-| Tests run by GitHub | `.github/workflows/tests.yml` | |
