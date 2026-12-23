@@ -23,7 +23,7 @@ Give it the `.zip` you got from Mouser/SamacSys, SnapEDA, Ultra Librarian, etc.:
 kimport sorts the files into your library, links them together, tidies them up and
 registers the library in KiCad.
 
-![An import, from the archive to KiCad: drop the .zip, compare before and after, apply, then place the symbol](doc/images/kimport_use.gif)
+![An import, up to KiCad: look for a part number or drop a .zip, compare before and after, apply, then place the symbol](doc/images/kimport_use.gif)
 
 ## Features
 

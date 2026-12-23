@@ -63,12 +63,14 @@ components. It needs Linux, wxPython, `kicad-cli`, `xvfb-run` and ImageMagick.
 
 `python3 tools/make_gifs.py` makes the two animations of the README again, with KiCad itself, in
 about two minutes. `use` or `install` after the command makes only one. It also needs KiCad 10,
-Pillow, openbox, xdotool, gifsicle, and the Inter and DejaVu fonts. On Ubuntu 24.04, with the
+Pillow, openbox, xdotool, gifsicle, and the Inter and DejaVu fonts. `use` shows a real search,
+so it also needs the libraries of KiCad and access to easyeda.com. On Ubuntu 24.04, with the
 `ppa:kicad/kicad-10.0-releases` repository:
 
 ```
-sudo apt install --no-install-recommends kicad python3-wxgtk4.0 python3-pil xvfb xauth \
-    imagemagick openbox xdotool gifsicle fonts-inter fonts-dejavu-core
+sudo apt install --no-install-recommends kicad kicad-symbols kicad-footprints \
+    python3-wxgtk4.0 python3-pil xvfb xauth imagemagick openbox xdotool gifsicle \
+    fonts-inter fonts-dejavu-core
 ```
 
 Run both scripts after a change that shows in the window, then look at the result:
@@ -77,6 +79,7 @@ Run both scripts after a change that shows in the window, then look at the resul
   the Libraries step: if one of them moves, correct the numbers in `install()`.
 - Both scripts work in `/tmp/my_board`, delete it at the end, and refuse to start if it exists.
 - Only show made-up components: the models of the providers usually cannot be redistributed.
+  The search of `use` shows names only, and imports nothing.
 
 ## Where new code goes
 

@@ -2,7 +2,8 @@
 
     python3 tools/make_gifs.py [use] [install]
 
-Same needs as ``make_screenshots.py``, plus KiCad 10, Pillow, openbox, xdotool and gifsicle.
+Same needs as ``make_screenshots.py``, plus KiCad 10 and its libraries, Pillow, openbox,
+xdotool, gifsicle, and access to easyeda.com for the search of ``use``.
 kimport and KiCad run on a virtual screen, with a made-up project and component. The pictures
 of the windows are real; the pointer, the titles and the PowerShell window are drawn here.
 """
