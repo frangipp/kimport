@@ -8,7 +8,7 @@ u = ctypes.windll.user32
 work = Path(os.environ["RUNNER_TEMP"]) / "w"; cfg = work / "cfg" / "10.0"; cfg.mkdir(parents=True, exist_ok=True)
 flags = dict(data_collection_prompt=True, env_var_overwrite_warning=True, migrate_wrl_prompt=True,
              scaled_3d_models_warning=True, update_check_prompt=True, zone_fill_warning=True)
-(cfg / "kicad_common.json").write_text(json.dumps({"api": {"enable_server": True}, "do_not_show_again": flags, "meta": {"version": 6}}))
+(cfg / "kicad_common.json").write_text(json.dumps({"api": {"enable_server": True}, "do_not_show_again": flags, "graphics": {"canvas_type": 2, "antialiasing_mode": 0}, "meta": {"version": 6}}))
 for t in ("sym", "fp", "design-block"):
     (cfg / f"{t}-lib-table").write_text(f"({t.replace('-', '_')}_lib_table (version 7))")
 p = work / "p"; p.mkdir(exist_ok=True); (p / "p.kicad_pro").write_text("{}")
@@ -22,9 +22,18 @@ def windows(pid):
         if o.value == pid and u.IsWindowVisible(W.HWND(h)):
             t, c = ctypes.create_unicode_buffer(200), ctypes.create_unicode_buffer(200)
             u.GetWindowTextW(W.HWND(h), t, 200); u.GetClassNameW(W.HWND(h), c, 200); r = W.RECT(); u.GetWindowRect(W.HWND(h), ctypes.byref(r))
+            if c.value == "#32770": t.value += " | " + " ".join(texts(h))[:150]
             out.append((h, t.value, c.value, r.right - r.left, r.bottom - r.top))
         return True
     u.EnumWindows(look, 0); return out
+def texts(h):
+    out = []
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def look(c, _):
+        b = ctypes.create_unicode_buffer(300); u.SendMessageTimeoutW(W.HWND(c), 13, 300, b, 2, 200, None)
+        if b.value: out.append(b.value)
+        return True
+    u.EnumChildWindows(W.HWND(h), look, 0); return out
 def shot(name):
     try:
         import wx; app = wx.App(); s = wx.ScreenDC(); w, h = s.GetSize(); b = wx.Bitmap(w, h); m = wx.MemoryDC(b); m.Blit(0, 0, w, h, s, 0, 0); m.SelectObject(wx.NullBitmap); (root / "out").mkdir(exist_ok=True); b.SaveFile(str(root / "out" / (name + ".png")), wx.BITMAP_TYPE_PNG)

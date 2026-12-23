@@ -619,7 +619,7 @@ def test_kimport_hides_and_closes_with_kicad(window, monkeypatch):
     window.on_kicad_timer(None)
     window.on_kicad_timer(None)
     assert not ends
-    window.kicad_gone -= mw.KICAD_GONE          # a process that never ends
+    window.kicad_gone -= mw.KICAD_GONE + 1      # a process that never ends
     window.on_kicad_timer(None)
     assert ends == ["closed"]
     kicad.windows, kicad.process = None, False  # not Windows: only the process is known
