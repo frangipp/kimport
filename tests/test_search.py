@@ -95,7 +95,8 @@ def test_easyeda(online, tmp_path):
     found, other = source.search("NE555")
     assert other.manufacturer == ""
     assert (found.ident, found.manufacturer, found.package) == ("C7593", "TI", "DIP-8")
-    assert (found.description, found.page) == ("Timer", "https://www.lcsc.com/product-detail/C7593.html")
+    assert (found.description, found.page) == (
+        "Timer", "https://www.lcsc.com/product-detail/C7593.html")
     assert [f.reference for f in source.search("c7593")] == ["NE555P"]
 
     source.converter.install()

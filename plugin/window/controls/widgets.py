@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence, Tuple
 
 import wx
+from wx.lib.wordwrap import wordwrap
 
 from kimport.libraries.profile import display_path, expand_path
 from window.controls.theme import Dark, dress
@@ -19,9 +20,8 @@ class Banner(wx.Panel):
         super().__init__(parent)
         self.text = ""
         self.buttons: list = []
-        self._width = 0                        # of the parent, when the text was last cut
         self.SetSizer(wx.BoxSizer(wx.HORIZONTAL))
-        self.Bind(wx.EVT_SIZE, self._on_size)
+        parent.Bind(wx.EVT_SIZE, self._on_parent_size)
         self.Hide()
 
     def show(self, text: str, actions: Sequence[Tuple[str, Optional[Callable]]] = (("OK", None),)
@@ -33,7 +33,8 @@ class Banner(wx.Panel):
         sizer.Clear()
         self.label = wx.StaticText(self, label="")
         self.label.SetForegroundColour(Dark.FG)
-        sizer.Add(self.label, 1, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 8)
+        sizer.Add(self.label, 0, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 8)
+        sizer.AddStretchSpacer()               # the label keeps its size: nothing to redraw
         for label, action in actions:
             button = wx.Button(self, label=label)
             button.Bind(wx.EVT_BUTTON, lambda e, a=action: self._answer(a))
@@ -43,6 +44,7 @@ class Banner(wx.Panel):
         dress(self, Dark.BANNER)
         self.Show()
         self._wrap()
+        self.GetParent().Layout()
 
     def hide(self) -> None:
         if self.IsShown():
@@ -54,23 +56,25 @@ class Banner(wx.Panel):
         if action is not None:
             wx.CallAfter(action)               # the button must live until its event ends
 
-    def _on_size(self, evt) -> None:
+    def _on_parent_size(self, evt) -> None:
         evt.Skip()
-        # Only for another width: ``_wrap`` causes a size event itself, and must not run again
-        # for it, or the window would freeze.
-        if self.IsShown() and self.GetParent().GetClientSize().width != self._width:
-            wx.CallAfter(self._wrap)
+        if self and self.IsShown():
+            self._wrap()
+            self.GetParent().Layout()
+            # Windows draws last, once the mouse rests: the text would be missing until then.
+            self.Update()
+            self.label.Update()
 
     def _wrap(self) -> None:
-        """Lines as long as the room left by the buttons, and the height they need."""
-        if not self or not self.IsShown():
-            return
-        self._width = self.GetParent().GetClientSize().width
-        room = self._width - sum(b.GetBestSize().width + 6 for b in self.buttons)
-        self.label.SetLabel(self.text.replace("&", "&&"))
-        self.label.Wrap(max(self.FromDIP(200), room - self.FromDIP(46)))
-        self.InvalidateBestSize()
-        self.GetParent().Layout()
+        """Lines as long as the room left by the buttons. The label only changes when a line
+        breaks somewhere else: written again at each step, it would blink while the window is
+        resized."""
+        room = (self.GetParent().GetClientSize().width
+                - sum(b.GetBestSize().width + 6 for b in self.buttons) - self.FromDIP(46))
+        text = wordwrap(self.text, max(self.FromDIP(200), room), wx.ClientDC(self.label))
+        if text != self.label.GetLabelText():
+            self.label.SetLabelText(text)
+            self.InvalidateBestSize()
 
 
 class DropDown(wx.Button):

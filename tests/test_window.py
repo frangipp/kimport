@@ -194,9 +194,41 @@ def test_a_message_does_not_freeze_the_window(window, scale):
     window.Show()
     window.ask("Delete the library?", [("Delete", None), ("Cancel", None)])
     for _ in range(5):                                    # as Windows does after each layout
+        window.banner.GetParent().Layout()
         banner.GetEventHandler().ProcessEvent(wx.SizeEvent(banner.GetSize(), banner.GetId()))
         wx.GetApp().ProcessPendingEvents()
     assert len(wrapped) <= 2
+
+
+def test_a_message_stays_readable_while_the_window_is_resized(window):
+    window.Show()
+    window.ask("Restart KiCad to see the library in its lists. " * 5, [("OK", None)])
+    label, written = window.banner.label, []
+    write = label.SetLabelText
+    label.SetLabelText = lambda text: written.append(text) or write(text)
+    height = label.GetSize().height
+    for width in range(1000, 700, -10):
+        window.SetSize(width, 700)
+        wx.GetApp().ProcessPendingEvents()
+        assert label.GetSize() == label.GetBestSize()     # whole, with its last text
+        assert label.GetRect().Right < window.banner.buttons[0].GetRect().Left
+    assert len(written) < 15 and label.GetSize().height >= height
+    assert " ".join(label.GetLabelText().split()) == window.banner.text.strip()
+
+
+def test_typing_in_the_filter_only_changes_the_tree(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.go(mw.REVIEW)
+    page, emptied = window.review_page, []
+    empty = page.tree.DeleteAllItems
+    page.tree.DeleteAllItems = lambda: emptied.append(1) or empty()
+    texts = list(page.totals.GetChildren()) + list(page.inspector.GetChildren())
+    for text in ("a", "ab", "abc"):
+        page.search.SetValue(text)
+    assert not emptied                                    # "Nothing to show" stays there
+    now = list(page.totals.GetChildren()) + list(page.inspector.GetChildren())
+    assert [t.GetWindow() if isinstance(t, wx.SizerItem) else t for t in now] == \
+        [t.GetWindow() if isinstance(t, wx.SizerItem) else t for t in texts]
 
 
 def test_buttons_follow_what_can_be_done(window, tmp_path):

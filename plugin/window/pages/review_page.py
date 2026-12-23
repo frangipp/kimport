@@ -75,6 +75,9 @@ class ReviewPage(wx.Panel):
         self.expanded: set = set()
         self.seen: set = set()
         self.shown_key: Optional[str] = None
+        self.rows: Optional[list] = None       # what the tree shows
+        self.chips: Optional[list] = None      # what the totals show
+        self.filling = False
         v = wx.BoxSizer(wx.VERTICAL)
 
         # Totals, as coloured chips.
@@ -88,13 +91,13 @@ class ReviewPage(wx.Panel):
         self.search = wx.SearchCtrl(self)
         self.search.SetDescriptiveText("Filter: component, symbol, footprint, 3D model…")
         self.search.ShowCancelButton(True)
-        self.search.Bind(wx.EVT_TEXT, lambda e: self.refresh())
+        self.search.Bind(wx.EVT_TEXT, lambda e: self._filter())
         self.search.Bind(wx.EVT_SEARCHCTRL_CANCEL_BTN, lambda e: self.search.SetValue(""))
         filters.Add(self.search, 1, wx.RIGHT, 6)
         filters.Add(wx.StaticText(self, label="Show:"), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         self.mode = DropDown(self, choices=[review.FILTER_LABELS[f] for f in review.FILTERS])
         self.mode.SetSelection(0)
-        self.mode.Bind(wx.EVT_CHOICE, lambda e: self.refresh())
+        self.mode.Bind(wx.EVT_CHOICE, lambda e: self._filter())
         filters.Add(self.mode, 0)
         v.Add(filters, 0, wx.EXPAND | wx.ALL, 8)
 
@@ -161,6 +164,11 @@ class ReviewPage(wx.Panel):
         self.update_buttons()
         self.show_inspector()
 
+    def _filter(self) -> None:
+        """Another filter: only the tree changes, the rest of the page would blink."""
+        self._fill_tree()
+        self.update_buttons()
+
     def say(self, text: str) -> None:
         self.log.SetValue(text)
 
@@ -172,49 +180,54 @@ class ReviewPage(wx.Panel):
         mode = review.FILTERS[max(0, self.mode.GetSelection())]
         return review.filter_groups(self.groups, self.search.GetValue(), mode)
 
+    def _tree_rows(self) -> list:
+        """Lines of the tree: key, text, icon, colour, bold, and the same for the parts."""
+        rows = []
+        for g in self._filtered():
+            tag = GROUP_LABEL.get(g.change, "")
+            label = g.title + (f"    {tag}" if tag else "") + (
+                f"    · {g.subtitle}" if g.subtitle else "")
+            change = g.change if g.change != review.IDENTICAL else review.UNCHANGED
+            rows.append((g.key, label, ORIGIN_ICON[g.origin], Dark.CHANGES.get(change, Dark.FG),
+                         g.changed, [(self._part_label(p), KIND_ICON[p.kind],
+                                      Dark.CHANGES.get(p.change, Dark.FG)) for p in g.parts]))
+        return rows or [(None, "Nothing to show" if self.groups else
+                         "The library is empty. Import components in step 2.",
+                         -1, Dark.FG, False, [])]
+
     def _fill_tree(self) -> None:
-        selected = {self.tree.GetItemData(i)[1] for i in self.tree.GetSelections()
-                    if self.tree.GetItemData(i)}
-        if self.shown_key and not selected:
-            selected = {self.shown_key}
+        rows = self._tree_rows()
+        if rows == self.rows:          # filled again for nothing, the tree would blink
+            return
+        self.rows = rows
+        selected = {g.key for g in self.selected_groups()} or {self.shown_key}
+        self.filling = True            # the selection of the user does not change
         self.tree.Freeze()
         try:
             self.tree.DeleteAllItems()
             root = self.tree.AddRoot("")
-            groups = self._filtered()
             first = None
-            for g in groups:
-                label = g.title
-                tag = GROUP_LABEL.get(g.change, "")
-                if tag:
-                    label += f"    {tag}"
-                if g.subtitle:
-                    label += f"    · {g.subtitle}"
-                item = self.tree.AppendItem(root, label, ORIGIN_ICON[g.origin],
-                                            data=("group", g.key))
-                self.tree.SetItemTextColour(item, Dark.CHANGES.get(
-                    g.change if g.change != review.IDENTICAL else review.UNCHANGED, Dark.FG))
-                if g.changed:
-                    self.tree.SetItemBold(item, True)
-                for i, p in enumerate(g.parts):
-                    child = self.tree.AppendItem(item, self._part_label(p), KIND_ICON[p.kind],
-                                                 data=("part", g.key, i))
-                    self.tree.SetItemTextColour(child, Dark.CHANGES.get(p.change, Dark.FG))
-                if g.key not in self.seen and g.changed:
-                    self.expanded.add(g.key)
-                self.seen.add(g.key)
-                if g.key in self.expanded:
+            for key, label, icon, colour, changed, parts in rows:
+                item = self.tree.AppendItem(root, label, icon,
+                                            data=("group", key) if key else None)
+                self.tree.SetItemTextColour(item, colour)
+                self.tree.SetItemBold(item, changed)
+                for i, (text, kind, tint) in enumerate(parts):
+                    child = self.tree.AppendItem(item, text, kind, data=("part", key, i))
+                    self.tree.SetItemTextColour(child, tint)
+                if key not in self.seen and changed:
+                    self.expanded.add(key)
+                self.seen.add(key)
+                if key in self.expanded:
                     self.tree.Expand(item)
-                if g.key in selected:
+                if key and key in selected:
                     self.tree.SelectItem(item)
                     first = first or item
             if first is not None:
                 self.tree.EnsureVisible(first)
-            if not groups:
-                self.tree.AppendItem(root, "Nothing to show" if self.groups else
-                                     "The library is empty. Import components in step 2.")
         finally:
             self.tree.Thaw()
+            self.filling = False
 
     @staticmethod
     def _part_label(p: Part) -> str:
@@ -227,7 +240,6 @@ class ReviewPage(wx.Panel):
         return text
 
     def _fill_totals(self) -> None:
-        self.totals.Clear(delete_windows=True)
         counts = review.totals(self.groups)
         chips = []
         for change, sign, label in TOTALS:
@@ -245,14 +257,19 @@ class ReviewPage(wx.Panel):
             chips.append((f"Preparing {len(preparing)} import(s)…", Dark.MUTED))
         if not chips:
             chips.append(("No pending change in " + (self.lib_name or "the library"), Dark.MUTED))
+        others = [f"{n} ({self.changes.count(n)})" for n in self.changes.libraries()
+                  if n != self.lib_name]
+        if chips + others == self.chips:       # the same texts built again would blink
+            return
+        self.chips = chips + others
+        self.totals.Clear(delete_windows=True)
         for text, colour in chips:
             chip = wx.StaticText(self, label=f" {text} ")
             chip.SetForegroundColour(colour)
             chip.SetFont(chip.GetFont().Bold())
             self.totals.Add(chip, 0, wx.RIGHT | wx.BOTTOM, 14)
-        others = [n for n in self.changes.libraries() if n != self.lib_name]
         self.others.SetLabel(
-            ("Also waiting: " + ", ".join(f"{n} ({self.changes.count(n)})" for n in others)
+            ("Also waiting: " + ", ".join(others)
              + ". Choose that library at the top right to review it.") if others else "")
         self.others.Show(bool(others))
         self.Layout()
@@ -262,8 +279,10 @@ class ReviewPage(wx.Panel):
         count = self.changes.count(name) if name else 0
         conflicts = review.unresolved(self.groups)
         busy = self.window.busy
-        self.apply_btn.SetLabel(f"Apply {count} change{'s' if count != 1 else ''} to {name}"
-                                if count else "Apply changes")
+        label = (f"Apply {count} change{'s' if count != 1 else ''} to {name}" if count
+                 else "Apply changes")
+        if label != self.apply_btn.GetLabel():
+            self.apply_btn.SetLabel(label)
         set_enabled(self.apply_btn, bool(count) and not conflicts and not busy)
         self.apply_btn.SetToolTip(
             "Resolve the conflicts first" if conflicts else
@@ -292,6 +311,8 @@ class ReviewPage(wx.Panel):
             (self.expanded.add if expanded else self.expanded.discard)(data[1])
 
     def on_tree_select(self, _):
+        if self.filling:
+            return
         groups = self.selected_groups()
         self.shown_key = groups[0].key if groups else None
         self.update_buttons()
