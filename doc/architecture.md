@@ -59,6 +59,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
 | `plan.py` | `ImportPlan`: the items read, their conflicts, the choices made; `ImportResult` | Read or write a library |
 | `reader.py` | `read_archive`: an archive becomes an `ImportPlan` | Look at the library |
+| `vrml.py` | The scale a VRML model needs in KiCad | Guess the scale of a file that has its own |
 | `importer.py` | `Importer`: compares a plan with the library, then writes it | Write while analysing; apply a plan with an open conflict |
 | `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |

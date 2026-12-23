@@ -50,7 +50,7 @@ your own (line widths, rounded pads, pin length…).
 
 ## Status
 
-Version 0.9.4, under development.
+Version 0.9.5, under development.
 
 | Step | State |
 | --- | --- |
@@ -66,7 +66,8 @@ Current limits:
 - In KiCad 10 the button only appears in the PCB editor.
 - If an archive offers several footprints for one symbol, you choose the link yourself.
 - The position of a 3D model is only checked for surface-mount parts.
-- VRML (`.wrl`) models are not imported, only STEP.
+- A VRML (`.wrl`) model is only imported when the archive has no STEP model for the footprint.
+  KiCad shows it in 3D but leaves it out of STEP exports, and its position is not checked.
 - Provider detection still has to be confirmed on a larger set of real archives.
 
 ## Installation (Windows)

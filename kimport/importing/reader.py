@@ -8,12 +8,13 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List
 
 from kimport.files import file_sha256
 from kimport.importing.archive import ArchiveError, Inventory, extract_zip, inventory
 from kimport.importing.plan import FootprintItem, ImportPlan, SymbolItem
 from kimport.importing.sources import detect, guess_reference
+from kimport.importing.vrml import scale_of
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli, KicadCliError
 from kimport.kicad.sexpr import Node, SExprError, parse_file
@@ -161,22 +162,41 @@ def _alike(a: str, b: str) -> bool:
 
 
 def _link_models(plan: ImportPlan, inv: Inventory) -> None:
-    steps = []
-    for m in inv.of("model"):
-        if m.stat().st_size:
-            steps.append(m)
-        else:
-            plan.warnings.append(f"3D model {m.name} is empty: not imported")
-    wrls = inv.of("model_wrl")
-    if not steps and wrls:
-        plan.warnings.append("only a VRML model (.wrl) is provided: it is not imported "
-                             "(STEP models are preferred)")
-    if not steps:
-        return
-    by_stem: Dict[str, Path] = {}      # one file for a model given as .step and .stp
-    for m in steps:
-        by_stem.setdefault(m.stem.lower(), m)
+    """STEP models first. A VRML model is only used for a footprint that has no STEP: KiCad
+    shows it, but leaves it out of the STEP file of the board."""
+    steps = _not_empty(plan, inv.of("model"))
+    _link(plan, steps)
+    known = {m.stem.lower() for m in steps}
+    _link(plan, [m for m in _not_empty(plan, inv.of("model_wrl"))
+                 if m.stem.lower() not in known])
+    told = set()
     for fp in plan.footprints:
+        if fp.model is None or fp.model.suffix.lower() != ".wrl":
+            continue
+        if not ki.is_scaled(fp.node):
+            ki.scale_model(fp.node, fp.model.name, scale_of(fp.model))
+        if fp.model not in told:
+            told.add(fp.model)
+            plan.warnings.append(f"no STEP model for {fp.name}: {fp.model.name} (VRML) is used, "
+                                 "KiCad shows it in 3D but leaves it out of STEP exports")
+
+
+def _not_empty(plan: ImportPlan, files: List[Path]) -> List[Path]:
+    for m in files:
+        if not m.stat().st_size:
+            plan.warnings.append(f"3D model {m.name} is empty: not imported")
+    return [m for m in files if m.stat().st_size]
+
+
+def _link(plan: ImportPlan, files: List[Path]) -> None:
+    """Give one of ``files`` to each footprint that has no model yet."""
+    if not files:
+        return
+    lonely = [fp for fp in plan.footprints if fp.model is None]
+    by_stem: Dict[str, Path] = {}      # one file for a model given as .step and .stp
+    for m in files:
+        by_stem.setdefault(m.stem.lower(), m)
+    for fp in lonely:
         names = [Path(ki.model_basename(m)).stem for m in ki.footprint_models(fp.node)]
         names += [fp.name, _package(fp.name)]        # the path in the footprint, then its name
         fp.model = next((by_stem[n.lower()] for n in names if n.lower() in by_stem), None)
@@ -185,7 +205,7 @@ def _link_models(plan: ImportPlan, inv: Inventory) -> None:
         used = {fp.model for fp in plan.footprints}
         return {stem: m for stem, m in by_stem.items() if m not in used}
 
-    lonely = [fp for fp in plan.footprints if fp.model is None]
+    lonely = [fp for fp in lonely if fp.model is None]
     if len(left()) == 1 and len({_package(fp.name) for fp in lonely}) == 1:
         (only,) = left().values()                    # one part, one model
         for fp in lonely:

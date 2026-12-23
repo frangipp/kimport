@@ -50,6 +50,9 @@ def place_model(plan: ImportPlan, state: State, options, item: FootprintItem, na
                  fp: Node) -> Node:
     if item.model is None or not options["model"]:
         return fp
+    if item.model.suffix.lower() == ".wrl":
+        state.notes.append(f"{item.model.name}: position not checked (VRML model)")
+        return fp
     solids = shape_of(plan, item)
     if solids is None:
         state.notes.append(f"{item.model.name}: position not checked "

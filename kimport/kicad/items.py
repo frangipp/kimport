@@ -167,6 +167,25 @@ def place_model(fp: Node, file_name: str, offset: Iterable[float],
     model.append(["rotate", ["xyz", *(f"{v:g}" for v in rotate)]])
 
 
+def is_scaled(fp: Node) -> bool:
+    """The first 3D model has another scale than 1."""
+    scale = [find(find(m, "scale") or [], "xyz") for m in footprint_models(fp)[:1]]
+    return any(xyz and any(float(v) != 1 for v in xyz[1:]) for xyz in scale)
+
+
+def scale_model(fp: Node, file_name: str, scale: float) -> None:
+    """Set the scale of the first 3D model, added if the footprint has none."""
+    if not footprint_models(fp):
+        set_model(fp, file_name)
+    model = footprint_models(fp)[0]
+    value = ["scale", ["xyz", *[f"{scale:g}"] * 3]]
+    old = find(model, "scale")
+    if old is None:
+        model.append(value)
+    else:
+        old[:] = value
+
+
 def model_basename(model: Node) -> str:
     p = str(model[1]).replace("\\", "/")
     return p.rsplit("/", 1)[-1]

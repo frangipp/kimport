@@ -129,7 +129,7 @@ name:
 <root>/
   MyLib.kicad_sym     all the symbols
   MyLib.pretty/       one .kicad_mod file per footprint
-  MyLib3D/            STEP models
+  MyLib3D/            3D models (STEP, or VRML if there is no STEP)
   .kimport/           history, backups/ and trash/
 ```
 

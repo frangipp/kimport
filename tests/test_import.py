@@ -13,9 +13,10 @@ from kimport.importing.importer import Importer, import_archive
 from kimport.importing.watcher import DownloadWatcher
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
-from kimport.kicad.sexpr import dumps, parse_file
+from kimport.kicad.sexpr import dumps, find, parse_file
 from kimport.libraries.library import Library
 from kimport.libraries.profile import LibraryProfile
+from kimport.standard.engine import standardize
 
 
 @pytest.mark.parametrize("maker,source,dist", [
@@ -264,3 +265,45 @@ def test_plus_sign_in_a_file_name(lib, dl):
         "a.kicad_sym": fx.sym("A", "T1644+4C_MXM"), "T1644&plus_4C_MXM.kicad_mod": fx.fp("a"),
         "T1644&plus_4C_MXM-L.kicad_mod": fx.fp("b"), "R&D_1.kicad_mod": fx.fp("c")}))
     assert plan.symbols[0].footprint == "T1644+4C_MXM" and "R&D_1" in _models(plan)
+
+
+# ------------------------------------------------------------- VRML models
+def _wrl(size, extra=""):
+    return ("#VRML V2.0 utf8\nShape { geometry IndexedFaceSet { coord DEF c Coordinate { point [\n"
+            f"0 0 0, {size} 0 0, {size} {size} 1e-4 ] }} }} }}\n{extra}")
+
+
+def _scale(footprint):
+    return [float(v) for v in find(find(ki.footprint_models(footprint)[0], "scale"), "xyz")[1:]]
+
+
+@pytest.mark.parametrize("text,scale", [
+    (_wrl(1.2), 1), (_wrl(0.005), 393.701),            # tenths of an inch; metres
+    (_wrl(0.005, "Transform { scale 100 100 100 }"), 1), ("#VRML V1.0 ascii", 1),
+    (_wrl("oops"), 1)])
+def test_a_vrml_model_is_used_when_there_is_no_step(lib, dl, text, scale):
+    importer = Importer(lib)
+    plan = importer.analyze(_archive(dl, {
+        "A.kicad_sym": fx.sym("A", "A"), "A.kicad_mod": fx.fp("A"), "A.wrl": text}))
+    assert _models(plan) == {"A": "A.wrl"} and "leaves it out of STEP exports" in plan.warnings[0]
+    state = standardize(plan, {})
+    assert "VRML" in "".join(state.notes)
+    importer.apply(plan)
+    written = parse_file(lib.fp_dir / "A.kicad_mod")
+    assert _scale(written) == [scale] * 3 and (lib.model_dir / "A.wrl").read_text() == text
+    assert ki.model_basename(ki.footprint_models(written)[0]) == "A.wrl"
+
+
+def test_a_step_model_is_preferred_to_a_vrml_one(lib, dl):
+    plan = Importer(lib).analyze(_archive(dl, {
+        "A.kicad_mod": fx.fp("A"), "B.kicad_mod": fx.fp("B"),
+        "A.step": fx.step("a"), "A.wrl": _wrl(0.005)}))
+    assert _models(plan) == {"A": "A.step", "B": None} and not plan.warnings
+
+
+def test_the_scale_chosen_by_the_author_is_kept(lib, dl):
+    footprint = fx.fp("A").rstrip()[:-1] + (
+        '(model "x/A.wrl" (offset (xyz 0 0 0)) (scale (xyz 0.3937 0.3937 0.3937)) '
+        "(rotate (xyz 0 0 0))))")
+    plan = Importer(lib).analyze(_archive(dl, {"A.kicad_mod": footprint, "A.wrl": _wrl(0.05)}))
+    assert _scale(plan.footprints[0].node) == [0.3937] * 3
