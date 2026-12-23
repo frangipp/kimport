@@ -501,14 +501,6 @@ def test_delete_never_touches_root_project_or_kimport(tmp_path, dl):
     assert not lib.sym_file.exists() and not lib.fp_dir.exists()
 
 
-def test_delete_dialog_defaults_to_cancel():
-    wx = pytest.importorskip("wx")
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
-    from libraries_page import DELETE_DIALOG_STYLE
-    assert DELETE_DIALOG_STYLE & wx.CANCEL_DEFAULT
-    assert not DELETE_DIALOG_STYLE & wx.NO_DEFAULT
-
-
 # --------------------------------------------------------------- parent KiCad
 def test_find_kicad_ancestor_through_venv_launcher():
     from kimport.kicad_env import KICAD_EXES, find_ancestor, process_alive

@@ -34,7 +34,8 @@ Reading an archive:
 | `archive.py` | Safe extraction, inventory of the files | Run or trust anything in an archive |
 | `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
 | `importer.py` | `Importer.analyze` builds an `ImportPlan`; `Importer.apply` writes it | Write while analysing; apply a plan with an open conflict |
-| `standardize.py` | `RULES`, and `standardize(plan, options)`: applies the convention to the items of a plan | Change a pad or a pin, except for the rules made for it; write to a library |
+| `standard.py` | The rules of the Standardize step, their settings, and the built-in configurations | Know what a rule does to a component |
+| `standardize.py` | `standardize(plan, options)`: applies a configuration to the items of a plan | Change the position or size of a pad, or the pad a pin goes to; write to a library |
 | `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
@@ -79,8 +80,9 @@ KiCad and files:
 | `kimport_action.py` | Entry point |
 | `main_window.py` | `MainFrame`: step band, active library; runs the jobs of the session, asks the questions, tells the pages to redraw |
 | `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
+| `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
 | `theme.py` | Colours, dark mode, icons |
-| `widgets.py` | Shared controls: lists, logs, copyable texts, path fields |
+| `widgets.py` | Shared controls: banner (messages and questions at the top of the window), lists, logs, copyable texts, path fields |
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
 | `dialogs.py` | Questions asked in several places |
 | `worker.py` | Background threads |
@@ -116,11 +118,13 @@ the same kind of plan from an existing library.
 - **Lossless files.** Numbers stay as text, and unknown elements are kept, so KiCad data
   that kimport does not know about survives a rewrite.
 - **Pads and pins are checked, not trusted to the rules.** They are compared after each
-  fix, and a fix that changed one is dropped. The rules on rounded pads and solder mask are
-  compared on all the rest: size, position, number, layers. "Merge similar pins" moves and renames pins,
-  so it has its own check: every pin is still there, with its number and type. The pins
-  under the first one are not hidden, because KiCad connects a hidden power pin to the net
-  of its name.
+  fix (number, position and size of the pads; name and number of the pins), and a fix that
+  changed one is dropped. "Stack similar pins" has its own check: every pad number is still
+  there, on a pin of the same name. It uses the notation of KiCad 10, `[1,2,5-7]`, that
+  connects one pin to several pads.
+- **Configurations are flat.** One value per rule and per setting (`standard.py`), kept in the
+  settings file next to the libraries, which only name the one they follow. A missing or
+  unusable value is replaced by the one of kimport.
 - **Untrusted archives.** Paths leaving the target folder, oversized archives and
   suspicious compression ratios are refused. Nothing in an archive is executed.
 - **Safe writes.** Files are written to a temporary file, then renamed, after a backup.

@@ -6,7 +6,7 @@ receives its result (``ok``, then the result or the exception), in the UI thread
 
     add_archives -> jobs -> analyzed        an archive becomes a row of the Import step
     prepare      -> jobs -> prepared        a row becomes a pending import, standardized
-    set_rule, set_fix -> jobs -> standardized    the fixes of a pending import change
+    set_value, set_fix -> jobs -> standardized    the fixes of a pending import change
     apply_job    -> job  -> applied         the pending changes are written
 """
 
@@ -22,8 +22,10 @@ from .importer import ImportPlan, Importer
 from .kicad_env import find_kicad_cli
 from .kicadcli import KicadCli
 from .library import Library
+from .standard import BUILT_IN, KIMPORT, Value, Values, clean, free_name
 
 Job = Callable[[], Any]
+Updates = List[Tuple[review.StagedImport, Job]]      # jobs that apply the fixes again
 
 
 class Session:
@@ -165,7 +167,7 @@ class Session:
         """Jobs (row, library, job) preparing the import of ``rows`` into the active
         library, and what to tell the user about the rows left out."""
         name, libs, imp = self.active_name(), self.libraries, self.importer()
-        options = dict(self.cfg.profile().standardize)
+        options = self.cfg.standard(self.cfg.profile())
         jobs, notes = [], []
         for row in rows:
             if row.busy or row.error or not row.available:
@@ -205,8 +207,8 @@ class Session:
             return ""
         staged = review.StagedImport(library, res, current.archive)
         self.changes.stage(staged)
-        options = self.cfg.profile(library).standardize
-        if res.standard is None or res.standard.options != standardize.rules_in_use(options):
+        options = self.cfg.standard(self.cfg.profile(library))
+        if res.standard is None or res.standard.options != options:
             standardize.standardize(res, options)  # the rules have changed meanwhile
             self._stale.add(staged.id)
         current.staged.append(library)
@@ -218,26 +220,76 @@ class Session:
         """Imports waiting for the active library."""
         return self.changes.imports_for(self.active_name()) if self.cfg.configured else []
 
-    def rules(self) -> Dict[str, bool]:
-        """Which rules are on for the active library."""
-        options = self.cfg.profile().standardize if self.cfg.configured else {}
-        return standardize.rules_in_use(options)
+    def standard_name(self) -> str:
+        """Configuration that the active library follows."""
+        return self.cfg.standard_of(self.cfg.profile()) if self.cfg.configured else KIMPORT
 
-    def set_rule(self, rule: str, on: bool) -> List[Tuple[review.StagedImport, Job]]:
-        """Switch a rule of the active library, for its pending imports and the next ones.
-        Returns the jobs that update the pending ones."""
-        self.cfg.profile().standardize[rule] = on
+    def standard_values(self) -> Values:
+        return self.cfg.standard(self.cfg.profile()) if self.cfg.configured else dict(
+            BUILT_IN[KIMPORT])
+
+    def standard_can_change(self) -> bool:
+        """The built-in configurations stay as they are."""
+        return self.standard_name() not in BUILT_IN
+
+    def choose_standard(self, name: str) -> Updates:
+        """The active library follows another configuration."""
+        self.cfg.profile().standard = name
+        return self._standard_changed([self.active_name()])
+
+    def copy_standard(self) -> Updates:
+        """A configuration of the user, that starts as a copy of the current one."""
+        name = free_name("My configuration" if self.standard_name() in BUILT_IN
+                         else self.standard_name(), self.cfg.standard_names())
+        self.cfg.standards[name] = self.standard_values()
+        return self.choose_standard(name)
+
+    def rename_standard(self, name: str) -> str:
+        """Returns why it is refused, if it is."""
+        old, name = self.standard_name(), name.strip()
+        if name == old or old in BUILT_IN:
+            return ""
+        if not name:
+            return "a configuration needs a name"
+        if name.lower() in (n.lower() for n in self.cfg.standard_names() if n != old):
+            return f"there is already a configuration named {name}"
+        self.cfg.standards[name] = self.cfg.standards.pop(old)
+        for p in self.cfg.libraries:
+            if p.standard == old:
+                p.standard = name
         self.cfg.save()
-        return [self._standardize(s) for s in self.staged()]
+        return ""
+
+    def delete_standard(self) -> Updates:
+        """The libraries that followed it go back to the default one."""
+        old = self.standard_name()
+        users = [p for p in self.cfg.libraries if p.standard == old]
+        self.cfg.standards.pop(old, None)
+        for p in users:
+            p.standard = KIMPORT
+        return self._standard_changed([p.name for p in users])
+
+    def set_value(self, key: str, value: Value) -> Updates:
+        """Change a rule or a setting of the current configuration, for every library that
+        follows it."""
+        name = self.standard_name()
+        if name in BUILT_IN:
+            raise ValueError(f"{name} is built in")
+        self.cfg.standards[name] = clean({**self.cfg.standards[name], key: value})
+        return self._standard_changed([p.name for p in self.cfg.libraries if p.standard == name])
+
+    def _standard_changed(self, libraries: List[str]) -> Updates:
+        self.cfg.save()
+        return [self._standardize(s) for s in self.changes.imports if s.library in libraries]
 
     def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool
-                ) -> List[Tuple[review.StagedImport, Job]]:
+                ) -> Updates:
         """Apply or leave out one fix of a pending import."""
         staged.plan.standard.choices[fix.key] = on
         return [self._standardize(staged)]
 
     def _standardize(self, staged: review.StagedImport) -> Tuple[review.StagedImport, Job]:
-        options = dict(self.cfg.profile(staged.library).standardize)
+        options = self.cfg.standard(self.cfg.profile(staged.library))
         self._updating[staged.id] = self._updating.get(staged.id, 0) + 1
         return staged, lambda: standardize.compute(staged.plan, options)
 

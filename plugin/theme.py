@@ -48,6 +48,7 @@ class Dark:
     INPUT = wx.Colour(30, 30, 32)     # fields, lists
     FG = wx.Colour(225, 225, 228)
     MUTED = wx.Colour(150, 150, 158)
+    DISABLED = wx.Colour(105, 105, 112)
     # Message text, by type of information (subtle).
     OK = wx.Colour(125, 195, 140)
     WARN = wx.Colour(215, 180, 100)
@@ -62,6 +63,7 @@ class Dark:
         "Analyzing…": wx.Colour(66, 54, 96),
         "Preparing…": wx.Colour(66, 54, 96),
     }
+    BANNER = wx.Colour(74, 60, 30)
     ACCENT = wx.Colour(58, 112, 180)     # current step, main buttons
     STEP = wx.Colour(58, 58, 64)         # other steps
     STEP_HOVER = wx.Colour(72, 72, 80)
@@ -96,17 +98,35 @@ THEME = {"native": False}
 
 def set_enabled(win: wx.Window, on: bool) -> None:
     """Enable or grey out a control. With the fallback theme (colours set by
-    hand), the text of a disabled button would keep its colour: it is dimmed."""
-    win.Enable(on)
-    if not THEME["native"] and isinstance(win, wx.Button):
-        win.SetForegroundColour(Dark.FG if on else wx.Colour(105, 105, 112))
-        win.Refresh()
+    hand), the text of a disabled control would keep its colour: it is dimmed.
+
+    ``THEME["native"]`` must be known before the first call: in native dark mode, a button
+    that was given a colour once would keep it, and look greyed out (or not) for ever."""
+    if win.IsEnabled() != on:
+        win.Enable(on)
+    if not THEME["native"] and isinstance(win, (wx.Button, wx.TextCtrl, wx.CheckBox,
+                                                wx.RadioButton)):
+        colour = Dark.FG if on else Dark.DISABLED
+        if win.GetForegroundColour() != colour:
+            win.SetForegroundColour(colour)
+            win.Refresh()
+
+
+def dress(panel: wx.Window, background: wx.Colour = Dark.BG) -> None:
+    """Colours of a panel filled after the theme was applied to the window. Texts keep the
+    colour they were given."""
+    if THEME["native"]:
+        return
+    panel.SetBackgroundColour(background)
+    for child in _descendants(panel):
+        child.SetBackgroundColour(background)
+        if isinstance(child, wx.Button):
+            set_enabled(child, child.IsEnabled())
 
 
 def apply_theme(win: wx.Window, native: bool) -> None:
     """Dark colours on a window and its children. In native dark mode only the
     copyable texts (which mimic a label) are recoloured."""
-    THEME["native"] = native
     for child in [win] + list(_descendants(win)):
         if getattr(child, "LOOKS_LIKE_LABEL", False):
             child.SetBackgroundColour(child.GetParent().GetBackgroundColour())

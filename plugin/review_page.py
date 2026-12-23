@@ -23,7 +23,7 @@ from kimport.review import Group, Part
 from kimport.session import Session
 from dialogs import ask
 from drawings import SvgView, tree_icons
-from theme import THEME, Dark, set_enabled
+from theme import Dark, dress, set_enabled
 from widgets import DropDown, LogView
 
 if TYPE_CHECKING:
@@ -112,7 +112,7 @@ class ReviewPage(wx.Panel):
         self.inspector = wx.ScrolledWindow(self.split)
         self.inspector.SetScrollRate(0, self.FromDIP(12))
         self.inspector.SetSizer(wx.BoxSizer(wx.VERTICAL))
-        self.split.SplitVertically(self.tree, self.inspector, -self.FromDIP(400))
+        self.split.SplitVertically(self.tree, self.inspector, -self.FromDIP(450))
         self.split.SetSashGravity(1.0)   # the tree takes the extra room
         v.Add(self.split, 3, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
 
@@ -271,7 +271,9 @@ class ReviewPage(wx.Panel):
             "Nothing to apply" if not count else "Write these changes to the library")
         set_enabled(self.resolve_btn, bool(conflicts))
         set_enabled(self.discard_btn, bool(count))
-        set_enabled(self.remove_btn, any(g.origin != review.STAGED for g in self.selected_groups()))
+        set_enabled(self.remove_btn, any(g.origin != review.STAGED
+                                         and not self.changes.marked(name, g.key)
+                                         for g in self.selected_groups()))
         self.Layout()
 
     # ================================================================ tree
@@ -322,7 +324,7 @@ class ReviewPage(wx.Panel):
     # ================================================================ actions
     def remove_selected(self) -> None:
         for g in self.selected_groups():
-            if g.origin != review.STAGED:
+            if g.origin != review.STAGED and not self.changes.marked(self.lib_name, g.key):
                 self.changes.mark(self.lib_name, g.key, g.component)
         self.window.refresh()
 
@@ -371,12 +373,7 @@ class ReviewPage(wx.Panel):
                 sizer.Add(hint, 0, wx.ALL, 10)
             else:
                 self._inspect(panel, sizer, g)
-            if not THEME["native"]:  # built after the theme was applied
-                panel.SetBackgroundColour(Dark.BG)
-                for child in panel.GetChildren():
-                    child.SetBackgroundColour(Dark.BG)
-                    if isinstance(child, wx.Button):
-                        set_enabled(child, child.IsEnabled())
+            dress(panel)
             panel.Layout()
             panel.FitInside()
         finally:

@@ -1,10 +1,12 @@
 """Third step of the window: make the pending imports follow the standard.
 
-On the left, the pending imports of the active library, and the rules this library uses. On
-the right, the selected component before and after, with one line per fix: untick a fix to
-leave that point as it came. Nothing is written before "Apply" in the Review step.
+On the left, the pending imports of the active library. On the right, the selected component
+before and after, then what deserves a look: the fixes to check, the warnings and the main
+changes. The other fixes are listed on request. Untick a fix to leave that point as it came.
+"Settings…" shows the configuration of the library in a panel over the page
+(``standard_panel``). Nothing is written before "Apply" in the Review step.
 
-The page reads the session and calls the window (set_rule, set_fix, draw_item, draw_model).
+The page reads the session and calls the window (set_fix, draw_item, draw_model).
 """
 
 from __future__ import annotations
@@ -16,8 +18,10 @@ import wx
 from kimport import standardize
 from kimport.review import StagedImport
 from kimport.session import Session
+from kimport.standard import BY_ID
 from drawings import SvgView
-from theme import THEME, Dark
+from standard_panel import StandardPanel
+from theme import Dark, dress
 from widgets import LogView
 
 if TYPE_CHECKING:
@@ -29,6 +33,39 @@ KINDS = (("symbol", "Symbol", PAPER), ("footprint", "Footprint", BOARD),
 KIND_TITLE = {"symbol": "Symbol", "footprint": "Footprint", "model": "3D model"}
 
 
+class Cover(wx.Panel):
+    """What is behind the settings: a dimmed picture of the page. A click closes them."""
+
+    def __init__(self, parent, on_click: Callable[[], None]):
+        super().__init__(parent)
+        self.picture: Optional[wx.Bitmap] = None
+        self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
+        self.Bind(wx.EVT_PAINT, self._paint)
+        self.Bind(wx.EVT_SIZE, lambda e: (self.Refresh(), e.Skip()))
+        self.Bind(wx.EVT_LEFT_DOWN, lambda e: on_click())
+        self.Hide()
+
+    def take(self, page: wx.Window) -> None:
+        """Picture of ``page`` as it is on the screen. Without it, the cover is plain."""
+        self.picture = None
+        size = page.GetClientSize()
+        if not page.IsShownOnScreen() or size.width < 1 or size.height < 1:
+            return
+        bitmap = wx.Bitmap(size.width, size.height)
+        dc = wx.MemoryDC(bitmap)
+        origin = page.ClientToScreen((0, 0))
+        dc.Blit(0, 0, size.width, size.height, wx.ScreenDC(), origin.x, origin.y)
+        dc.SelectObject(wx.NullBitmap)
+        self.picture = wx.Bitmap(bitmap.ConvertToImage().AdjustChannels(0.45, 0.45, 0.45))
+
+    def _paint(self, _) -> None:
+        dc = wx.AutoBufferedPaintDC(self)
+        dc.SetBackground(wx.Brush(Dark.INPUT))
+        dc.Clear()
+        if self.picture is not None:
+            dc.DrawBitmap(self.picture, 0, 0)
+
+
 class StandardizePage(wx.Panel):
     def __init__(self, parent, session: Session, window: "MainFrame",
                  on_next: Callable[[], None]):
@@ -37,34 +74,36 @@ class StandardizePage(wx.Panel):
         self.staged: List[StagedImport] = []
         self.shown: Optional[int] = None           # id of the component on the right
         self.drawn: object = None                  # its state when it was last drawn
+        self.all_fixes = False                     # the list shows the minor fixes too
+        self.main = main = wx.Panel(self)
+        self.cover = Cover(self, self.close_settings)
+        self.settings = StandardPanel(self.cover, session, window, self.close_settings)
+        middle = wx.BoxSizer(wx.HORIZONTAL)
+        middle.AddStretchSpacer(1)
+        middle.Add(self.settings, 14, wx.EXPAND | wx.TOP | wx.BOTTOM, self.FromDIP(14))
+        middle.AddStretchSpacer(1)
+        self.cover.SetSizer(middle)
+
         v = wx.BoxSizer(wx.VERTICAL)
         h = wx.BoxSizer(wx.HORIZONTAL)
-
         left = wx.BoxSizer(wx.VERTICAL)
-        self.list = wx.ListCtrl(self, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
-        self.list.InsertColumn(0, "Component", width=self.FromDIP(170))
+        self.list = wx.ListCtrl(main, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        self.list.InsertColumn(0, "Component", width=self.FromDIP(160))
         self.list.InsertColumn(1, "Fixes", width=self.FromDIP(110))
-        self.list.SetMinSize(self.FromDIP(wx.Size(290, 110)))
+        self.list.SetMinSize(self.FromDIP(wx.Size(280, 110)))
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_select)
         left.Add(self.list, 1, wx.EXPAND | wx.BOTTOM, 10)
-        self.rules_title = wx.StaticText(self, label="Rules")
-        self.rules_title.SetFont(self.rules_title.GetFont().Bold())
-        left.Add(self.rules_title, 0, wx.BOTTOM, 4)
-        self.rules = {}
-        for rule in standardize.RULES:
-            box = wx.CheckBox(self, label=rule.label)
-            box.SetToolTip(rule.help)
-            box.Bind(wx.EVT_CHECKBOX, lambda e, r=rule.id: window.set_rule(r, e.IsChecked()))
-            self.rules[rule.id] = box
-            option = rule.id == standardize.KEEP_REFERENCES     # part of the rule above it
-            line = wx.BoxSizer(wx.HORIZONTAL)
-            line.AddSpacer(self.FromDIP(20) if option else 0)
-            line.Add(box, 0)
-            left.Add(line, 0, wx.TOP, self.FromDIP(4))
+        self.standard = wx.StaticText(main, label="", style=wx.ST_ELLIPSIZE_END)
+        left.Add(self.standard, 0, wx.EXPAND | wx.BOTTOM, 6)
+        self.settings_btn = wx.Button(main, label="Settings…")
+        self.settings_btn.SetToolTip("The rules and their values: pin length, line widths, "
+                                     "rounded pads…")
+        self.settings_btn.Bind(wx.EVT_BUTTON, lambda e: self.open_settings())
+        left.Add(self.settings_btn, 0, wx.EXPAND)
         h.Add(left, 0, wx.EXPAND | wx.RIGHT, 12)
 
         right = wx.BoxSizer(wx.VERTICAL)
-        self.title = wx.StaticText(self, label="")
+        self.title = wx.StaticText(main, label="")
         self.title.SetFont(self.title.GetFont().Bold().Larger())
         right.Add(self.title, 0, wx.BOTTOM, 6)
         grid = wx.FlexGridSizer(cols=3, vgap=6, hgap=8)
@@ -74,11 +113,11 @@ class StandardizePage(wx.Panel):
         for i, (original, label) in enumerate(((True, "before"), (False, "after"))):
             grid.AddGrowableRow(i, 1)
             for kind, name, card in KINDS:
-                view = SvgView(self, f"{name}, {label}", size=(150, 110), card=card)
+                view = SvgView(main, f"{name}, {label}", size=(150, 110), card=card)
                 self.views[kind, original] = view
                 grid.Add(view, 1, wx.EXPAND)
         right.Add(grid, 3, wx.EXPAND)
-        self.fixes = wx.ScrolledWindow(self)
+        self.fixes = wx.ScrolledWindow(main)
         self.fixes.SetScrollRate(0, self.FromDIP(12))
         self.fixes.SetSizer(wx.BoxSizer(wx.VERTICAL))
         self.fixes.SetMinSize(self.FromDIP(wx.Size(300, 150)))
@@ -88,19 +127,41 @@ class StandardizePage(wx.Panel):
 
         row = wx.BoxSizer(wx.HORIZONTAL)
         row.AddStretchSpacer()
-        nxt = wx.Button(self, label="Next: Review  →")
+        nxt = wx.Button(main, label="Next: Review  →")
         nxt.Bind(wx.EVT_BUTTON, lambda e: on_next())
         row.Add(nxt, 0)
         v.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
-        self.log = LogView(self)
+        self.log = LogView(main)
         self.log.SetMinSize(self.FromDIP(wx.Size(-1, 60)))
         v.Add(self.log, 0, wx.EXPAND | wx.ALL, 8)
-        self.SetSizer(v)
+        main.SetSizer(v)
+        outer = wx.BoxSizer(wx.VERTICAL)
+        outer.Add(main, 1, wx.EXPAND)
+        outer.Add(self.cover, 1, wx.EXPAND)
+        self.SetSizer(outer)
         self.say("")
 
     def say(self, text: str) -> None:
         self.log.SetValue(text)
         self.log.Show(bool(text))            # leaves its room to the list of fixes
+        self.main.Layout()
+
+    # ----------------------------------------------------------- settings
+    def open_settings(self) -> None:
+        self.settings.refresh()
+        self.cover.take(self)
+        self._swap(True)
+        self.settings.SetFocus()
+
+    def close_settings(self) -> None:
+        if self.cover.IsShown():
+            self.settings.finish()
+            self._swap(False)
+            self.refresh()
+
+    def _swap(self, settings: bool) -> None:
+        self.cover.Show(settings)
+        self.main.Show(not settings)
         self.Layout()
 
     # ----------------------------------------------------------- display
@@ -114,11 +175,11 @@ class StandardizePage(wx.Panel):
         before = self.shown
         if self.selected() is None:
             self.shown = self.staged[0].id if self.staged else None
-        self.rules_title.SetLabel(f"Rules of {self.session.active_name() or 'the library'}")
-        on = self.session.rules()
-        for rule, box in self.rules.items():
-            box.SetValue(on[rule])
-        self.rules[standardize.KEEP_REFERENCES].Enable(on["fields"])
+        name = self.session.standard_name()
+        self.standard.SetLabel(f"Configuration: {name}")
+        self.standard.SetToolTip(f"{self.session.active_name()} follows \"{name}\"")
+        if self.cover.IsShown():
+            self.settings.refresh()
         self._fill_list()
         self._show(changed=self.shown != before)
 
@@ -165,7 +226,7 @@ class StandardizePage(wx.Panel):
         self.drawn = state
         self._draw(s, changed)
         self._list_fixes(s, changed)
-        self.Layout()
+        self.main.Layout()
 
     def _draw(self, s: Optional[StagedImport], changed: bool) -> None:
         for (kind, original), view in self.views.items():
@@ -184,47 +245,86 @@ class StandardizePage(wx.Panel):
                 self.window.draw_item(s.plan, kind, items[0], original, view)
 
     def _list_fixes(self, s: Optional[StagedImport], changed: bool) -> None:
+        """What to look at first, then the rest on request."""
         panel = self.fixes
         scroll = 0 if changed else panel.GetViewStart()[1]
         panel.Freeze()
         try:
             panel.DestroyChildren()
-            sizer = panel.GetSizer()
-            sizer.Clear()
-            state = s.plan.standard if s else None
-            kind, several = "", len(s.plan.items) > 2 if s else False
-            for fix in state.fixes if state else []:
-                if fix.kind != kind:
-                    kind = fix.kind
-                    head = wx.StaticText(panel, label=KIND_TITLE[kind])
-                    head.SetFont(head.GetFont().Bold())
-                    head.SetForegroundColour(Dark.FG)
-                    sizer.Add(head, 0, wx.TOP, 6)
-                rule = standardize.BY_ID[fix.rule]
-                label = rule.label + (f": {fix.part}" if fix.part else "")
-                box = wx.CheckBox(panel, label=label + (f"  ({fix.item})" if several else ""))
-                box.SetValue(state.choices.get(fix.key, fix.sure))
-                box.SetToolTip(rule.help)
-                box.SetForegroundColour(Dark.FG if fix.sure and not fix.note else Dark.WARN)
-                box.Bind(wx.EVT_CHECKBOX, lambda e, f=fix: self.window.set_fix(s, f, e.IsChecked()))
-                sizer.Add(box, 0, wx.LEFT | wx.TOP, 4)
-                text = wx.StaticText(panel, label=fix.text.replace("&", "&&")
-                                     + (f"\n⚠ {fix.note}" if fix.note else ""))
-                text.SetForegroundColour(Dark.MUTED)
-                text.Wrap(max(self.FromDIP(300), panel.GetClientSize().width - self.FromDIP(50)))
-                sizer.Add(text, 0, wx.LEFT, self.FromDIP(24))
-            for note in state.notes if state else []:
-                text = wx.StaticText(panel, label="✓ " + note if "well placed" in note
-                                     else "! " + note)
-                text.SetForegroundColour(Dark.OK if "well placed" in note else Dark.WARN)
-                text.Wrap(max(self.FromDIP(300), panel.GetClientSize().width - self.FromDIP(30)))
-                sizer.Add(text, 0, wx.LEFT | wx.TOP, 6)
-            if not THEME["native"]:                # built after the theme was applied
-                panel.SetBackgroundColour(Dark.BG)
-                for child in panel.GetChildren():
-                    child.SetBackgroundColour(Dark.BG)
+            panel.GetSizer().Clear()
+            if s is not None:
+                self._fill_fixes(s)
+            dress(panel)
             panel.Layout()
             panel.FitInside()
             panel.Scroll(0, scroll)
         finally:
             panel.Thaw()
+
+    def _fill_fixes(self, s: StagedImport) -> None:
+        state = s.plan.standard
+        check = [f for f in state.fixes if f.note or not f.sure]
+        main = [f for f in state.fixes if f not in check and BY_ID[f.rule].major]
+        others = [f for f in state.fixes if f not in check and f not in main]
+        good = [n for n in state.notes if "well placed" in n]
+        warnings = [n for n in state.notes if n not in good]
+        if check or warnings:
+            self._head("To check", Dark.WARN)
+            for fix in check:
+                self._fix_line(s, fix)
+            for note in warnings:
+                self._text("! " + note, Dark.WARN, 6)
+        if main:
+            self._head("Main changes")
+            for fix in main:
+                self._fix_line(s, fix)
+        if others:
+            names = ", ".join(dict.fromkeys(BY_ID[f.rule].label for f in others))
+            count = f"{len(others)} other change" + ("s" if len(others) > 1 else "")
+            if not (check or warnings or main):
+                self._head("Small changes only")
+            toggle = wx.Button(self.fixes, label=f"{'Hide' if self.all_fixes else 'Show'} {count}")
+            toggle.Bind(wx.EVT_BUTTON, lambda e: wx.CallAfter(self._toggle_others))
+            self.fixes.GetSizer().Add(toggle, 0, wx.TOP, 10)
+            if self.all_fixes:
+                for fix in others:
+                    self._fix_line(s, fix)
+            else:
+                self._text(names, Dark.MUTED, 4)
+        for note in good:
+            self._text("✓ " + note, Dark.OK, 6)
+        if not state.fixes:
+            self._text("Nothing to fix: this component already follows the standard.", Dark.OK, 6)
+
+    def _toggle_others(self) -> None:
+        self.all_fixes = not self.all_fixes
+        self._list_fixes(self.selected(), changed=False)
+
+    def _head(self, text: str, colour: wx.Colour = Dark.FG) -> None:
+        head = wx.StaticText(self.fixes, label=text)
+        head.SetFont(head.GetFont().Bold())
+        head.SetForegroundColour(colour)
+        self.fixes.GetSizer().Add(head, 0, wx.TOP, 8)
+
+    def _text(self, text: str, colour: wx.Colour, indent: int) -> None:
+        line = wx.StaticText(self.fixes, label=text.replace("&", "&&"))
+        line.SetForegroundColour(colour)
+        line.Wrap(max(self.FromDIP(300), self.fixes.GetClientSize().width - self.FromDIP(50)))
+        row = wx.BoxSizer(wx.VERTICAL)
+        row.Add(line, 0, wx.LEFT, self.FromDIP(indent))
+        self.fixes.GetSizer().Add(row, 0, wx.TOP, 3)
+
+    def _fix_line(self, s: StagedImport, fix: standardize.Fix) -> None:
+        rule = BY_ID[fix.rule]
+        label = f"{KIND_TITLE[fix.kind]}: {rule.label.lower() if fix.kind != 'model' else 'position'}"
+        if fix.part:
+            label += f", {fix.part}"
+        if len(s.plan.items) > 2:                  # several symbols or footprints
+            label += f"  ({fix.item})"
+        box = wx.CheckBox(self.fixes, label=label.replace("&", "&&"))
+        box.SetValue(s.plan.standard.choices.get(fix.key, fix.sure))
+        box.SetToolTip(rule.help)
+        box.SetForegroundColour(Dark.FG if fix.sure and not fix.note else Dark.WARN)
+        box.Bind(wx.EVT_CHECKBOX, lambda e: self.window.set_fix(s, fix, e.IsChecked()))
+        self.fixes.GetSizer().Add(box, 0, wx.LEFT | wx.TOP, 6)
+        self._text(fix.text + (f"\n⚠ {fix.note}" if fix.note else ""), Dark.MUTED, 24)

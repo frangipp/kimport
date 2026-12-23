@@ -14,6 +14,7 @@ from kimport.config import Config  # noqa: E402
 from kimport.kicadcli import KicadCli  # noqa: E402
 from kimport.profile import LibraryProfile  # noqa: E402
 from kimport.session import Session  # noqa: E402
+from kimport.standard import BUILT_IN, KIMPORT, KLC  # noqa: E402
 
 
 @pytest.fixture
@@ -123,12 +124,17 @@ def test_standardize_step(session, tmp_path):
     (staged,) = session.staged()
     (symbol,) = staged.plan.symbols
     assert "Manufacturer_Name" not in str(symbol.node)
-    _update(session, session.set_rule("keep_references", True))  # saved, applied at once
+    with pytest.raises(ValueError):
+        session.set_value("fields", False)                 # built in: copy it first
+    _update(session, session.copy_standard())
+    _update(session, session.set_value("keep_references", True))   # saved, applied at once
     assert "Texas Instruments" in str(symbol.node)
-    assert Config.load().profile("A").standardize == {"keep_references": True}
-    _update(session, session.set_rule("fields", False))
+    cfg = Config.load()
+    assert cfg.standard(cfg.profile("A"))["keep_references"]
+    assert not cfg.standard(cfg.profile("B"))["keep_references"]
+    _update(session, session.set_value("fields", False))
     assert "Manufacturer_Name" in str(symbol.node)
-    _update(session, session.set_rule("fields", True))
+    _update(session, session.set_value("fields", True))
     fix = next(f for f in staged.plan.standard.fixes if f.rule == "fields")
     _update(session, session.set_fix(staged, fix, False))
     assert "Manufacturer_Name" in str(symbol.node)
@@ -142,7 +148,8 @@ def test_conflict_with_the_standardized_item(session, tmp_path):
     session.applied(session.apply_job()())
     _stage(session, _add(session, archive))               # the same again: identical
     assert not review.unresolved(session.review_groups())
-    _update(session, session.set_rule("fields", False))    # now it differs from the library
+    _update(session, session.copy_standard())
+    _update(session, session.set_value("fields", False))   # now it differs from the library
     assert review.unresolved(session.review_groups()) == 1
 
 
@@ -162,3 +169,27 @@ def test_only_the_last_click_counts(session, tmp_path):
     ((_, late),) = session.set_fix(staged, fix, False)
     session.unstage([staged])                              # cancelled before the result
     assert session.standardized(staged, *_run(late)) == "" and not session.updating
+
+
+def test_configurations(session, tmp_path):
+    _stage(session, _add(session, fx.generic(tmp_path)))
+    (staged,) = session.staged()
+    assert session.standard_name() == KIMPORT and not session.standard_can_change()
+    _update(session, session.choose_standard(KLC))
+    assert staged.plan.standard.options == BUILT_IN[KLC]
+    _update(session, session.copy_standard())
+    assert session.standard_name() == "My configuration" and session.standard_can_change()
+    _update(session, session.set_value("silk_line", 0.15))
+    assert session.standard_values() == {**BUILT_IN[KLC], "silk_line": 0.15}
+    _update(session, session.copy_standard())
+    assert session.standard_name() == "My configuration 2"
+    assert "already" in session.rename_standard("klc STRICT") and session.rename_standard(" ")
+    assert session.rename_standard("Mine") == ""
+
+    session.switch_library("B")                            # two libraries, one configuration
+    session.choose_standard("Mine")
+    _update(session, session.set_value("fab_line", 0.2))   # the import of A follows
+    assert staged.plan.standard.options["fab_line"] == 0.2
+    _update(session, session.delete_standard())
+    assert {p.standard for p in Config.load().libraries} == {KIMPORT}
+    assert list(Config.load().standards) == ["My configuration"]

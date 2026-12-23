@@ -18,7 +18,9 @@ _STOP = object()
 
 
 class Worker:
-    def __init__(self, threads: int = 1):
+    def __init__(self, threads: int = 1, on_change: Callable[[], None] = lambda: None):
+        """``on_change``: called in the UI thread each time a task is added or has ended."""
+        self.on_change = on_change
         self._jobs: "queue.Queue" = queue.Queue()
         self._pending = 0
         self._lock = threading.Lock()
@@ -47,6 +49,7 @@ class Worker:
                 return
             self._pending += 1
         self._jobs.put((job, done))
+        self.on_change()
 
     def cancel_pending(self) -> int:
         """Drop the tasks not started yet; returns how many."""
@@ -95,4 +98,7 @@ class Worker:
         with self._lock:
             self._pending -= 1
         if self.alive:
-            done(ok, result)
+            try:
+                done(ok, result)
+            finally:
+                self.on_change()

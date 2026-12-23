@@ -17,6 +17,7 @@ from kimport.importer import FootprintItem, ImportPlan, SymbolItem  # noqa: E402
 from kimport.placement import Placement, check  # noqa: E402
 from kimport.sexpr import dumps, find, find_all, parse  # noqa: E402
 from kimport.sources import SourceInfo  # noqa: E402
+from kimport.standard import BUILT_IN, KIMPORT, KLC, RULES, clean  # noqa: E402
 from kimport.step_model import StepError, apply, read_solids  # noqa: E402
 
 
@@ -113,10 +114,10 @@ def test_four_lines_become_a_filled_rectangle_and_arrows_can_go():
     (rect,) = find_all(unit, "rectangle")
     assert geo.shapes_box([rect]) == geo.Box(-5.08, -5.08, 5.08, 5.08)
     assert find(find(rect, "fill"), "type")[1] == "background"
-    assert not fixes["arrows"].applied and len(find_all(unit, "polyline")) == 1
-    plan.standard.choices[fixes["arrows"].key] = True
+    assert fixes["arrows"].applied and not find_all(unit, "polyline")
+    plan.standard.choices[fixes["arrows"].key] = False
     _fixes(plan)
-    assert not find_all(find_all(plan.symbols[0].node, "symbol")[0], "polyline")
+    assert len(find_all(find_all(plan.symbols[0].node, "symbol")[0], "polyline")) == 1
 
 
 # --------------------------------------------------------------- footprints
@@ -228,26 +229,26 @@ def test_everything_can_be_undone():
     plan = _plan([symbol], [fp])
     _fixes(plan)
     assert plan.symbols[0].name == "PART-1"
-    assert _fixes(plan, {r.id: False for r in st.RULES}) == {}
+    assert _fixes(plan, {r.id: False for r in RULES}) == {}
     assert (dumps(plan.symbols[0].node), dumps(plan.footprints[0].node)) == before
     assert plan.symbols[0].name == "PART_1"
 
 
 def test_a_rule_that_touches_a_pin_or_a_pad_is_dropped(monkeypatch):
-    def move_a_pin(sym, ctx):
-        find(st._pins(sym)[0][1], "at")[1] = "99"
-        return "moved"
+    def rename_a_pin(sym, ctx):
+        find(st._pins(sym)[0][1], "name")[1] = "OTHER"
+        return "renamed"
 
     def shrink_a_pad(fp, ctx):
         find(find(fp, "pad"), "size")[1] = "0.1"
         return "shrunk"
 
-    monkeypatch.setitem(st.SYMBOL_RULES, "body", move_a_pin)
+    monkeypatch.setitem(st.SYMBOL_RULES, "body", rename_a_pin)
     monkeypatch.setitem(st.FOOTPRINT_RULES, "lines", shrink_a_pad)
     plan = _plan([_symbol()], [_old_footprint()])
     fixes = _fixes(plan)
     assert "dropped" in fixes["body"].note and "dropped" in fixes["lines"].note
-    assert "99" not in dumps(plan.symbols[0].node)
+    assert "OTHER" not in dumps(plan.symbols[0].node)
     assert find(find(plan.footprints[0].node, "pad"), "size")[1] == "0.6"
 
 
@@ -357,51 +358,87 @@ def _pins_symbol(pins, marks=""):
                  f'{marks}{text}))')
 
 
-def _drawn(node):
-    """number -> name, position, size of the name, size of the number"""
-    out = {}
-    for _, p in st._pins(node):
-        size = [geo.numbers(find(find(find(p, w), "effects"), "font")[1])[0]
-                for w in ("name", "number")]
-        out[st._pin_text(p, "number")] = (st._pin_text(p, "name"), geo.numbers(find(p, "at"))[1],
-                                          *size)
-    return out
+def _pin_table(node):
+    """number -> name, type, y of the connection"""
+    return {st._pin_text(p, "number"): (st._pin_text(p, "name"), str(p[1]),
+                                        geo.numbers(find(p, "at"))[1]) for _, p in st._pins(node)}
 
 
-def test_similar_pins_are_merged_on_request():
+def test_similar_pins_become_one():
     arrow = "(polyline (pts (xy -6 {0}) (xy -7 {0})))"
-    pins = [("power_in", "4", "VSS_1", 0), ("power_in", "9", "VSS_2", 10), ("passive", "7", "VSS", 5),
-            ("input", "1", "EN", 15), ("passive", "2", "NC", -5), ("passive", "3", "NC", -10)]
-    node = _pins_symbol(pins, arrow.format(0) + arrow.format(10))
-    plan = _plan([node])
-    assert st.MERGE not in _fixes(plan)                       # off by default
-    before = _drawn(plan.symbols[0].node)
-    fix = _fixes(plan, {st.MERGE: True})[st.MERGE]
-    assert fix.applied and fix.part == "VSS" and fix.text.endswith("(pads 4, 9, 7) → VSS[3]")
-    drawn = _drawn(plan.symbols[0].node)
-    assert drawn["9"] == ("VSS[3]", 10, 1.27, 0)              # the highest shows the name
-    assert drawn["4"] == ("VSS_1", 10, 0, 0) and drawn["7"] == ("VSS", 10, 0, 0)
-    assert all(drawn[n] == before[n] for n in "123")          # not connected is not a signal
-    # A hidden power pin would join the net of its name by itself.
-    assert not any(st._hidden(p) for _, p in st._pins(plan.symbols[0].node))
-    assert {str(p[1]) for _, p in st._pins(plan.symbols[0].node)} == {"power_in", "passive", "input"}
-    assert len(find_all(find_all(plan.symbols[0].node, "symbol")[0], "polyline")) == 1
+    pins = [("passive", "A10", "VSS_1", 0), ("power_in", "A2", "VSS_2", 10),
+            ("passive", "[7,B1-B3]", "VSS", 5), ("input", "1", "EN", 15), ("passive", "2", "NC", -5),
+            ("passive", "3", "NC", -10)]
+    plan = _plan([_pins_symbol(pins, arrow.format(0) + arrow.format(10))])
+    before = _pin_table(plan.symbols[0].node)
+    assert st.MERGE not in _fixes(plan, {st.MERGE: False})
+    fix = _fixes(plan, {"arrows": False})[st.MERGE]
+    assert fix.applied and fix.part == "VSS"
+    assert fix.text == "VSS_1, VSS_2, VSS → VSS [7, A2, A10, B1, B2, B3]"
+    table = _pin_table(plan.symbols[0].node)
+    assert table.pop("[7,A2,A10,B1,B2,B3]") == ("VSS", "power_in", 5)        # with room around
+    assert table == {n: before[n] for n in "123"}             # not connected is not a signal
+    assert not find_all(find_all(plan.symbols[0].node, "symbol")[0], "polyline")
 
     plan.standard.choices[fix.key] = False
-    _fixes(plan, {st.MERGE: True})
-    assert _drawn(plan.symbols[0].node) == before
+    _fixes(plan)
+    assert _pin_table(plan.symbols[0].node) == before
 
 
 def test_pins_that_may_be_two_signals_wait_for_the_user():
     plan = _plan([_pins_symbol([("passive", "1", "OUT_1", 0), ("passive", "2", "OUT_2", 5),
                                 ("passive", "3", "VIN", 10), ("passive", "4", "VIN", 15),
                                 ("passive", "5", "VCCIO_1", -5), ("passive", "6", "VCCIO_2", -10)])])
-    fixes = {f.part: f for f in st.standardize(plan, {st.MERGE: True}).fixes if f.rule == st.MERGE}
+    fixes = {f.part: f for f in st.standardize(plan, {}).fixes if f.rule == st.MERGE}
     assert {k: f.applied for k, f in fixes.items()} == {"OUT": False, "VIN": True, "VCCIO": False}
     assert "datasheet" in fixes["OUT"].note
     plan.standard.choices[fixes["OUT"].key] = True
-    st.standardize(plan, {st.MERGE: True})
-    assert _drawn(plan.symbols[0].node)["2"][0] == "OUT[2]"
+    st.standardize(plan, {})
+    assert _pin_table(plan.symbols[0].node)["[1,2]"][0] == "OUT"
+
+
+def test_pin_length():
+    def ends(plan):
+        return [st._pin_ends(p)[:2] for _, p in st._pins(plan.symbols[0].node)]
+
+    plan = _plan([_pins_symbol([("input", "1", "A", 0), ("input", "102", "B", 2.54),
+                                ("input", "3", "C", 5.08)])])
+    fix = _fixes(plan)["pins"]
+    assert fix.applied and fix.text == "5.08 mm, 200 mils (was 2.54)"
+    assert ends(plan)[0] == ((-10.16, 0), (-5.08, 0))         # the body does not move
+    _fixes(plan, BUILT_IN[KLC])                               # three characters: 3.81 mm
+    assert ends(plan)[0] == ((-8.89, 0), (-5.08, 0))
+    _fixes(plan, {"pin_length": 3})
+    assert ends(plan)[0] == ((-7.62, 0), (-5.08, 0))          # off the grid: not applied
+
+
+# --------------------------------------------------------------- configurations
+def test_the_values_come_from_the_configuration():
+    plan = _plan(footprints=[_old_footprint()])
+    _fixes(plan, {"silk_line": 0.15, "pad_ratio": 25, "mask_margin": 0.07, "fp_text_size": 0.8,
+                  "courtyard_margin": 0.4})
+    node = plan.footprints[0].node
+    assert find(geo.shapes(node, "F.SilkS")[0], "width")[1] == "0.15"
+    assert _pads_of(plan)["1"][-1] == ["roundrect_rratio", "0.25"]
+    assert find(node, "solder_mask_margin")[1] == "0.07"
+    assert geo.shapes_box(geo.shapes(node, "F.CrtYd")).x1 == -2.4
+    assert "(size 0.8 0.8)" in dumps(node)
+
+
+def test_the_convention_leaves_the_mask_to_the_board():
+    pad = "(pad 3 smd rect (at 0 9) (size 1 1) (layers F.Cu F.Mask) (solder_mask_margin 0.1))"
+    plan = _plan(footprints=[_old_footprint(pad)])
+    assert _fixes(plan, BUILT_IN[KLC])["mask"].text == "value of the board (was 0.1)"
+    assert "solder_mask_margin" not in dumps(plan.footprints[0].node)
+    assert "mask" not in _fixes(_plan(footprints=[_old_footprint()]), BUILT_IN[KLC])
+
+
+def test_values_edited_by_hand_are_made_usable():
+    values = clean({"silk_line": "x", "fab_line": 99, "pad_ratio": float("nan"), "lines": 0,
+                    "body_line": True, "unknown": 1})
+    assert values == {**BUILT_IN[KIMPORT], "fab_line": 1, "lines": False}
+    assert clean(None) == BUILT_IN[KIMPORT]
+    assert all(clean(v) == v for v in BUILT_IN.values())
 
 
 def test_computing_changes_nothing_until_it_is_committed():

@@ -9,7 +9,8 @@ step. Each step has its own log under its buttons.
 
 1. **Libraries**: the KiCad project, the libraries and their folder layout, and how
    each one is added to KiCad. Changes are written by **Save**; leaving the step with
-   unsaved changes asks whether to save them.
+   unsaved changes asks whether to save them. A message at the top tells when KiCad must be
+   restarted to see the change.
 2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
@@ -18,8 +19,8 @@ step. Each step has its own log under its buttons.
    part by its reference is a placeholder for a later version.
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
-   then tick them. The rules on the left are those of the active library, and are kept
-   for the next imports. Click a drawing to enlarge it. See [Standardization](#standardization).
+   then tick them. What to check comes first, then the main changes; the others are listed
+   on request. **Settings…** shows the configuration that the library follows. Click a drawing to enlarge it. See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
    - Components are grouped: symbol, footprint, 3D model. A small hollow circle marks
      the ones added outside kimport; the kimport icon marks the imported ones; a blue
@@ -38,32 +39,44 @@ step. Each step has its own log under its buttons.
 
 ## Standardization
 
-The values are those of the [KiCad Library Convention](https://klc.kicad.org/), except for
-the pads. The number, size, position and layers of the pads never change, nor do the number
-and type of the pins.
+Each library follows a **configuration**: the rules that are on, and their values. Two are
+built in:
 
-| Rule | What it does |
-| --- | --- |
-| Name and value | The symbol takes the manufacturer's part number as its name and value |
-| Fields | Keeps only the standard fields. An empty description or datasheet is filled in from the others |
-| Keep the order references | Keeps the manufacturer, its part number and the distributor part numbers, under uniform names. Off by default |
-| Reference prefix | `IC` becomes `U`, `P` becomes `J`… |
-| Text size and position | 1.27 mm, reference and value above the body |
-| Body | Outline of 0.254 mm, background colour |
-| Arrows over the pins | Removes the arrows Ultra Librarian draws on the pins. Never ticked for you |
-| Merge similar pins | Several `VSS` pins (or `VSS_1`, `VSS_2`…) become one, named `VSS[4]` for four pins. Off by default, see below |
-| Rounded pads | Rectangular pads become rounded rectangles of the same size. Radius: 12.5 % of the short side, 0.25 mm at most (reached by pads 2 mm wide). Other shapes stay as they are |
-| Solder mask +0.05 mm | The opening is 0.05 mm larger than the pad on each side. A pad with a negative value, or more than 0.2 mm, keeps its own. A warning tells when less than 0.1 mm of solder mask is left between two pads |
-| Courtyard | Rectangle around the pads and the body. Margin: 0.25 mm, or 0.5 mm for a connector or a crystal, 1 mm for a BGA, 0.15 mm for a very small part |
-| Line widths | Silkscreen 0.12 mm, fabrication layer 0.10 mm, courtyard 0.05 mm |
-| Texts | Reference above the part, value under it, copy of the reference on the fabrication layer |
-| 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong |
+- **kimport**, the default: the [KiCad Library Convention](https://klc.kicad.org/), with
+  longer pins, less rounded pads and a solder mask expansion;
+- **KLC strict**: the values of the convention only.
 
-**Merge similar pins.** The pins are stacked at the place of the highest one, and their pad
-numbers are hidden with a text size of 0. Each pin keeps its number and its type, so one wire
-connects all the pads. Grounds and supplies are ticked for you. Other names (`OUT_1` and
-`OUT_2`, for example) may be two different signals: check the datasheet, then tick them. Pins
-marked as not connected are never merged. The place of the merged pins stays empty.
+**Settings…** opens the configuration of the active library over the page. **Duplicate** makes
+your own from the current one: its changes are saved and applied to the pending imports at
+once. Several libraries can follow the same configuration.
+
+![Settings of a configuration](images/kimport_settings.png)
+
+| Rule | What it does | kimport | KLC strict |
+| --- | --- | --- | --- |
+| Name and value | The symbol takes the manufacturer's part number as its name and value | | |
+| Fields | Keeps only the standard fields. An empty description or datasheet is filled in from the others. Option: keep the order references (manufacturer, part numbers) | not kept | not kept |
+| Reference prefix | `IC` becomes `U`, `P` becomes `J`… | | |
+| Pin length | Same length for every pin. The body stays in place | 5.08 mm (200 mils) | 2.54 mm, and 1.27 mm more for each character of the pin number after the second one |
+| Stack similar pins | Several `VSS` pins (or `VSS_1`, `VSS_2`…) become one, see below | | |
+| Text size and position | Reference and value above the body | 1.27 mm | 1.27 mm |
+| Body | One outline, background colour | 0.254 mm | 0.254 mm |
+| Arrows over the pins | Removes the arrows Ultra Librarian draws on the pins | | |
+| Rounded pads | Rectangular pads become rounded rectangles of the same size. Other shapes stay as they are | 12.5 % of the short side, 0.25 mm at most | 25 %, 0.25 mm at most |
+| Solder mask expansion | The opening is larger than the pad on each side. A pad with a negative value, or more than 0.2 mm, keeps its own. A warning tells when less than 0.1 mm of solder mask is left between two pads | 0.05 mm | value of the board |
+| Courtyard | Rectangle around the pads and the body. Margin: normal, connector or crystal, BGA, very small part | 0.25, 0.5, 1, 0.15 mm | same |
+| Line widths | Silkscreen, fabrication layer, courtyard | 0.12, 0.1, 0.05 mm | same |
+| Texts | Reference above the part, value under it, copy of the reference on the fabrication layer | 1 mm, 0.15 mm thick | same |
+| 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong | | |
+
+The position, width and height of the pads never change, nor does the pad each pin goes to: a
+fix that would do so is dropped.
+
+**Stack similar pins.** One pin stays, with all the pad numbers: `[A2,E3,E6]`. KiCad 10
+connects it to each of these pads. The others are removed. Grounds and supplies are ticked for
+you. Other names (`OUT_1` and `OUT_2`, for example) may be two different signals: check the
+datasheet, then tick them. Pins marked as not connected are never stacked. The place of the
+removed pins stays empty.
 
 A component already in the library is not changed, unless you import it again.
 
@@ -89,7 +102,7 @@ python -m kimport import LIB_TPS62130RGTR.zip
 | `relink [--all]` | Recompute the 3D paths, e.g. after moving the project |
 | `watch` | Watch the Downloads folder and import new archives |
 
-`import --standardize` applies the sure fixes of the Standardize step.
+`import --standardize` applies the sure fixes of the configuration of the library.
 `python -m kimport COMMAND --help` lists the options of a command. `import` and
 `watch` accept `--dry-run`.
 

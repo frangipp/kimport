@@ -19,6 +19,7 @@ from .files import atomic_write
 from .kicad_env import downloads_dir
 from .library import Library
 from .profile import LibraryProfile, clean_library_name
+from .standard import BUILT_IN, KIMPORT, Values, clean, free_name
 
 
 def config_path() -> Path:
@@ -43,6 +44,8 @@ class Config:
     kicad_cli: Optional[str] = None         # explicit path if not found automatically
     watch_dirs: List[str] = field(default_factory=lambda: [str(downloads_dir())])
     watch_pattern: str = "*.zip"
+    # Configurations of the Standardize step made by the user (see ``standard.py``).
+    standards: Dict[str, Values] = field(default_factory=dict)
     # What went wrong when the settings were read (to show to the user, not saved).
     problem: ClassVar[str] = ""
 
@@ -88,6 +91,19 @@ class Config:
         if not self.active or self.active == key:
             self.active = profile.name
 
+    # ----------------------------------------------------------- standardization
+    def standard_names(self) -> List[str]:
+        """Built-in configurations first."""
+        return [*BUILT_IN, *sorted(self.standards, key=str.lower)]
+
+    def standard_of(self, profile: LibraryProfile) -> str:
+        """The configuration a library follows (the default one if its own is gone)."""
+        return profile.standard if profile.standard in self.standard_names() else KIMPORT
+
+    def standard(self, profile: LibraryProfile) -> Values:
+        name = self.standard_of(profile)
+        return dict(BUILT_IN[name]) if name in BUILT_IN else clean(self.standards[name])
+
     # ----------------------------------------------------------- file
     @classmethod
     def from_dict(cls, data: Dict) -> "Config":
@@ -100,11 +116,24 @@ class Config:
         keys = {f.name for f in fields(LibraryProfile)}
         known["libraries"] = [LibraryProfile(**{k: v for k, v in p.items() if k in keys})
                               for p in known.get("libraries", []) if isinstance(p, dict)]
+        saved = known.get("standards")
+        known["standards"] = {str(k): clean(v) for k, v in saved.items() if k not in BUILT_IN
+                              } if isinstance(saved, dict) else {}
         cfg = cls(**known)
+        for p, old in zip(cfg.libraries, [p for p in data.get("libraries", [])
+                                          if isinstance(p, dict)]):
+            cfg._convert_rules(p, old.get("standardize"))
         cfg.active = clean_library_name(cfg.active)
         if cfg.libraries and cfg.profile(cfg.active) is None:
             cfg.active = cfg.libraries[0].name
         return cfg
+
+    def _convert_rules(self, profile: LibraryProfile, rules) -> None:
+        """Up to 0.8, each library had its own list of rules switched on or off."""
+        values = clean(rules)
+        if isinstance(rules, dict) and values != BUILT_IN[KIMPORT]:
+            profile.standard = free_name(profile.name, self.standard_names())
+            self.standards[profile.standard] = values
 
     @classmethod
     def load(cls, path: Optional[Path] = None) -> "Config":

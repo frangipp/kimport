@@ -1,20 +1,16 @@
-"""Makes the symbols and footprints of an import follow one standard: the KiCad Library
-Convention (https://klc.kicad.org).
+"""Makes the symbols and footprints of an import follow one standard: a configuration of
+``standard.py``, which says which rules are on and with which values.
 
-Each :class:`Rule` looks at one aspect. When something does not follow the standard, the
-rule makes a :class:`Fix`: what changes, and whether it is sure. Sure fixes are applied
-unless the user unticks them; the others wait to be ticked.
+Each rule looks at one aspect. When something does not follow the standard, the rule makes a
+:class:`Fix`: what changes, and whether it is sure. Sure fixes are applied unless the user
+unticks them; the others wait to be ticked.
 
 :func:`standardize` always starts again from the items as they were in the archive, so a fix
 can be undone at any time. Nothing is written to a library here.
 
-Pads and pins are never changed. This is checked after each fix, and a fix that breaks the
-rule is dropped. Three rules are allowed one change each, and are checked on the rest:
-
-* "Rounded pads" turns rectangles into rounded rectangles of the same size;
-* "Solder mask" sets the expansion of the solder mask;
-* "Merge similar pins", off by default, moves and renames pins. It keeps every pin, with its
-  number and its type, so every pad stays connected.
+Two things never change, whatever the rule: the position and the size of the pads, and which
+pad number belongs to which pin name. This is checked after each fix, and a fix that breaks it
+is dropped.
 
 :func:`compute` works on copies and :func:`commit` puts the result in the plan, so that the
 window can do the first one in the background.
@@ -34,72 +30,14 @@ from . import placement
 from .geometry import Box, fmt
 from .importer import FootprintItem, ImportPlan
 from .sexpr import Node, QStr, dumps, find, find_all, head
+from .standard import KEEP_REFERENCES, MERGE, Value, Values, clean
 from .step_model import StepError, read_solids
 
-KEEP_REFERENCES = "keep_references"     # option of the rule "fields"
-MERGE = "merge_pins"
-
-TEXT = 1.27                 # symbols: text size (S3.2)
-BODY_LINE = 0.254           # symbols: outline (S3.3)
-PIN_NAME_OFFSET = 0.508     # symbols: (S3.6)
-SILK_LINE, FAB_LINE, COURTYARD_LINE = 0.12, 0.1, 0.05    # footprints (F5.1, F5.2, F5.3)
-FP_TEXT, FP_TEXT_LINE = 1.0, 0.15
-PAD_RATIO, PAD_RADIUS = 0.125, 0.25    # corner: share of the short side, longest radius
-MASK = 0.05                 # solder mask expansion
+DOT = 0.5                   # footprints: smaller drawings are marks, left as they are
 MASK_USUAL = 0.2            # beyond this (or below 0), a pad has its own value for a reason
 MASK_WEB = 0.1              # thinner solder mask between two pads may not hold
-DOT = 0.5                   # footprints: smaller drawings are marks, left as they are
-
-
-@dataclass(frozen=True)
-class Rule:
-    id: str
-    kind: str                    # symbol | footprint | model
-    label: str
-    help: str
-    default: bool = True
-
-
-RULES = (
-    Rule("name", "symbol", "Name and value",
-         "The symbol takes the manufacturer's part number as its name and value"),
-    Rule("fields", "symbol", "Fields",
-         "Keep the standard fields only, hidden and at the origin; fill in an empty "
-         "description or datasheet from the other fields"),
-    Rule(KEEP_REFERENCES, "symbol", "Keep the order references",
-         "Keep the manufacturer, its part number and the distributor part numbers, under "
-         "uniform names. The convention does not allow them.", default=False),
-    Rule("prefix", "symbol", "Reference prefix", "U for a circuit, J for a connector…"),
-    Rule("text", "symbol", "Text size and position",
-         "Text of 1.27 mm, reference and value above the body"),
-    Rule("body", "symbol", "Body", "Outline of 0.254 mm, filled with the background colour"),
-    Rule("arrows", "symbol", "Arrows over the pins",
-         "Remove the small arrows some providers draw on the pins"),
-    Rule(MERGE, "symbol", "Merge similar pins",
-         "Several GND pins become one, named GND[5] for five pins. They are stacked at the "
-         "same place, and the pad numbers are hidden with a text size of 0. Every pad stays "
-         "connected.", default=False),
-    Rule("round_pads", "footprint", "Rounded pads",
-         "Rectangular pads get rounded corners: 12.5 % of the short side, 0.25 mm at most. "
-         "Their size and position stay the same."),
-    Rule("mask", "footprint", "Solder mask +0.05 mm",
-         "The opening in the solder mask is 0.05 mm larger than the pad, on each side"),
-    Rule("courtyard", "footprint", "Courtyard",
-         "Rectangle around the pads and the body, with the margin of the convention"),
-    Rule("lines", "footprint", "Line widths",
-         "0.12 mm on the silkscreen, 0.10 mm on the fabrication layer"),
-    Rule("fp_text", "footprint", "Texts",
-         "Reference above the part, value under it, and a copy of the reference on the "
-         "fabrication layer"),
-    Rule("model", "model", "3D model position",
-         "Lay the model on the board, its contacts on the pads"),
-)
-BY_ID = {r.id: r for r in RULES}
-
-
-def rule_on(options: Mapping[str, bool], rule: str) -> bool:
-    """Is a rule on, given the choices saved for a library?"""
-    return bool(options.get(rule, BY_ID[rule].default))
+GRID = 1.27                 # symbols: pins must end on it
+ROOM = 7.62                 # mm around a stacked pin, enough for a number on several lines
 
 
 @dataclass
@@ -128,7 +66,7 @@ class State:
     solids: Dict[int, object] = field(default_factory=dict)  # id(item) -> 3D shape, or why not
     verdicts: Dict[int, placement.Verdict] = field(default_factory=dict)
     revision: int = 0            # changes with the content of the items
-    options: Dict[str, bool] = field(default_factory=dict)   # rules in use
+    options: Values = field(default_factory=dict)            # configuration in use
 
 
 @dataclass
@@ -158,25 +96,22 @@ def _unsure(text: str, note: str) -> _Noted:
     return _noted(text, note, _Unsure)
 
 
-def standardize(plan: ImportPlan, options: Mapping[str, bool]) -> State:
+def standardize(plan: ImportPlan, options: Mapping[str, Value]) -> State:
     """Apply the rules to the items of ``plan``, from the state they had in the archive.
     The conflicts with the library must be checked again afterwards."""
     return commit(plan, compute(plan, options))
 
 
-def rules_in_use(options: Mapping[str, bool]) -> Dict[str, bool]:
-    return {r.id: rule_on(options, r.id) for r in RULES}
-
-
-def compute(plan: ImportPlan, options: Mapping[str, bool]) -> Outcome:
+def compute(plan: ImportPlan, options: Mapping[str, Value]) -> Outcome:
     """What the rules make of ``plan``. Its items are not changed."""
+    options = clean(options)
     known = plan.standard = plan.standard or State()
     for item in plan.items:
         if id(item) not in known.originals:
             known.originals[id(item)] = (item.name, item.node)
     # The copies of the choices and the lists are ours, what is slow to read is shared.
     state = State(known.originals, dict(known.choices), solids=known.solids,
-                  verdicts=known.verdicts, options=rules_in_use(options))
+                  verdicts=known.verdicts, options=options)
     out = Outcome(state, [], [])
     taken = {state.originals[id(s)][0] for s in plan.symbols}
     renamed: Dict[str, str] = {}
@@ -222,7 +157,7 @@ def original(plan: ImportPlan, item) -> Tuple[str, Node]:
 
 @dataclass
 class _Context:
-    options: Mapping[str, bool]
+    options: Values
     plan: ImportPlan
     taken: set = field(default_factory=set)
     connector: bool = False
@@ -234,7 +169,7 @@ RuleFunction = Callable[[Node, _Context], Optional[str]]
 def _run(state: State, options, kind: str, name: str, node: Node,
          functions: Mapping[str, RuleFunction], ctx: _Context) -> Node:
     for rule, function in functions.items():
-        if not rule_on(options, rule):
+        if not options[rule]:
             continue
         trial = copy.deepcopy(node)
         text = function(trial, ctx)
@@ -246,29 +181,21 @@ def _run(state: State, options, kind: str, name: str, node: Node,
         if not state.choices.get(fix.key, fix.sure):
             continue
         if _untouchable(trial, rule) != _untouchable(node, rule):
-            fix.note = "dropped: it would have changed a pad or a pin"
+            fix.note = "dropped: it would have changed a pad, or the pad of a pin"
             continue
         fix.applied, node = True, trial
     return node
 
 
-def _untouchable(node: Node, rule: str = "") -> List[str]:
-    """Everything a fix must leave as it is: pads (but for the one thing ``rule`` is there to
-    change), and pins without their text sizes."""
+def _untouchable(node: Node, rule: str) -> List[Tuple]:
+    """What a fix must leave as it is. Pads: number, position and size. Pins: which name each
+    pad number has (stacking takes the number off names like VSS_1)."""
     if head(node) == "symbol":
-        return sorted(f"{unit} {pin[1:3]} {_pin_text(pin, 'name')!r} {_pin_text(pin, 'number')!r} "
-                      + " ".join(dumps(c) for c in pin[3:] if isinstance(c, list)
-                                 and head(c) not in ("name", "number"))
-                      + " ".join(c for c in pin[3:] if not isinstance(c, list))
-                      for unit, pin in _pins(node))
-    if rule == "round_pads":
-        return [dumps([*p[:3], "rect" if p[3] == "roundrect" else p[3],
-                       *(c for c in p[4:] if head(c) != "roundrect_rratio")])
-                for p in find_all(node, "pad")]
-    if rule == "mask":
-        return [dumps([c for c in p if head(c) != "solder_mask_margin"])
-                for p in find_all(node, "pad")]
-    return [dumps(p) for p in find_all(node, "pad")]
+        return sorted((n, _base(_pin_text(pin, "name")) if rule == MERGE
+                       else _pin_text(pin, "name"))
+                      for _, pin in _pins(node) for n in _pad_numbers(pin))
+    return [(str(p[1]), dumps(find(p, "at") or []), dumps(find(p, "size") or []))
+            for p in find_all(node, "pad")]
 
 
 def _pin_text(pin: Node, what: str) -> str:
@@ -287,6 +214,11 @@ def _pins(sym: Node) -> List[Tuple[str, Node]]:
     return [(suffix, p) for suffix, u in _units(sym) for p in find_all(u, "pin")]
 
 
+def _direction(angle: float) -> Tuple[int, int]:
+    """From the connection point to the body."""
+    return {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}.get(round(angle) % 360, (1, 0))
+
+
 def _pin_ends(pin: Node) -> Optional[Tuple[Tuple[float, float], Tuple[float, float], float]]:
     """Connection point, end on the body, angle."""
     at, length = geo.numbers(find(pin, "at")), geo.numbers(find(pin, "length"))
@@ -294,7 +226,7 @@ def _pin_ends(pin: Node) -> Optional[Tuple[Tuple[float, float], Tuple[float, flo
         return None
     angle = at[2] if len(at) > 2 else 0.0
     size = length[0] if length else 0.0
-    dx, dy = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}.get(round(angle) % 360, (1, 0))
+    dx, dy = _direction(angle)
     return (at[0], at[1]), (at[0] + dx * size, at[1] + dy * size), angle
 
 
@@ -350,7 +282,7 @@ def _name(sym: Node, ctx: _Context) -> Optional[str]:
 
 
 def _fields(sym: Node, ctx: _Context) -> Optional[str]:
-    keep = rule_on(ctx.options, KEEP_REFERENCES)
+    keep = ctx.options[KEEP_REFERENCES]
     done = []
     version_8 = any(str(p[1]) == "Description" for p in find_all(sym, "property"))
     where = "Description" if version_8 or ki.lib_version_at_least(
@@ -450,44 +382,82 @@ def _over_a_pin(lines: List[Box], shape: Node) -> bool:
                and box.y2 <= line.y2 for line in lines)
 
 
+def _pin_length(sym: Node, ctx: _Context) -> Optional[str]:
+    """The end on the body stays where it is, the connection point moves."""
+    pins = [p for _, p in _pins(sym) if not _hidden(p) and _pin_ends(p)]
+    length = ctx.options["pin_length"]
+    if ctx.options["pin_length_auto"]:
+        longest = max((len(n) for p in pins for n in _pad_numbers(p)), default=0)
+        length = max(length, min(7.62, length + 1.27 * (longest - 2)))
+        if len(pins) <= 2:             # the convention lets simple parts have shorter pins
+            return None
+    before, off_grid = set(), 0
+    for p in pins:
+        outer, inner, angle = _pin_ends(p)
+        old = math.dist(outer, inner)
+        if abs(old - length) < 1e-4:
+            continue
+        before.add(round(old, 3))
+        dx, dy = _direction(angle)
+        new = inner[0] - dx * length, inner[1] - dy * length
+        off_grid += _on_grid(outer) and not _on_grid(new)
+        _set_at(p, *new, angle)
+        old_length = find(p, "length")
+        if old_length is None:
+            p.insert(4, ["length", fmt(length)])
+        else:
+            old_length[:] = ["length", fmt(length)]
+    if not before:
+        return None
+    text = (f"{fmt(length)} mm, {length / 0.0254:.0f} mils "
+            f"(was {', '.join(fmt(v) for v in sorted(before))})")
+    return _unsure(text, f"{off_grid} pin(s) would leave the 1.27 mm grid") if off_grid else text
+
+
+def _on_grid(point: Tuple[float, float]) -> bool:
+    return all(abs(v / GRID - round(v / GRID)) < 1e-3 for v in point)
+
+
 def _text(sym: Node, ctx: _Context) -> Optional[str]:
     if ki.symbol_extends(sym):
         return None                # drawn by its parent
+    size, gap = ctx.options["text_size"], ctx.options["pin_name_offset"]
     before = dumps(sym)
     for _, pin in _pins(sym):
         for what in ("name", "number"):
             n = find(pin, what)
             if n is not None:
-                _set_font(n, TEXT)
+                _set_font(n, size)
     offset = find(find(sym, "pin_names") or [], "offset")
-    if offset is not None and float(offset[1]) != PIN_NAME_OFFSET:
-        offset[1] = fmt(PIN_NAME_OFFSET)
+    if offset is not None and float(offset[1]) != gap:
+        offset[1] = fmt(gap)
     for p in find_all(sym, "property"):
-        _set_font(p, TEXT)
+        _set_font(p, size)
         if str(p[1]) in ("Reference", "Value"):
             _set_hidden(p, False)
     body = _symbol_body(sym)
     if body is not None:
         above = [e[0] for e in (_pin_ends(p) for _, p in _pins(sym))
                  if e and round(e[2]) % 360 == 270 and e[0][1] > body.y2]
-        x = max(p[0] for p in above) + TEXT if above else body.x1
-        for name, y in (("Reference", body.y2 + 3.81), ("Value", body.y2 + TEXT)):
+        x = max(p[0] for p in above) + size if above else body.x1
+        for name, y in (("Reference", body.y2 + 3 * size), ("Value", body.y2 + size)):
             for p in find_all(sym, "property"):
                 if str(p[1]) == name:
                     _set_at(p, x, y)
                     _justify(p, "left")
-    return "text of 1.27 mm, reference and value above the body" if dumps(sym) != before else None
+    return (f"text of {fmt(size)} mm, reference and value above the body"
+            if dumps(sym) != before else None)
 
 
 def _body(sym: Node, ctx: _Context) -> Optional[str]:
-    done = []
+    done, line = [], ctx.options["body_line"]
     pins = len(_pins(sym))
     for _, unit in _units(sym):
         if _close_rectangle(unit):
             done.append("four lines replaced by a rectangle")
         rects = [n for n in find_all(unit, "rectangle")]
         for r in rects:
-            changed = _set_width(r, BODY_LINE)
+            changed = _set_width(r, line)
             box = geo.shapes_box([r])
             if pins > 2 and box and min(box.width, box.height) > 2.54:
                 fill = find(r, "fill")
@@ -498,7 +468,7 @@ def _body(sym: Node, ctx: _Context) -> Optional[str]:
                     fill[:] = ["fill", ["type", "background"]]
                     changed = True
             if changed:
-                done.append("outline of 0.254 mm, background colour")
+                done.append(f"outline of {fmt(line)} mm, background colour")
     return ", ".join(dict.fromkeys(done))
 
 
@@ -534,13 +504,12 @@ def _arrows(sym: Node, ctx: _Context) -> Optional[str]:
         marks = {id(n) for n in find_all(unit, "polyline") if _over_a_pin(lines, n)}
         unit[:] = [n for n in unit if id(n) not in marks]
         count += len(marks)
-    return _unsure(f"{count} small lines removed",
-                   "they may show the direction of the pins") if count else None
+    return f"{count} small lines removed" if count else None
 
 
 SYMBOL_RULES: Dict[str, RuleFunction] = {
     "name": _name, "fields": _fields, "prefix": _prefix, "body": _body, "arrows": _arrows,
-    "text": _text}
+    "pins": _pin_length, "text": _text}
 
 
 # ---------------------------------------------------------------- merging pins
@@ -551,10 +520,9 @@ _SUPPLY = re.compile(r"[ADPL]?V(DD|CC|IN|BAT|BUS|SYS|S|PP)[A-Z]?|[AP]VIN", re.I)
 
 
 def _merge_pins(state: State, options, name: str, sym: Node) -> Node:
-    """Stack the pins that carry the same signal: one fix per signal. The first pin takes
-    the name ``GND[5]``. The others lie under it with texts of size 0 rather than hidden:
-    KiCad connects a hidden power pin to the net of its name, without a wire."""
-    if not rule_on(options, MERGE):
+    """One pin for all those that carry the same signal, with their numbers in brackets,
+    ``[A2,E3,E6]``: KiCad 10 connects it to every pad. One fix per signal."""
+    if not options[MERGE]:
         return sym
     keys = []
     for suffix, pin in _pins(sym):
@@ -568,30 +536,52 @@ def _merge_pins(state: State, options, name: str, sym: Node) -> Node:
             continue
         signal = key[1]
         names = list(dict.fromkeys(_pin_text(p, "name") for p in pins))
-        fix = Fix(MERGE, "symbol", name, f"{', '.join(names)} (pads "
-                  f"{', '.join(_pin_text(p, 'number') for p in pins)}) → {signal}[{len(pins)}]",
+        numbers = _stack(trial, pins, signal)
+        fix = Fix(MERGE, "symbol", name, f"{', '.join(names)} → {signal} {numbers}",
                   *_same_signal(signal, len(names) > 1), part=signal)
         state.fixes.append(fix)
         if not state.choices.get(fix.key, fix.sure):
             continue
-        _stack(trial, pins, f"{signal}[{len(pins)}]")
-        if _connections(trial) != _connections(sym):
-            fix.note = "dropped: it would have lost a pin"
+        if _untouchable(trial, MERGE) != _untouchable(sym, MERGE):
+            fix.note = "dropped: it would have changed the pad of a pin"
             continue
         fix.applied, sym = True, trial
     return sym
 
 
-def _signal(suffix: str, pin: Node) -> Optional[Tuple[str, str, str]]:
-    """Pins with the same result may be merged: unit, name without the number some providers
-    add (VSS_1, VSS_2), shape."""
-    name = _pin_text(pin, "name")
-    base = re.sub(r"_\d+$", "", name) or name
-    if _hidden(pin) or _pin_ends(pin) is None or base in ("", "~") or _NOT_CONNECTED.match(base):
+def _signal(suffix: str, pin: Node) -> Optional[Tuple[str, str]]:
+    """Pins with the same result may be stacked: unit, and name without its number."""
+    base = _base(_pin_text(pin, "name"))
+    if (_pin_ends(pin) is None or base in ("", "~") or _NOT_CONNECTED.match(base)
+            or str(pin[1]) == "no_connect" or not _pad_numbers(pin)):
         return None
-    if str(pin[1]) == "no_connect":
-        return None
-    return suffix, base, str(pin[2])
+    return suffix, base
+
+
+def _base(name: str) -> str:
+    """Name without the number some providers add: VSS_1, VSS_2."""
+    return re.sub(r"_\d+$", "", name) or name
+
+
+def _pad_numbers(pin: Node) -> List[str]:
+    """The pads of a pin: several if it is stacked already, ``[1,3-5]``."""
+    text = _pin_text(pin, "number")
+    if not (text.startswith("[") and text.endswith("]")):
+        return [text] if text else []
+    out: List[str] = []
+    for part in text[1:-1].split(","):
+        ends = re.fullmatch(r"\s*([A-Za-z]*)(\d+)\s*-\s*([A-Za-z]*)(\d+)\s*", part)
+        if ends and ends.group(1) == ends.group(3) and int(ends.group(2)) <= int(ends.group(4)):
+            out += [f"{ends.group(1)}{n}" for n in range(int(ends.group(2)),
+                                                         int(ends.group(4)) + 1)]
+        elif part.strip():
+            out.append(part.strip())
+    return out
+
+
+def _natural(text: str) -> List:
+    """Sort key: A2 before A10."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", text)]
 
 
 def _same_signal(name: str, numbered: bool) -> Tuple[bool, bool, str]:
@@ -603,28 +593,35 @@ def _same_signal(name: str, numbered: bool) -> Tuple[bool, bool, str]:
         "check in the datasheet that these pads are the same signal"
 
 
-def _stack(sym: Node, pins: List[Node], name: str) -> None:
-    """Put ``pins`` at the place of the highest one, which shows the name for all."""
-    pins = sorted(pins, key=lambda p: (-_pin_ends(p)[0][1], _pin_ends(p)[0][0]))
-    first = pins[0]
-    lines = _pin_lines(pins[1:])
-    for _, unit in _units(sym):         # the arrows of the pins that move
-        unit[:] = [n for n in unit if head(n) != "polyline" or not _over_a_pin(lines, n)]
-    for p in pins:
-        for what in ("at", "length"):
-            new, old = find(first, what), find(p, what)
-            if p is not first and new is not None and old is not None:
-                old[:] = copy.deepcopy(new)
-        _set_font(find(p, "number"), 0)
-        if p is first:
-            find(p, "name")[1] = QStr(name)
-        else:
-            _set_font(find(p, "name"), 0)
+def _stack(sym: Node, pins: List[Node], name: str) -> str:
+    """Keep one of ``pins`` for all of them; returns its new number. KiCad writes a long number
+    on several lines, over the pins nearby: the pin with the most room stays, then the highest."""
+    shown = [p for p in pins if not _hidden(p)] or pins
+    members = {id(p) for p in pins}
+    units = [find_all(unit, "pin") for _, unit in _units(sym)]
+    ends = [_pin_ends(p) for unit in units if any(id(p) in members for p in unit)
+            for p in unit if id(p) not in members and not _hidden(p) and _pin_ends(p)]
 
+    def rank(pin: Node):
+        outer, _, angle = _pin_ends(pin)
+        room = min((math.dist(outer, e[0]) for e in ends if e[2] == angle), default=ROOM)
+        return -round(min(room, ROOM), 3), -outer[1], outer[0]
 
-def _connections(sym: Node) -> List[Tuple[str, ...]]:
-    """What merging must keep: every pin, with its unit, number, type and shape."""
-    return sorted((unit, _pin_text(p, "number"), str(p[1]), str(p[2])) for unit, p in _pins(sym))
+    first = min(shown, key=rank)
+    others = {id(p) for p in pins if p is not first}
+    kept = _pin_ends(first)
+    lines = _pin_lines(p for p in pins if id(p) in others and _pin_ends(p) != kept)
+    for _, unit in _units(sym):         # the pins that go, and their arrows
+        unit[:] = [n for n in unit if id(n) not in others
+                   and (head(n) != "polyline" or not _over_a_pin(lines, n))]
+    # The type that says most: some providers write "passive" everywhere.
+    kinds = [str(p[1]) for p in pins]
+    first[1] = min(kinds, key=lambda k: {"power_in": 0, "power_out": 1, "passive": 3,
+                                         "unspecified": 4}.get(k, 2))
+    numbers = sorted({n for p in pins for n in _pad_numbers(p)}, key=_natural)
+    find(first, "name")[1] = QStr(name)
+    find(first, "number")[1] = QStr(f"[{','.join(numbers)}]")
+    return f"[{', '.join(numbers)}]"
 
 
 # ===================================================================== footprints
@@ -640,16 +637,18 @@ def _margin(fp: Node, ctx: _Context, body: Optional[Box]) -> float:
     """Courtyard margin (F5.3)."""
     name = ki.footprint_name(fp).lower()
     if "bga" in name or "wlcsp" in name:
-        return 1.0
+        return ctx.options["courtyard_bga"]
     if ctx.connector or re.search(r"crystal|xtal|capae|cp_elec", name):
-        return 0.5
+        return ctx.options["courtyard_connector"]
     if body is not None and max(body.width, body.height) < 1.5:
-        return 0.15
-    return 0.25
+        return ctx.options["courtyard_small"]
+    return ctx.options["courtyard_margin"]
 
 
 def _round_pads(fp: Node, ctx: _Context) -> Optional[str]:
-    count = 0
+    count, ratio, radius = 0, ctx.options["pad_ratio"] / 100, ctx.options["pad_radius"]
+    if not ratio or not radius:
+        return None
     for p in find_all(fp, "pad"):
         size = geo.numbers(find(p, "size"))
         if len(p) < 5 or p[3] != "rect" or not size or min(size) <= 0:
@@ -657,15 +656,18 @@ def _round_pads(fp: Node, ctx: _Context) -> Optional[str]:
         p[3] = "roundrect"
         p[:] = [c for c in p if head(c) != "roundrect_rratio"]
         place = next((i for i, c in enumerate(p) if head(c) == "layers"), len(p) - 1)
-        p.insert(place + 1, ["roundrect_rratio", fmt(min(PAD_RATIO, PAD_RADIUS / min(size)))])
+        p.insert(place + 1, ["roundrect_rratio", fmt(min(ratio, radius / min(size)))])
         count += 1
-    return (f"{count} rectangular pad{'s' if count > 1 else ''}, radius of 12.5 % of the short "
-            f"side ({fmt(PAD_RADIUS)} mm at most)") if count else None
+    return (f"{count} rectangular pad{'s' if count > 1 else ''}, radius of {fmt(100 * ratio)} % "
+            f"of the short side ({fmt(radius)} mm at most)") if count else None
 
 
 def _mask(fp: Node, ctx: _Context) -> Optional[str]:
-    """One value for the footprint, that the pads follow. A pad defined by the mask (negative
-    value) or with a wide opening (a fiducial) keeps its own."""
+    """One value for the footprint, that the pads follow (0: the one of the board).
+    A pad defined by the mask (negative value) or with a wide opening (a fiducial) keeps its
+    own."""
+    margin = ctx.options["mask_margin"]
+
     def value(node: Node) -> Optional[float]:
         n = geo.numbers(find(node, "solder_mask_margin"))
         return n[0] if n else None
@@ -674,21 +676,23 @@ def _mask(fp: Node, ctx: _Context) -> Optional[str]:
     special = [p for p in pads if value(p) is not None and not 0 <= value(p) <= MASK_USUAL]
     usual = [p for p in pads if not any(p is s for s in special)]
     old = {value(fp) if value(p) is None else value(p) for p in usual}
-    if not usual or old == {MASK}:
+    if not usual or old <= ({margin} if margin else {None, 0.0}):
         return None
     for p in usual:
         p[:] = [c for c in p if head(c) != "solder_mask_margin"]
     fp[:] = [c for c in fp if head(c) != "solder_mask_margin"]
     place = next((i for i, n in enumerate(fp) if (head(n) or "").startswith("fp_") or head(n) in (
         "attr", "pad", "model", "zone", "group", "embedded_fonts")), len(fp))
-    fp.insert(place, ["solder_mask_margin", fmt(MASK)])
+    if margin:
+        fp.insert(place, ["solder_mask_margin", fmt(margin)])
     was = ", ".join(fmt(v) for v in sorted(v for v in old if v is not None))
-    text = f"{fmt(MASK)} mm around the pads" + (f" (was {was})" if was else "")
+    text = (f"{fmt(margin)} mm around the pads" if margin else "value of the board") + (
+        f" (was {was})" if was else "")
     notes = []
     if special:
         notes.append(f"{len(special)} pad(s) keep their own value")
-    web = _smallest_gap(geo.pads(fp)) - 2 * MASK
-    if web < MASK_WEB - 0.005:
+    web = _smallest_gap(geo.pads(fp)) - 2 * margin
+    if margin and web < MASK_WEB - 0.005:
         notes.append(f"{max(web, 0):.2f} mm of solder mask between the closest pads: check what "
                      f"your board manufacturer accepts")
     return _noted(text, "; ".join(notes)) if notes else text
@@ -723,7 +727,7 @@ def _courtyard(fp: Node, ctx: _Context) -> Optional[str]:
     gone = {id(n) for n in old}
     fp[:] = [n for n in fp if id(n) not in gone]
     _add_shape(fp, ["fp_rect", ["start", fmt(box.x1), fmt(box.y1)],
-                    ["end", fmt(box.x2), fmt(box.y2)], *_line(fp, COURTYARD_LINE),
+                    ["end", fmt(box.x2), fmt(box.y2)], *_line(fp, ctx.options["courtyard_line"]),
                     ["fill", "no" if _new_format(fp) else "none"], ["layer", QStr("F.CrtYd")]])
     text = (f"{'redrawn' if old else 'added'}, {fmt(box.width)} × {fmt(box.height)} mm "
             f"(margin {fmt(margin)} mm)")
@@ -736,9 +740,9 @@ def _courtyard(fp: Node, ctx: _Context) -> Optional[str]:
 
 def _lines(fp: Node, ctx: _Context) -> Optional[str]:
     done = []
-    for layer, label, width in (("F.SilkS", "silkscreen", SILK_LINE),
-                                ("F.Fab", "fabrication", FAB_LINE),
-                                ("F.CrtYd", "courtyard", COURTYARD_LINE)):
+    for layer, label, width in (("F.SilkS", "silkscreen", ctx.options["silk_line"]),
+                                ("F.Fab", "fabrication", ctx.options["fab_line"]),
+                                ("F.CrtYd", "courtyard", ctx.options["courtyard_line"])):
         n = 0
         for shape in geo.shapes(fp, layer):
             box = geo.shapes_box([shape])
@@ -756,6 +760,7 @@ def _filled(shape: Node) -> bool:
 
 
 def _fp_text(fp: Node, ctx: _Context) -> Optional[str]:
+    height, thickness = ctx.options["fp_text_size"], ctx.options["fp_text_line"]
     before = dumps(fp)
     pads, body = geo.pads_box(fp), geo.shapes_box(geo.shapes(fp, "F.Fab"))
     whole = geo.union(pads, body, geo.shapes_box(geo.shapes(fp, "F.CrtYd")))
@@ -763,18 +768,18 @@ def _fp_text(fp: Node, ctx: _Context) -> Optional[str]:
         return None
     x = round(whole.center[0], 2)
     for kind, y, layer, value in (
-            ("reference", whole.y1 - FP_TEXT, "F.SilkS", "REF**"),
-            ("value", whole.y2 + FP_TEXT, "F.Fab", ki.footprint_name(fp))):
+            ("reference", whole.y1 - height, "F.SilkS", "REF**"),
+            ("value", whole.y2 + height, "F.Fab", ki.footprint_name(fp))):
         t = _footprint_text(fp, kind)
         if t is None:
             t = ["fp_text", kind, QStr(value), ["at", "0", "0"], ["layer", QStr(layer)],
                  ["effects"]]
             _add_shape(fp, t)
-        _write_text(t, value, x, round(y, 2), 0, layer, FP_TEXT)
+        _write_text(t, value, x, round(y, 2), 0, layer, height, thickness)
     inside = body or pads
     if inside is not None:
         long_side, turned = max(inside.width, inside.height), inside.height > inside.width * 1.2
-        size = round(min(FP_TEXT, max(0.5, long_side / 4)), 2)
+        size = round(min(height, max(0.5, long_side / 4)), 2)
         copies = [t for t in find_all(fp, "fp_text") if str(t[1]) == "user"
                   and str(t[2]) in ("%R", "${REFERENCE}") and geo.layer_of(t) == "F.Fab"]
         if not copies:
@@ -783,7 +788,7 @@ def _fp_text(fp: Node, ctx: _Context) -> Optional[str]:
             _add_shape(fp, copies[0])
         cx, cy = inside.center
         _write_text(copies[0], "${REFERENCE}", round(cx, 2), round(cy, 2), 90 if turned else 0,
-                    "F.Fab", size)
+                    "F.Fab", size, thickness * size / height)
     return ("reference above, value under the part, reference copied on the fabrication layer"
             if dumps(fp) != before else None)
 
@@ -829,7 +834,7 @@ def model_placement(fp: Node) -> Optional[placement.Placement]:
 
 def _place_model(plan: ImportPlan, state: State, options, item: FootprintItem, name: str,
                  fp: Node) -> Node:
-    if item.model is None or not rule_on(options, "model"):
+    if item.model is None or not options["model"]:
         return fp
     solids = model_shape(plan, item)
     if solids is None:
@@ -957,7 +962,7 @@ def _footprint_text(fp: Node, kind: str) -> Optional[Node]:
 
 
 def _write_text(node: Node, value: str, x: float, y: float, angle: float, layer: str,
-                size: float) -> None:
+                size: float, thickness: float) -> None:
     node[2] = QStr(value)
     _set_at(node, x, y, angle)
     old = find(node, "layer")
@@ -965,7 +970,7 @@ def _write_text(node: Node, value: str, x: float, y: float, angle: float, layer:
         node.insert(4, ["layer", QStr(layer)])
     else:
         old[:] = ["layer", QStr(layer)]
-    _set_font(node, size, round(size * FP_TEXT_LINE, 3))
+    _set_font(node, size, round(thickness, 3))
     _justify(node)
     _set_hidden(node, False)
 

@@ -1,6 +1,7 @@
 """The real window, never shown on screen: from an empty configuration to an applied import."""
 
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -25,13 +26,12 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setenv("KIMPORT_CONFIG", str(tmp_path / "config.json"))
     monkeypatch.delenv("KICAD_API_SOCKET", raising=False)
     monkeypatch.setattr(Session, "kicad_cli", lambda self: KicadCli(None))
-    shown = []
-    monkeypatch.setattr(wx, "MessageBox", lambda text, *a, **k: shown.append(text))
+    for box in ("MessageBox", "MessageDialog"):      # none is expected
+        monkeypatch.delattr(wx, box)
     (tmp_path / "project").mkdir()
     (tmp_path / "project" / "p.kicad_pro").write_text("{}")
     app = wx.GetApp() or wx.App(False)
     frame = mw.MainFrame()
-    frame.messages = shown
     yield frame
     frame.Close(force=True)
     app.ProcessPendingEvents()
@@ -45,16 +45,43 @@ def _wait(frame):
     assert not frame.busy
 
 
+def _click(button):
+    assert button.IsEnabled()
+    button.Command(wx.CommandEvent(wx.wxEVT_BUTTON, button.GetId()))
+    wx.GetApp().ProcessPendingEvents()
+
+
+def _answer(frame, label):
+    """Click a button of the banner."""
+    assert frame.banner.IsShown()
+    _click(next(b for b in frame.banner.buttons if b.GetLabel() == label))
+
+
+def _configure(frame, tmp_path, *names):
+    page = frame.libraries_page
+    page.project.SetPath(str(tmp_path / "project"))
+    page.root.SetPath(str(tmp_path / "libs"))
+    page.fields["name"].SetValue(names[0])
+    for name in names[1:]:
+        page.on_new(None)
+        page.fields["name"].SetValue(name)
+    assert page.save()
+
+
 def test_first_start_to_applied_import(window, tmp_path):
     page = window.libraries_page
     assert window.page == mw.LIBRARIES
     window.go(mw.REVIEW)                                  # refused: nothing configured
-    assert window.page == mw.LIBRARIES and "Configure a library" in window.messages[-1]
+    assert window.page == mw.LIBRARIES and "Configure a library" in window.banner.text
+    assert not page.next_btn.IsEnabled()
 
     page.project.SetPath(str(tmp_path / "project"))
     page.root.SetPath(str(tmp_path / "libs"))
     page.fields["name"].SetValue("My Lib")
-    assert page.dirty and page.save() and not page.dirty
+    assert page.dirty and page.save_btn.IsEnabled() and not window.restart.IsShown()
+    assert page.save() and not page.dirty
+    assert window.restart.IsShown() and "Restart KiCad" in window.restart.text
+    assert page.next_btn.IsEnabled() and not page.save_btn.IsEnabled()
     assert Config.load().names() == ["My_Lib"]
     assert window.lib_choice.GetStringSelection() == "My_Lib"
 
@@ -65,6 +92,7 @@ def test_first_start_to_applied_import(window, tmp_path):
     assert row.status == catalog.PENDING and window.import_page.selected() == [row]
     assert window.steps.badges[mw.IMPORT] == "1"
 
+    assert window.import_page.import_btn.IsEnabled()
     window.import_page.on_import(None)
     assert window.page == mw.STANDARDIZE and window.steps.badges[mw.STANDARDIZE] == "1"
     assert window.standardize_page.list.GetItemText(0, 1) == "preparing…"
@@ -108,9 +136,139 @@ def test_saving_keeps_the_library_chosen_in_the_band(window, tmp_path):
     assert page.save()
     window.lib_choice.SetStringSelection("One")
     window.on_switch_library(None)
-    window.set_rule("arrows", False)                      # a choice made on another page
+    window.copy_standard()                                # a choice made on another page
+    window.set_value("arrows", False)
     page.favorite.SetValue(False)                         # any change
     page.on_field()
     assert page.save()
     assert Config.load().active == "One"
-    assert Config.load().profile("One").standardize == {"arrows": False}
+    assert not Config.load().standard(Config.load().profile("One"))["arrows"]
+
+
+def test_questions_of_the_libraries_page_are_asked_in_the_window(window, tmp_path):
+    _configure(window, tmp_path, "One", "Two")
+    page = window.libraries_page
+    page.on_field()
+    page.fields["name"].SetValue("Three")                 # leave with unsaved changes
+    window.go(mw.IMPORT)
+    assert window.page == mw.LIBRARIES
+    _answer(window, "Stay here")
+    assert window.page == mw.LIBRARIES and page.dirty and not window.banner.IsShown()
+    window.go(mw.IMPORT)
+    page.fields["name"].SetValue("Four")                  # the question is out of date
+    assert not window.banner.IsShown()
+    window.go(mw.IMPORT)
+    _answer(window, "Discard them")
+    assert window.page == mw.IMPORT and Config.load().names() == ["One", "Two"]
+
+    window.go(mw.LIBRARIES)
+    page.fields["symbols"].SetValue("sym/{name}.kicad_sym")
+    window.go(mw.IMPORT)
+    _answer(window, "Save and continue")                  # a second question: its files
+    assert window.page == mw.LIBRARIES and "Move the existing files" in window.banner.text
+    _answer(window, "Move the files")
+    assert window.page == mw.IMPORT
+    name = Config.load().names()[page.cur]
+    assert (tmp_path / "libs" / "sym" / f"{name}.kicad_sym").exists()
+
+    window.go(mw.LIBRARIES)
+    _click(page.delete_btn)
+    _answer(window, "Cancel")
+    assert not page.dirty
+    _click(page.delete_btn)
+    _answer(window, "Delete the files too")
+    assert (tmp_path / "libs" / "sym" / f"{name}.kicad_sym").exists()    # not before Save
+    assert not page.delete_btn.IsEnabled()                # one library is needed
+    _click(page.save_btn)
+    assert not (tmp_path / "libs" / "sym" / f"{name}.kicad_sym").exists()
+
+
+def test_buttons_follow_what_can_be_done(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    page = window.libraries_page
+    assert not page.layout_btn.IsEnabled()
+    page.fields["models"].SetValue("3d")
+    assert page.layout_btn.IsEnabled() and page.save_btn.IsEnabled()
+    hold = threading.Event()
+    window.worker.submit(hold.wait, lambda ok, res: None)
+    assert not page.save_btn.IsEnabled()                  # a task is running
+    hold.set()
+    _wait(window)
+    assert page.save_btn.IsEnabled()                      # it has ended, nothing was clicked
+    _click(page.layout_btn)
+    assert not page.save_btn.IsEnabled() and not page.layout_btn.IsEnabled()
+
+    window.go(mw.IMPORT)
+    buttons = window.import_page.import_btn, window.import_page.forget_btn
+    assert not any(b.IsEnabled() for b in buttons)
+    window.add_archives([fx.generic(tmp_path)])
+    _wait(window)
+    assert all(b.IsEnabled() for b in buttons)
+    window.import_page.on_import(None)
+    _wait(window)
+    window.go(mw.IMPORT)
+    window.import_page.list.Select(0)
+    window.import_page.update_buttons()
+    assert not buttons[0].IsEnabled()                     # it already waits in the review
+
+    window.go(mw.REVIEW)
+    hold.clear()
+    window.worker.submit(hold.wait, lambda ok, res: None)
+    assert not window.review_page.apply_btn.IsEnabled()
+    hold.set()
+    _wait(window)
+    assert window.review_page.apply_btn.IsEnabled()
+
+
+def test_native_dark_mode_draws_the_disabled_buttons_itself(window, tmp_path):
+    """A colour given once to a button would hide whether it is greyed out."""
+    frame = mw.MainFrame(native_dark=True)
+    try:
+        _configure(frame, tmp_path, "One")
+        frame.ask("?", [("Yes", None)])
+        for page in range(4):
+            frame.go(page)
+        frame.standardize_page.open_settings()
+        todo, seen = [frame], 0
+        while todo:
+            win = todo.pop()
+            todo += win.GetChildren()
+            if isinstance(win, (wx.Button, wx.CheckBox)):
+                seen += 1
+                assert not win.UseForegroundColour(), win.GetLabel()
+        assert seen > 30
+    finally:
+        frame.Close(force=True)
+
+
+def test_settings_of_the_standard(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.add_archives([fx.generic(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    page = window.standardize_page
+    _click(page.settings_btn)
+    panel = page.settings
+    assert page.cover.IsShown() and not page.main.IsShown()
+    assert not panel.boxes["lines"].IsEnabled() and not panel.delete.IsEnabled()   # built in
+    _click(panel.copy)
+    assert panel.boxes["lines"].IsEnabled() and panel.fields["silk_line"].IsEnabled()
+    panel.fields["silk_line"].SetValue("abc")
+    assert "a number from" in panel.hint.GetLabel()
+    panel.fields["silk_line"].SetValue("0,2")
+    panel.name.SetValue("Mine")
+    page.close_settings()                                 # keeps what was typed
+    _wait(window)
+    cfg = Config.load()
+    assert cfg.profile("One").standard == "Mine"
+    assert cfg.standards["Mine"]["silk_line"] == 0.2
+    assert page.main.IsShown() and "Mine" in page.standard.GetLabel()
+    (staged,) = page.staged
+    assert staged.plan.standard.options["silk_line"] == 0.2
+
+    page.open_settings()
+    window.set_value("lines", False)
+    assert not panel.fields["silk_line"].IsEnabled()
+    window.go(mw.REVIEW)                                  # leaving the page closes them
+    assert not page.cover.IsShown()

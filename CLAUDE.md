@@ -13,12 +13,14 @@ the user's libraries. Core in `kimport/`, window in `plugin/`. Overview:
 - No import logic in the window or the command line: both go through
   `review.apply_changes`.
 - Pages of the window read `Session` and call the window; they never touch each other.
-- Never change pads or pins. Only exceptions, all asked for by the user: "Rounded pads" (shape),
-  "Solder mask" (expansion), "Merge similar pins" (keeps every pin, its number and its type). Only `standardize.py` changes drawings and texts. Keep unknown
-  elements of KiCad files.
+- Never change the position, width or height of a pad, nor which pad number a pin name goes
+  with (stacking pins, `[A2,E3,E6]`, is the only exception). The rest of a component may
+  change, in `standardize.py` only. Keep unknown elements of KiCad files.
 - Nothing is written to a library before "Apply". Back up before changing a file, write
   with `files.atomic_write`.
 - Nothing slow in the UI thread, not even in the function that receives a result.
+- A button is greyed out exactly when it can do nothing: change it with `theme.set_enabled`,
+  in the `update_buttons` of its page.
 - Every bug fix comes with a test. Code, comments, texts and docs are in simple English.
 
 ## Commands
@@ -47,6 +49,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Libraries page, moving or deleting a library | `plugin/libraries_page.py`, `kimport/settings.py`, `library.py`, `profile.py` | `test_settings.py` |
 | Settings file | `kimport/config.py` | `test_config.py` |
 | Library tables, favourites | `kimport/kicad_tables.py`, `library.py` | `test_kimport.py` |
+| Standardize: configurations, values of the rules | `kimport/standard.py`, `config.py`, `session.py`, `plugin/standard_panel.py` | `test_standardize.py`, `test_session.py`, `test_window.py` |
 | Standardize: rules | `kimport/standardize.py`, `geometry.py`, `kicad_items.py` | `test_standardize.py` |
 | Standardize: 3D model position | `kimport/placement.py`, `step_model.py` | `test_standardize.py` |
 | Standardize page | `plugin/standardize_page.py`, `kimport/session.py` | `test_session.py`, `test_window.py` |

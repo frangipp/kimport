@@ -15,6 +15,7 @@ from kimport import catalog, cli, review  # noqa: E402
 from kimport.config import Config  # noqa: E402
 from kimport.importer import Importer, import_archive  # noqa: E402
 from kimport.profile import LibraryProfile  # noqa: E402
+from kimport.standard import BUILT_IN, KIMPORT  # noqa: E402
 
 
 @pytest.fixture
@@ -117,3 +118,14 @@ def test_command_line_import_copy_remove(tmp_path, monkeypatch, capsys):
     assert cli.main(["remove", "MYPART_1"]) == 0
     assert "symbol A:MYPART_1" in capsys.readouterr().out
     assert libs["A"].symbol_names() == ["MYPART"]
+
+
+def test_rules_of_a_library_become_a_configuration():
+    """Up to 0.8, each library had its own list of rules."""
+    cfg = Config.from_dict({"libraries": [
+        {"name": "A", "root": "x", "standardize": {"arrows": False}},
+        {"name": "B", "root": "y", "standardize": {"merge_pins": True}}, {"name": "C", "root": "z"}]})
+    assert [p.standard for p in cfg.libraries] == ["A", KIMPORT, KIMPORT]
+    assert cfg.standard(cfg.profile("A")) == {**BUILT_IN[KIMPORT], "arrows": False}
+    cfg.libraries[1].standard = "gone"
+    assert cfg.standard(cfg.libraries[1]) == BUILT_IN[KIMPORT]

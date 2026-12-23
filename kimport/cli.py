@@ -31,6 +31,7 @@ from .kicad_env import find_kicad_cli
 from .kicadcli import KicadCli
 from .kicad_tables import SCOPES
 from .profile import DEFAULT_LAYOUT, LibraryProfile, clean_library_name, display_path
+from .standard import BY_ID, Values
 
 
 def _need(cfg: Config) -> None:
@@ -143,19 +144,19 @@ def _apply(imp: Importer, plan: ImportPlan, policy: str) -> bool:
 
 
 def _import_one(imp: Importer, archive: Path, policy: str, dry_run: bool,
-                standard: bool = False) -> bool:
+                standard: Optional[Values] = None) -> bool:
     try:
         plan = imp.analyze(archive)
     except (ArchiveError, OSError) as e:
         print(f"{archive.name}: {e}", file=sys.stderr)
         return False
     try:
-        if standard:
-            state = standardize.standardize(plan, imp.lib.profile.standardize)
+        if standard is not None:
+            state = standardize.standardize(plan, standard)
             imp.check_conflicts(plan)
             for f in state.fixes:
                 print(f"  {'[x]' if f.applied else '[ ]'} {f.item}: "
-                      f"{standardize.BY_ID[f.rule].label}: {f.text}"
+                      f"{BY_ID[f.rule].label}: {f.text}"
                       + (f" ({f.note})" if f.note else ""))
             for note in state.notes:
                 print(f"  {note}")
@@ -173,7 +174,7 @@ def _import_one(imp: Importer, archive: Path, policy: str, dry_run: bool,
 def cmd_import(args, cfg: Config) -> int:
     imp = _importer(cfg, args.lib)
     ok = all([_import_one(imp, Path(a), args.policy or cfg.policy, args.dry_run,
-                          args.standardize)
+                          cfg.standard(imp.lib.profile) if args.standardize else None)
               for a in args.archives])
     return 0 if ok else 1
 

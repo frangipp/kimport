@@ -4,7 +4,8 @@ layout) and the KiCad integration of each library.
 The page edits a copy of the settings (``kimport.settings.SettingsEdit``): nothing is
 written before "Save". The window asks what to do with unsaved changes (``dirty``) when
 the page is left. It is called back once the settings are written
-(``on_settings_saved``).
+(``on_settings_saved``). Questions are asked in the banner of the window (``window.ask``),
+never in a message box: any change on the page withdraws them.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import copy
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Dict
+from typing import TYPE_CHECKING, Callable, Collection, Dict, Optional
 
 import wx
 
@@ -21,15 +22,12 @@ from kimport.kicad_api import open_project_dir
 from kimport.profile import DEFAULT_LAYOUT, LibraryProfile, clean_library_name, layout_tree
 from kimport.session import Session
 from kimport.settings import SettingsEdit
-from dialogs import ask
 from theme import Dark, set_enabled
 from widgets import CopyableLines, CopyableText, DropDown, LogView, PathPicker
 
 if TYPE_CHECKING:
     from main_window import MainFrame
 
-# Enter = Cancel: the option that deletes files is never the default choice.
-DELETE_DIALOG_STYLE = wx.YES_NO | wx.CANCEL | wx.CANCEL_DEFAULT | wx.ICON_WARNING
 TREE_LINES = 10
 
 
@@ -61,9 +59,9 @@ class LibrariesPage(wx.Panel):
         actions.Add(self.save_btn, 0, wx.RIGHT, 6)
         actions.Add(self.revert_btn, 0)
         actions.AddStretchSpacer()
-        nxt = wx.Button(self, label="Next: Import  →")
-        nxt.Bind(wx.EVT_BUTTON, lambda e: on_next())
-        actions.Add(nxt, 0)
+        self.next_btn = wx.Button(self, label="Next: Import  →")
+        self.next_btn.Bind(wx.EVT_BUTTON, lambda e: on_next())
+        actions.Add(self.next_btn, 0)
 
         self.log = LogView(self)
         self.log.SetMinSize(self.FromDIP(wx.Size(-1, 80)))
@@ -92,7 +90,7 @@ class LibrariesPage(wx.Panel):
         self._load(self.cur)
         self.saved = None if not cfg.configured else self._state()
         self.loading = False
-        self._update_buttons()
+        self._edited()
 
     @property
     def cfg(self) -> Config:
@@ -110,11 +108,22 @@ class LibrariesPage(wx.Panel):
     def dirty(self) -> bool:
         return self.saved is None or self._state() != self.saved
 
-    def _update_buttons(self) -> None:
+    def update_buttons(self) -> None:
         if self.loading:
             return
-        set_enabled(self.save_btn, self.dirty)
-        set_enabled(self.revert_btn, self.dirty and self.saved is not None)
+        dirty = self.dirty
+        set_enabled(self.save_btn, dirty and not self.window.busy)
+        set_enabled(self.revert_btn, dirty and self.saved is not None)
+        set_enabled(self.next_btn, self.saved is not None)
+        set_enabled(self.delete_btn, len(self.cfg.libraries) > 1)
+        set_enabled(self.layout_btn, any(self.fields[k].GetValue().strip() not in ("", v)
+                                         for k, v in DEFAULT_LAYOUT.items()))
+
+    def _edited(self) -> None:
+        """Something has changed on the page: a question asked before is out of date."""
+        if not self.loading:
+            self.window.drop_question()
+            self.update_buttons()
 
     # ------------------------------------------------------------ construction
     def _project_box(self):
@@ -144,6 +153,7 @@ class LibrariesPage(wx.Panel):
             b = wx.Button(sb, label=label)
             b.Bind(wx.EVT_BUTTON, handler)
             row.Add(b, 0, wx.LEFT, 4)
+        self.delete_btn = b
         box.Add(row, 0, wx.EXPAND | wx.ALL, 6)
 
         grid = wx.FlexGridSizer(cols=2, vgap=4, hgap=8)
@@ -169,9 +179,9 @@ class LibrariesPage(wx.Panel):
         row = wx.BoxSizer(wx.HORIZONTAL)
         self.tree = CopyableLines(sb, TREE_LINES, mono=True, fit=True)
         row.Add(self.tree, 1, wx.EXPAND)
-        b = wx.Button(sb, label="Default layout")
-        b.Bind(wx.EVT_BUTTON, self.on_default_layout)
-        row.Add(b, 0, wx.LEFT | wx.ALIGN_TOP, 6)
+        self.layout_btn = wx.Button(sb, label="Default layout")
+        self.layout_btn.Bind(wx.EVT_BUTTON, self.on_default_layout)
+        row.Add(self.layout_btn, 0, wx.LEFT | wx.ALIGN_TOP, 6)
         box.Add(row, 0, wx.EXPAND | wx.ALL, 6)
         self.problems = CopyableText(sb)
         self.problems.SetForegroundColour(Dark.WARN)
@@ -236,7 +246,7 @@ class LibrariesPage(wx.Panel):
     def on_project(self):
         if hasattr(self, "problems"):  # not while the window is being built
             self.root.refresh()   # library path relative to the new project
-            self._update_buttons()
+            self._edited()
 
     def on_field(self, _=None):
         # The typed name shows up in the library list right away.
@@ -260,9 +270,9 @@ class LibrariesPage(wx.Panel):
         self.body.Layout()
         self.body.FitInside()
         for w in (self.local, self.glob, self.favorite):
-            w.Enable(self.kicad.GetValue())
+            set_enabled(w, self.kicad.GetValue())
         if hasattr(self, "save_btn"):
-            self._update_buttons()
+            self._edited()
 
     def on_choose(self, _):
         self._commit()
@@ -287,30 +297,24 @@ class LibrariesPage(wx.Panel):
         self._add(copy.deepcopy(self._profile()))
 
     def on_delete(self, _):
-        if len(self.cfg.libraries) == 1:
-            wx.MessageBox("At least one library is needed.", "kimport", parent=self)
+        if len(self.cfg.libraries) == 1:       # at least one is needed
             return
-        name = self._profile().name
-        files_too = False
         lib = self.edit.original(self.cur)
-        if lib is not None:  # a new library has nothing on disk
-            files = [p for p in lib.paths() if p.exists()]
-            listing = "\n".join(f"  {lib.display(p)}" for p in files) or "  (no files)"
-            dlg = wx.MessageDialog(
-                self, f"Delete the library \"{name}\"?\n\nLibrary files:\n{listing}\n\n"
-                      f"With \"Delete the files too\", they are moved to .kimport/trash when you "
-                      f"click Save, and the library is removed from KiCad. A folder used by "
-                      f"another library is kept.", "Delete a library", DELETE_DIALOG_STYLE)
-            dlg.SetYesNoCancelLabels("Remove from settings", "Delete the files too", "Cancel")
-            answer = dlg.ShowModal()
-            dlg.Destroy()
-            if answer == wx.ID_CANCEL:
-                return
-            files_too = answer == wx.ID_NO
+        if lib is None:                        # a new library has nothing on disk
+            self._delete(files_too=False)
+            return
+        files = ", ".join(lib.display(p) for p in lib.paths() if p.exists()) or "no files"
+        self.window.ask(
+            f"Delete the library \"{self._profile().name}\"? Its files: {files}.\n"
+            f"\"Delete the files too\" moves them to .kimport/trash when you click Save, and "
+            f"removes the library from KiCad. A folder used by another library is kept.",
+            (("Remove from settings", lambda: self._delete(files_too=False)),
+             ("Delete the files too", lambda: self._delete(files_too=True)), ("Cancel", None)))
+
+    def _delete(self, files_too: bool) -> None:
         self.edit.delete(self.cur, files_too)
         self.choice.Delete(self.cur)
         self._load(0)
-        self._update_buttons()
 
     def on_default_layout(self, _):
         for key, value in DEFAULT_LAYOUT.items():
@@ -323,36 +327,36 @@ class LibrariesPage(wx.Panel):
             self.project.SetPath(str(found))
             self._update_preview()
         else:
-            wx.MessageBox("No open project found: kimport must be started from the PCB editor. "
-                          "Choose the folder manually.",
-                          "kimport", parent=self)
+            self.window.tell("No open project found: kimport must be started from the PCB "
+                             "editor. Choose the folder manually.")
 
-    def save(self) -> bool:
-        """Check and write the settings. Returns False if nothing was saved."""
+    def save(self, move: Optional[Collection[str]] = None,
+             then: Callable[[], None] = lambda: None) -> bool:
+        """Check and write the settings, then call ``then``. Returns False if nothing was
+        saved, or not yet: a question may wait for its answer (``move``: the libraries whose
+        files follow the new layout)."""
         if self.window.busy:
-            wx.MessageBox("Wait for the current tasks to finish before changing the settings.",
-                          "kimport", wx.OK | wx.ICON_INFORMATION, self)
+            self.log.SetValue("! Not saved: a task is running. Click Save when it has finished.")
             return False
-        if not self.validate():
-            return False
-        move = [name for name in self.edit.to_move() if ask(
-            self, f"The layout of \"{name}\" has changed.\n\nMove the existing files to the new "
-                  f"layout?", "kimport", yes="Move the files", no="Leave them")]
-        try:
-            report = self.edit.apply(move)
-        except Exception as e:  # noqa: BLE001 - shown to the user
-            self.log.SetValue(f"✗ Settings not saved: {e}")
-            return False
-        self.log.SetValue("Settings saved.\n" + report.text)
-        self.window.on_settings_saved(report.text, report.tables_changed)
-        return True
-
-    def validate(self) -> bool:
         self._commit()
         errors = self.edit.errors()
         if errors:
             self.log.SetValue("✗ Settings not saved:\n" + "\n".join("  ! " + e for e in errors))
-            wx.MessageBox("\n".join(errors), "Incomplete settings", wx.ICON_WARNING, self)
             return False
         self.edit.choose_active(self.session.active_name(), fallback=self._profile().name)
+        to_move = self.edit.to_move()
+        if to_move and move is None:
+            self.window.ask(
+                f"The layout of {', '.join(to_move)} has changed. Move the existing files to the "
+                f"new layout?", (("Move the files", lambda: self.save(to_move, then)),
+                                 ("Leave them", lambda: self.save((), then)), ("Cancel", None)))
+            return False
+        try:
+            report = self.edit.apply(move or ())
+        except Exception as e:  # noqa: BLE001 - shown to the user
+            self.log.SetValue(f"✗ Settings not saved: {e}")
+            return False
+        self.log.SetValue("Settings saved.\n" + report.text)
+        self.window.on_settings_saved(report.tables_changed)
+        then()
         return True

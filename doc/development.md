@@ -33,6 +33,11 @@ and `TMP` to scratch folders before starting `kicad.exe`, and install the plugin
 `--dest` in `<KICAD_DOCUMENTS_HOME>\KiCad\10.0\plugins`. `TEMP` matters: two KiCad with the
 same one share the same API address.
 
+## Pictures of the documentation
+
+`python3 tools/make_screenshots.py` makes them again from the real window, with made-up
+components. It needs Linux, wxPython, `kicad-cli`, `xvfb-run` and ImageMagick.
+
 ## Adding a provider
 
 Add an entry to `DETECTORS` in `kimport/sources.py`: an identifier, a label and a list of

@@ -4,12 +4,13 @@ shown to the user. Nothing here reads or writes a file."""
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Dict, List, Optional
 
 from . import kicad_items as ki
 from .kicad_tables import SCOPES
+from .standard import KIMPORT
 
 DEFAULT_LAYOUT = {
     "symbols": "{name}.kicad_sym",
@@ -40,14 +41,11 @@ class LibraryProfile:
     kicad: bool = True
     scope: str = "project"
     favorite: bool = True
-    # Rules of the Standardize step switched on or off (``standardize.RULES``); a rule
-    # that is not here has its default.
-    standardize: Dict[str, bool] = field(default_factory=dict)
+    # Configuration of the Standardize step that the library follows (``standard.py``).
+    standard: str = KIMPORT
 
     def __post_init__(self):
         self.name = clean_library_name(self.name)
-        if not isinstance(self.standardize, dict):   # settings edited by hand
-            self.standardize = {}
 
     def layout(self) -> Dict[str, str]:
         """Paths relative to the root, with ``{name}`` replaced."""

@@ -129,8 +129,9 @@ class ImportPage(wx.Panel):
     def update_buttons(self) -> None:
         sel = self.selected()
         target = self.session.active_name()
-        importable = [r for r in sel if not r.busy and not r.error and r.available]
-        set_enabled(self.import_btn, bool(importable) and bool(target))
+        importable = any(not r.busy and not r.error and r.available and target not in r.staged
+                         for r in sel)
+        set_enabled(self.import_btn, importable and bool(target))
         self.import_btn.SetLabel(f"Import selected into {target}  →" if target
                                  else "Import selected  →")
         set_enabled(self.forget_btn, any(not r.busy for r in sel))

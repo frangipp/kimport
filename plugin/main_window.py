@@ -31,28 +31,36 @@ from kimport.library import Library
 from kimport.preview import Previewer
 from kimport.session import Session
 from kimport.watcher import DownloadWatcher
-from dialogs import RELOAD_NOTE, ask, ask_save
+from dialogs import ask
 from drawings import StepBar
 from import_page import ImportPage
 from libraries_page import LibrariesPage
 from review_page import ReviewPage
 from standardize_page import StandardizePage
-from theme import Dark, app_icons, apply_theme, enable_dark_mode, fit_on_screen, prepare_process
-from widgets import DropDown
+from theme import (THEME, Dark, app_icons, apply_theme, enable_dark_mode, fit_on_screen,
+                   prepare_process, set_enabled)
+from widgets import Banner, DropDown
 from worker import Worker
 
 # Longest wait for the current task when closing (seconds).
 SHUTDOWN_TIMEOUT = 60
 STEPS = ("Libraries", "Import", "Standardize", "Review")
 LIBRARIES, IMPORT, STANDARDIZE, REVIEW = range(4)
+# KiCad 10 reads the library tables when it starts or opens the project, and writes its own
+# list over them from "Manage Libraries". There is no API to reload them.
+RESTART_NOTE = ("⚠ Restart KiCad to see the change in its libraries (for a local library, closing "
+                "and reopening the project is enough). Until then, do not click OK in \"Manage "
+                "Libraries\": KiCad would write its old list back.")
 
 
 class MainFrame(wx.Frame):
     def __init__(self, native_dark: bool = False):
+        THEME["native"] = native_dark              # before any control is built
         super().__init__(None, title=f"kimport {__version__} - Import components into KiCad")
         self.SetIcons(app_icons())
         self.session = Session(Config.load())
-        self.worker = Worker()                     # writes, analyses: one at a time, in order
+        # Writes and analyses: one at a time, in order.
+        self.worker = Worker(on_change=self.update_buttons)
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
         self.preview_worker = Worker(threads=2)    # drawings: never wait behind an import
         self.previewer = Previewer(self.session.kicad_cli())
@@ -76,6 +84,10 @@ class MainFrame(wx.Frame):
         self.notice = wx.StaticText(panel, label="")
         self.notice.SetForegroundColour(Dark.WARN)
         v.Add(self.notice, 0, wx.LEFT | wx.RIGHT, 10)
+        self.restart = Banner(panel)           # KiCad must be restarted
+        self.banner = Banner(panel)            # last message or question
+        for banner in (self.restart, self.banner):
+            v.Add(banner, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
         self.book = wx.Simplebook(panel)
         self.libraries_page = LibrariesPage(self.book, self.session, self,
@@ -107,8 +119,7 @@ class MainFrame(wx.Frame):
         fit_on_screen(self, 1060, 760)
         self.go(IMPORT if self.configured else LIBRARIES)
         if self.session.cfg.problem:
-            wx.CallAfter(wx.MessageBox, self.session.cfg.problem, "kimport settings",
-                         wx.OK | wx.ICON_WARNING, self)
+            self.tell("⚠ " + self.session.cfg.problem)
 
     # ================================================================ display
     @property
@@ -120,8 +131,17 @@ class MainFrame(wx.Frame):
         """A write or an analysis is running or queued."""
         return self.worker.busy or self.session.updating
 
-    def info(self, text: str, title: str = "kimport", icon: int = wx.ICON_INFORMATION) -> None:
-        wx.MessageBox(text, title, wx.OK | icon, self)
+    def tell(self, text: str) -> None:
+        """Message at the top of the window."""
+        self.banner.show(text)
+
+    def ask(self, text: str, actions) -> None:
+        """Question at the top of the window. ``actions``: (label, what to do or None).
+        It goes away when the page changes or when ``drop_question`` is called."""
+        self.banner.show(text, actions)
+
+    def drop_question(self) -> None:
+        self.banner.hide()
 
     def reload(self) -> None:
         """Read the histories and the libraries again, then redraw everything."""
@@ -131,7 +151,7 @@ class MainFrame(wx.Frame):
             self.import_page.say(session.history_error)
         self.lib_choice.SetItems(session.cfg.names())
         self.lib_choice.SetStringSelection(session.active_name())
-        self.lib_choice.Enable(self.configured)
+        set_enabled(self.lib_choice, self.configured)
         cli = session.kicad_cli().available
         self.notice.SetLabel("" if cli else "⚠ kicad-cli not found: legacy formats cannot be "
                                             "converted and there is no preview")
@@ -141,11 +161,16 @@ class MainFrame(wx.Frame):
     def refresh(self) -> None:
         """Redraw the page in front. The others are redrawn when they are opened: results
         come from the background while the user works, so this must stay quick."""
-        page = {IMPORT: self.import_page, STANDARDIZE: self.standardize_page,
-                REVIEW: self.review_page}.get(self.page)
-        if page is not None:
-            page.refresh()
+        if self.page == LIBRARIES:
+            self.libraries_page.update_buttons()
+        elif self.page >= 0:
+            self.book.GetPage(self.page).refresh()
         self._update_steps()
+
+    def update_buttons(self) -> None:
+        """A background task was added or has ended: some buttons depend on it."""
+        if self.page in (LIBRARIES, IMPORT, REVIEW):
+            self.book.GetPage(self.page).update_buttons()
 
     def _update_steps(self) -> None:
         name = self.session.active_name()
@@ -159,38 +184,44 @@ class MainFrame(wx.Frame):
         preparing = len(self.session.preparing())
         self.steps.set_badge(STANDARDIZE, str(preparing) if preparing else "")
         self.steps.set_badge(LIBRARIES, "!" if not self.configured else "")
-        self.import_page.update_buttons()
 
     # ================================================================ steps
     def go(self, index: int) -> None:
         if index == self.page:
             return
+        self.drop_question()
         if self.page == LIBRARIES and self.libraries_page.dirty and self.configured:
-            answer = ask_save(self, "The library settings have unsaved changes.",
-                              "Library settings")
-            if answer == wx.ID_CANCEL:
-                return
-            if answer == wx.ID_YES and not self.libraries_page.save():
-                return
-            if answer == wx.ID_NO:
-                self.libraries_page.load(self.session.cfg)
+            self.ask("The library settings have unsaved changes.", (
+                ("Save and continue",
+                 lambda: self.libraries_page.save(then=lambda: self.go(index))),
+                ("Discard them", lambda: self._discard_settings(index)),
+                ("Stay here", None)))
+            return
         if index != LIBRARIES and not self.configured:
-            self.info("Configure a library first, then click Save.")
+            self.tell("Configure a library first, then click Save.")
             index = LIBRARIES
+            if self.page == index:
+                return
+        if self.page == STANDARDIZE:
+            self.standardize_page.close_settings()
         self.page = index
         self.book.ChangeSelection(index)
         self.steps.select(index)
         self.refresh()
 
+    def _discard_settings(self, index: int) -> None:
+        self.libraries_page.load(self.session.cfg)
+        self.go(index)
+
     # ================================================================ step 1: settings
-    def on_settings_saved(self, msg: str, tables_changed: bool) -> None:
+    def on_settings_saved(self, tables_changed: bool) -> None:
         self.session.settings_saved(Config.load())
         self.previewer.cli = self.session.kicad_cli()
         self.previewer.forget()
         self.libraries_page.load(self.session.cfg)
         self.reload()
         if tables_changed:
-            self.info(msg + "\n\n" + RELOAD_NOTE, "KiCad libraries")
+            self.restart.show(RESTART_NOTE)
 
     def on_switch_library(self, _):
         self.session.switch_library(self.lib_choice.GetStringSelection())
@@ -203,18 +234,16 @@ class MainFrame(wx.Frame):
         if not lib.profile.kicad or lib.is_registered():
             return
         try:
-            res = lib.register()
+            lib.register()
         except (OSError, ValueError) as e:
-            self.info(f"Cannot add {lib.name} to KiCad: {e}", icon=wx.ICON_WARNING)
+            self.tell(f"⚠ Cannot add {lib.name} to KiCad: {e}")
             return
-        self.info(f"The library \"{lib.name}\" was added to KiCad "
-                  f"({', '.join(f'{t} {s}' for t, s in res.items())}).\n\n" + RELOAD_NOTE,
-                  "Library added")
+        self.restart.show(f"The library {lib.name} was added to KiCad.\n" + RESTART_NOTE)
 
     # ================================================================ step 2: archives
     def add_archives(self, paths: List[Path]) -> None:
         if not self.configured:
-            self.info("Configure a library first.")
+            self.tell("Configure a library first, then click Save.")
             return
         jobs = self.session.add_archives(paths)
         for row, job in jobs:
@@ -278,8 +307,27 @@ class MainFrame(wx.Frame):
                 self.RequestUserAttention()
 
     # ================================================================ step 3: standardize
-    def set_rule(self, rule: str, on: bool) -> None:
-        jobs = self.session.set_rule(rule, on)
+    def choose_standard(self, name: str) -> None:
+        self._standard_changed(self.session.choose_standard(name))
+
+    def copy_standard(self) -> None:
+        self._standard_changed(self.session.copy_standard())
+
+    def rename_standard(self, name: str) -> str:
+        """Returns why it is refused, if it is."""
+        error = self.session.rename_standard(name)
+        if not error:
+            self._standard_changed([])
+        return error
+
+    def delete_standard(self) -> None:
+        self._standard_changed(self.session.delete_standard())
+
+    def set_value(self, key: str, value) -> None:
+        """Change a rule or a setting of the configuration of the active library."""
+        self._standard_changed(self.session.set_value(key, value))
+
+    def _standard_changed(self, jobs) -> None:
         self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
         self._update_fixes(jobs)
 

@@ -33,8 +33,11 @@ library in KiCad.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
-The size, position and number of the pads never change. Two options, on by default, round the
-corners of rectangular pads and set the solder mask.
+The position and size of the pads never change, nor does the pad each pin goes to. Three
+sets of values are possible: the ones kimport recommends, the strict KiCad convention, or
+your own (line widths, rounded pads, pin length…).
+
+![kimport Standardize step: a component before and after](doc/images/kimport_standardize.png)
 
 ## Compatibility
 
@@ -47,7 +50,7 @@ corners of rectangular pads and set the solder mask.
 
 ## Status
 
-Version 0.8.0, under development.
+Version 0.9.0, under development.
 
 | Step | State |
 | --- | --- |

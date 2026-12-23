@@ -1,14 +1,74 @@
-"""Controls shared by the pages: drop-down list, copyable text, log, folder field."""
+"""Controls shared by the pages: banner, drop-down list, copyable text, log, folder field."""
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence, Tuple
 
 import wx
 
 from kimport.profile import display_path, expand_path
-from theme import Dark
+from theme import Dark, dress
+
+
+class Banner(wx.Panel):
+    """Message at the top of the window, in place of a message box: the user can read it and
+    go on working. A question has buttons; a click hides the banner, then runs the action."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.text = ""
+        self.buttons: list = []
+        self._width = 0
+        self.SetSizer(wx.BoxSizer(wx.HORIZONTAL))
+        self.Bind(wx.EVT_SIZE, self._on_size)
+        self.Hide()
+
+    def show(self, text: str, actions: Sequence[Tuple[str, Optional[Callable]]] = (("OK", None),)
+             ) -> None:
+        self.text = text
+        self.DestroyChildren()
+        self.buttons = []
+        sizer = self.GetSizer()
+        sizer.Clear()
+        self.label = wx.StaticText(self, label="")
+        self.label.SetForegroundColour(Dark.FG)
+        sizer.Add(self.label, 1, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 8)
+        for label, action in actions:
+            button = wx.Button(self, label=label)
+            button.Bind(wx.EVT_BUTTON, lambda e, a=action: self._answer(a))
+            self.buttons.append(button)
+            sizer.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.TOP | wx.BOTTOM | wx.RIGHT, 6)
+        self.SetBackgroundColour(Dark.BANNER)
+        dress(self, Dark.BANNER)
+        self.Show()
+        self._wrap()
+
+    def hide(self) -> None:
+        if self.IsShown():
+            self.Hide()
+            self.GetParent().Layout()
+
+    def _answer(self, action: Optional[Callable]) -> None:
+        self.hide()
+        if action is not None:
+            wx.CallAfter(action)               # the button must live until its event ends
+
+    def _on_size(self, evt) -> None:
+        evt.Skip()
+        if self.IsShown() and evt.GetSize().width != self._width:
+            wx.CallAfter(self._wrap)
+
+    def _wrap(self) -> None:
+        """Lines as long as the room left by the buttons, and the height they need."""
+        if not self or not self.IsShown():
+            return
+        self._width = self.GetParent().GetClientSize().width - self.FromDIP(16)
+        room = self._width - sum(b.GetBestSize().width + 6 for b in self.buttons)
+        self.label.SetLabel(self.text.replace("&", "&&"))
+        self.label.Wrap(max(self.FromDIP(200), room - self.FromDIP(30)))
+        self.InvalidateBestSize()
+        self.GetParent().Layout()
 
 
 class DropDown(wx.Button):

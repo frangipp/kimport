@@ -68,7 +68,7 @@ def test_import_of_a_legacy_archive(tmp_path):
 
 MERGED = """(kicad_sch (version 20250114) (generator "test") (paper "A4")
  (uuid "11111111-1111-1111-1111-111111111111") (lib_symbols {symbol})
- (label "NET" (at 92.38 {y} 180) (effects (font (size 1.27 1.27))) (uuid "11111111-1111-1111-1111-111111111112"))
+ (label "NET" (at {x} {y} 180) (effects (font (size 1.27 1.27))) (uuid "11111111-1111-1111-1111-111111111112"))
  (symbol (lib_id "t:P") (at 100 100 0) (unit 1) (in_bom yes) (on_board yes) (dnp no)
   (uuid "11111111-1111-1111-1111-111111111113") (property "Reference" "U1" (at 100 90 0))
   (property "Value" "P" (at 100 92 0)) (instances (project "t"
@@ -76,19 +76,19 @@ MERGED = """(kicad_sch (version 20250114) (generator "test") (paper "A4")
 
 
 def test_merged_pins_stay_on_one_net(tmp_path):
-    """The one thing that must never go wrong: every pad of a merged pin is connected."""
+    """The one thing that must never go wrong: every pad of a stacked pin is connected."""
     from test_standardize import _pins_symbol, _plan
     plan = _plan([_pins_symbol([("power_in", "1", "GND_1", 0), ("power_in", "2", "GND_2", 5.08),
-                                ("power_in", "3", "GND_3", 10.16), ("passive", "4", "EN", -5.08)])])
-    standardize.standardize(plan, {standardize.MERGE: True})
+                                ("power_in", "B3", "GND_3", 10.16), ("passive", "4", "EN", -5.08)])])
+    standardize.standardize(plan, {})
     node = plan.symbols[0].node
     node[1] = QStr("t:P")
     sch, net = tmp_path / "t.kicad_sch", tmp_path / "t.net"
-    sch.write_text(MERGED.format(symbol=dumps(node), y=100 - 10.16))
+    sch.write_text(MERGED.format(symbol=dumps(node), y=100 - 10.16, x=100 - 10.16))
     CLI._run(["sch", "export", "netlist", "--output", str(net), str(sch)])
     nets = {str(find(n, "name")[1]): sorted(str(find(p, "pin")[1]) for p in find_all(n, "node"))
             for n in find_all(find(parse(net.read_text()), "nets"), "net")}
-    assert nets.pop("/NET") == ["1", "2", "3"] and list(nets.values()) == [["4"]]
+    assert nets.pop("/NET") == ["1", "2", "B3"] and list(nets.values()) == [["4"]]
 
 
 def test_every_unit_of_a_symbol_is_drawn(tmp_path):
