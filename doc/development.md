@@ -52,6 +52,20 @@ Add an entry to `DETECTORS` in `kimport/importing/sources.py`: an identifier, a 
 weighted clues. Then add a matching synthetic archive to `tests/fixtures.py` and a case to
 `test_detect_source`.
 
+## Adding a rule to the Standardize step
+
+1. Describe it in `RULES`, in `kimport/standard/rules.py`: identifier, kind, texts, and its
+   settings with the value of kimport and the one of the KLC. The settings panel builds itself
+   from this list. A saved configuration that does not know the rule takes the value of kimport.
+2. Write a function in `symbols.py` or `footprints.py` and add it to `SYMBOL_RULES` or
+   `FOOTPRINT_RULES`: the rules run in the order of that dictionary. The function changes the
+   item it receives and returns what it did, or `None` if there was nothing to do. It returns
+   `unsure(text, why)` when the user must confirm.
+3. Add a test in `tests/test_standardize.py`, and a line in the table of
+   [usage.md](usage.md#standardization).
+
+A fix that changes a pad, or the pad a pin goes to, is dropped by the engine.
+
 ## Releasing a version
 
-The version number is in both `pyproject.toml` and `kimport/__init__.py`.
+The version number is in `pyproject.toml`, `kimport/__init__.py` and the README (Status).
