@@ -88,7 +88,7 @@ To uninstall, run the same command with `--uninstall`. Your libraries stay.
 
 ## Status
 
-Version 0.10.2, under development.
+Version 0.10.3, under development.
 
 | Step | State |
 | --- | --- |

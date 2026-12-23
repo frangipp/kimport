@@ -531,3 +531,22 @@ def test_computing_changes_nothing_until_it_is_committed():
     assert plan.symbols[0].node is node and not plan.standard.fixes and not plan.standard.revision
     st.commit(plan, outcome)
     assert plan.symbols[0].name == "PART-1" and plan.standard.revision == 1
+
+
+def test_contacts_larger_than_the_pads():
+    """A Raspberry Pi Pico: the corners of its contacts all fall beside the pads."""
+    pads, solids = [], []
+
+    def block(x1, x2, y1, y2, z1, z2):
+        """Standing on its edge, as some sites give their models."""
+        return [(x, z, -y) for x in (x1, x2) for y in (y1, y2) for z in (z1, z2)]
+
+    for i, (x, y) in enumerate((x, y) for x in (-9.7, 9.7) for y in range(-8, 9, 2)):
+        pads.append(geo.Pad(str(i + 1), "smd", "rect", geo.Box(x - 0.5, y - 0.5, x + 0.5, y + 0.5)))
+        solids.append(block(x - 0.8, x + 0.8, y - 0.8, y + 0.8, 0, 1))
+    solids.append(block(-10.5, 10.5, -10, 10, 0.1, 1))
+    verdict = check(solids, pads, geo.Box(-10.5, -10, 10.5, 10), Placement())
+    assert verdict.current < 0.5 and verdict.best == 1
+    assert verdict.placement.offset == (0, 0, 0) and abs(verdict.placement.rotate[0]) == 90
+    wide = [block(-10.5, 10.5, -10, 10, 0, 1)]                # the whole underside is no contact
+    assert check(wide, pads, None, Placement()).placement is None

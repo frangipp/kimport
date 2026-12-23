@@ -15,11 +15,13 @@ from kimport.kicad.geometry import Box, Pad
 from kimport.standard.step_model import IDENTITY, Matrix, Point, apply, multiply
 
 Triple = Tuple[float, float, float]
+Face = Tuple[Box, List[Tuple[float, float]]]      # outline and corners of a contact
 
 CONTACT = 0.03          # height above the lowest point that still touches the board
 REACH = 0.05            # a contact this far outside a pad still counts
 GOOD = 0.9              # share of the pads to reach for a placement to be trusted
 POOR = 0.6              # below this, nothing is proposed
+LARGER = 2              # a contact face up to this many times its pad may be the one of the pad
 FLOATING = 0.05         # height error that is worth correcting
 
 
@@ -87,20 +89,25 @@ class _Pads:
                 for cy in range(int(b.y1 // self.CELL), int(b.y2 // self.CELL) + 1):
                     self.cells.setdefault((cx, cy), []).append(i)
 
-    def score(self, points: Sequence[Tuple[float, float]], dx: float, dy: float
-              ) -> Tuple[float, float]:
-        """Share of the pads touched, share of the points that fall on a pad."""
-        touched, inside = set(), 0
-        for x, y in points:
-            x, y = x + dx, y + dy
-            hit = False
-            for i in self.cells.get((int(x // self.CELL), int(y // self.CELL)), ()):
-                b = self.boxes[i]
-                if b.x1 <= x <= b.x2 and b.y1 <= y <= b.y2:
-                    touched.add(i)
-                    hit = True
-            inside += hit
-        return len(touched) / len(self.boxes), inside / max(1, len(points))
+    def under(self, x: float, y: float) -> List[int]:
+        return [i for i in self.cells.get((int(x // self.CELL), int(y // self.CELL)), ())
+                if self.boxes[i].x1 <= x <= self.boxes[i].x2
+                and self.boxes[i].y1 <= y <= self.boxes[i].y2]
+
+    def score(self, points: Sequence[Tuple[float, float]], faces: Sequence[Face],
+              dx: float, dy: float) -> Tuple[float, float]:
+        """Share of the pads touched, share of the points that fall on a pad. The corners of a
+        face larger than its pad are all beside it: its centre is then looked at."""
+        hits = [self.under(x + dx, y + dy) for x, y in points]
+        for face, corners in faces:
+            if any(self.under(x + dx, y + dy) for x, y in corners):
+                continue
+            x, y = face.center
+            hits.append([i for i in self.under(x + dx, y + dy)
+                         if face.width <= LARGER * self.boxes[i].width
+                         and face.height <= LARGER * self.boxes[i].height])
+        touched = {i for hit in hits for i in hit}
+        return len(touched) / len(self.boxes), sum(map(bool, hits)) / max(1, len(hits))
 
 
 def _volume(solid: Sequence[Point]) -> float:
@@ -110,6 +117,17 @@ def _volume(solid: Sequence[Point]) -> float:
 def _contacts(points: Sequence[Point]) -> Tuple[List[Tuple[float, float]], float]:
     low = min(p[2] for p in points)
     return sorted({(round(p[0], 2), round(p[1], 2)) for p in points if p[2] <= low + CONTACT}), low
+
+
+def _faces(parts: Sequence[Sequence[int]], points: Sequence[Point], low: float) -> List[Face]:
+    """Where each solid touches the board. ``parts``: places of its corners in ``points``."""
+    out = []
+    for part in parts:
+        corners = [points[i][:2] for i in part if points[i][2] <= low + CONTACT]
+        box = Box.around(corners)
+        if box is not None and min(box.width, box.height) > CONTACT:
+            out.append((box, corners))
+    return out
 
 
 def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional[Box],
@@ -123,12 +141,14 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
     if any(p.kind == "thru_hole" for p in pads):
         return Verdict(0, 0, None, note="not checked: the component has through-hole pads")
     target = _Pads(pads)
+    where = {p: i for i, p in enumerate(points)}
+    parts = [sorted({where[p] for p in s}) for s in solids]
     pad_box = Box.around(c for b in target.boxes for c in b.corners)
 
     m = current.matrix
     placed = [apply(m, p) for p in points]
     contacts, low = _contacts(placed)
-    now, now_inside = target.score(contacts, 0, 0)
+    now, now_inside = target.score(contacts, _faces(parts, placed, low), 0, 0)
     height_ok = abs(low) <= FLOATING
 
     # The outline on the fabrication layer is the one of the case, without the leads.
@@ -138,6 +158,7 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
         m = Placement(rotate=rotate).matrix
         turned = [apply(m, p) for p in points]
         contacts, bottom = _contacts(turned)
+        faces = _faces(parts, turned, bottom)
         moves = [(current.offset[0], current.offset[1])]
         if body is not None:
             cx, cy = body.center
@@ -147,7 +168,7 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
         touch = Box.around(contacts)
         moves.append((pad_box.center[0] - touch.center[0], pad_box.center[1] - touch.center[1]))
         for dx, dy in moves:
-            touched, inside = target.score(contacts, dx, dy)
+            touched, inside = target.score(contacts, faces, dx, dy)
             offset = (round(dx, 3) + 0.0, round(dy, 3) + 0.0, round(-bottom, 3) + 0.0)
             found.append(((round(touched, 3), round(inside, 2)), Placement(offset, rotate)))
     top = max(score for score, _ in found)
