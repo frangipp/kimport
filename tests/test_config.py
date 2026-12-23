@@ -1,22 +1,17 @@
 """Settings: one clean library name everywhere, damaged file."""
 
 import json
-import sys
 import zipfile
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import fixtures as fx  # noqa: E402
-from kimport import cli  # noqa: E402
-from kimport.app.config import Config  # noqa: E402
-from kimport.importing import catalog, review  # noqa: E402
-from kimport.importing.importer import Importer, import_archive  # noqa: E402
-from kimport.libraries.profile import LibraryProfile  # noqa: E402
-from kimport.standard.rules import BUILT_IN, KIMPORT  # noqa: E402
+import fixtures as fx
+from kimport import cli
+from kimport.app.config import Config
+from kimport.importing import catalog, review
+from kimport.importing.importer import Importer, import_archive
+from kimport.libraries.profile import LibraryProfile
+from kimport.standard.rules import BUILT_IN, KIMPORT
 
 
 @pytest.fixture
@@ -130,3 +125,14 @@ def test_rules_of_a_library_become_a_configuration():
     assert cfg.standard(cfg.profile("A")) == {**BUILT_IN[KIMPORT], "arrows": False}
     cfg.libraries[1].standard = "gone"
     assert cfg.standard(cfg.libraries[1]) == BUILT_IN[KIMPORT]
+
+
+def test_config_migrates_v01_format(tmp_path):
+    cfg = Config.from_dict({"library_root": "/x/lib", "library_name": "MyLib",
+                            "path_var": "MYLIB_DIR", "policy": "rename"})
+    assert cfg.active == "MyLib" and cfg.libraries[0].root == "/x/lib"
+    assert cfg.policy == "rename" and cfg.configured
+    path = tmp_path / "c.json"
+    cfg.save(path)
+    again = Config.load(path)
+    assert again.libraries == cfg.libraries and "path_var" not in path.read_text()

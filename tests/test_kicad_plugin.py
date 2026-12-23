@@ -1,17 +1,17 @@
 """What ties kimport to KiCad: the API request and the installed plugin."""
 
 import json
-import sys
+import os
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
+import install_plugin
+from kimport.kicad import api as kicad_api, env as kicad_env
+from kimport.kicad.api import decode, encode
+from kimport.kicad.env import KICAD_EXES, find_ancestor, process_alive
 
-import install_plugin  # noqa: E402
-from kimport.kicad import api as kicad_api, env as kicad_env  # noqa: E402
-from kimport.kicad.api import decode, encode  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def _answer(documents: bytes, status: dict) -> bytes:
@@ -65,3 +65,11 @@ def test_installed_plugin_is_complete(tmp_path):
         assert (target / action["entrypoint"]).is_file()
     launcher = (target / install_plugin.LAUNCHER).read_text(encoding="utf-8")
     assert f'"{exe}" "%~dp0kimport_action.py"' in launcher
+
+
+def test_find_kicad_ancestor_through_venv_launcher():
+    table = {50: (40, "python.exe"), 40: (30, r"C:\venv\Scripts\python.exe"),
+             30: (1, "kicad.exe"), 1: (0, "System")}
+    assert find_ancestor(50, table, KICAD_EXES) == 30
+    assert find_ancestor(40, {40: (1, "explorer.exe"), 1: (0, "x")}, KICAD_EXES) is None
+    assert process_alive(os.getpid())

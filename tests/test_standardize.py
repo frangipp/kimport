@@ -1,24 +1,21 @@
 """The Standardize step: rules on symbols and footprints, 3D model placement."""
 
 import copy
-import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import fixtures as fx  # noqa: E402
-from kimport.importing.importer import FootprintItem, ImportPlan, SymbolItem  # noqa: E402
-from kimport.importing.sources import SourceInfo  # noqa: E402
-from kimport.kicad import geometry as geo  # noqa: E402
-from kimport.kicad import items as ki  # noqa: E402
-from kimport.kicad.sexpr import dumps, find, find_all, parse  # noqa: E402
-from kimport.standard import engine as st  # noqa: E402
-from kimport.standard.placement import Placement, check  # noqa: E402
-from kimport.standard.rules import BUILT_IN, KIMPORT, KLC, RULES, clean  # noqa: E402
-from kimport.standard.step_model import StepError, apply, read_solids  # noqa: E402
+import fixtures as fx
+from kimport.importing.plan import FootprintItem, ImportPlan, SymbolItem
+from kimport.importing.sources import SourceInfo
+from kimport.kicad import geometry as geo
+from kimport.kicad import items as ki
+from kimport.kicad.sexpr import dumps, find, find_all, parse
+from kimport.standard import engine as st
+from kimport.standard.pins import pin_ends, pin_text, pins_of
+from kimport.standard.placement import Placement, check
+from kimport.standard.rules import BUILT_IN, KEEP_REFERENCES, KIMPORT, KLC, MERGE, RULES, clean
+from kimport.standard.step_model import StepError, apply, read_solids
 
 
 def _prop(name, value):
@@ -63,7 +60,7 @@ def test_order_references_are_kept_on_request_with_uniform_names():
              + _prop("Mouser Part Number", "595-X") + _prop("Mouser Price/Stock", "https://x")
              + _prop("Arrow Part Number", ""))
     plan = _plan([_symbol(extra=extra)])
-    _fixes(plan, {st.KEEP_REFERENCES: True})
+    _fixes(plan, {KEEP_REFERENCES: True})
     props = ki.properties(plan.symbols[0].node)
     assert (props["Manufacturer"], props["MPN"], props["Mouser Part Number"]) == (
         "TI", "PART_1", "595-X")
@@ -236,7 +233,7 @@ def test_everything_can_be_undone():
 
 def test_a_rule_that_touches_a_pin_or_a_pad_is_dropped(monkeypatch):
     def rename_a_pin(sym, ctx):
-        find(st._pins(sym)[0][1], "name")[1] = "OTHER"
+        find(pins_of(sym)[0][1], "name")[1] = "OTHER"
         return "renamed"
 
     def shrink_a_pad(fp, ctx):
@@ -360,8 +357,8 @@ def _pins_symbol(pins, marks=""):
 
 def _pin_table(node):
     """number -> name, type, y of the connection"""
-    return {st._pin_text(p, "number"): (st._pin_text(p, "name"), str(p[1]),
-                                        geo.numbers(find(p, "at"))[1]) for _, p in st._pins(node)}
+    return {pin_text(p, "number"): (pin_text(p, "name"), str(p[1]),
+                                        geo.numbers(find(p, "at"))[1]) for _, p in pins_of(node)}
 
 
 def test_similar_pins_become_one():
@@ -371,8 +368,8 @@ def test_similar_pins_become_one():
             ("passive", "3", "NC", -10)]
     plan = _plan([_pins_symbol(pins, arrow.format(0) + arrow.format(10))])
     before = _pin_table(plan.symbols[0].node)
-    assert st.MERGE not in _fixes(plan, {st.MERGE: False})
-    fix = _fixes(plan, {"arrows": False})[st.MERGE]
+    assert MERGE not in _fixes(plan, {MERGE: False})
+    fix = _fixes(plan, {"arrows": False})[MERGE]
     assert fix.applied and fix.part == "VSS"
     assert fix.text == "VSS_1, VSS_2, VSS → VSS [7, A2, A10, B1, B2, B3]"
     table = _pin_table(plan.symbols[0].node)
@@ -389,7 +386,7 @@ def test_pins_that_may_be_two_signals_wait_for_the_user():
     plan = _plan([_pins_symbol([("passive", "1", "OUT_1", 0), ("passive", "2", "OUT_2", 5),
                                 ("passive", "3", "VIN", 10), ("passive", "4", "VIN", 15),
                                 ("passive", "5", "VCCIO_1", -5), ("passive", "6", "VCCIO_2", -10)])])
-    fixes = {f.part: f for f in st.standardize(plan, {}).fixes if f.rule == st.MERGE}
+    fixes = {f.part: f for f in st.standardize(plan, {}).fixes if f.rule == MERGE}
     assert {k: f.applied for k, f in fixes.items()} == {"OUT": False, "VIN": True, "VCCIO": False}
     assert "datasheet" in fixes["OUT"].note
     plan.standard.choices[fixes["OUT"].key] = True
@@ -399,7 +396,7 @@ def test_pins_that_may_be_two_signals_wait_for_the_user():
 
 def test_pin_length():
     def ends(plan):
-        return [st._pin_ends(p)[:2] for _, p in st._pins(plan.symbols[0].node)]
+        return [pin_ends(p)[:2] for _, p in pins_of(plan.symbols[0].node)]
 
     plan = _plan([_pins_symbol([("input", "1", "A", 0), ("input", "102", "B", 2.54),
                                 ("input", "3", "C", 5.08)])])

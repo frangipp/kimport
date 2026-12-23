@@ -1,21 +1,16 @@
 """Saving the settings: renames, moves, deletions and KiCad registration."""
 
-import sys
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import fixtures as fx  # noqa: E402
-from kimport.app.config import Config  # noqa: E402
-from kimport.app.settings import SettingsEdit  # noqa: E402
-from kimport.importing.importer import import_archive  # noqa: E402
-from kimport.kicad import items as ki  # noqa: E402
-from kimport.kicad.tables import LibTable  # noqa: E402
-from kimport.libraries.profile import LibraryProfile  # noqa: E402
+import fixtures as fx
+from kimport.app.config import Config
+from kimport.app.settings import SettingsEdit
+from kimport.importing.importer import import_archive
+from kimport.kicad import items as ki
+from kimport.kicad.tables import LibTable
+from kimport.libraries.profile import LibraryProfile
 
 
 @pytest.fixture

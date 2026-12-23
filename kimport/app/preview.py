@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from kimport.importing.importer import ImportPlan
+from kimport.importing.plan import ImportPlan
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
 from kimport.kicad.sexpr import dumps

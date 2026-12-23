@@ -1,14 +1,9 @@
 """The real window, never shown on screen: from an empty configuration to an applied import."""
 
-import sys
 import threading
 import time
-from pathlib import Path
 
 import pytest
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "plugin"), str(ROOT / "tests")]
 
 wx = pytest.importorskip("wx")
 

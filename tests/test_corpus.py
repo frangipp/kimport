@@ -6,16 +6,13 @@ recognised with the right source and give at least one symbol or footprint.
 Without a corpus, these tests are skipped.
 """
 
-import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-from kimport.importing.importer import Importer  # noqa: E402
-from kimport.libraries.library import Library  # noqa: E402
-from kimport.libraries.profile import LibraryProfile  # noqa: E402
+from kimport.importing.importer import Importer
+from kimport.libraries.library import Library
+from kimport.libraries.profile import LibraryProfile
 
 CORPUS = Path(__file__).resolve().parent / "corpus"
 ARCHIVES = sorted(CORPUS.glob("*/*.zip")) if CORPUS.is_dir() else []

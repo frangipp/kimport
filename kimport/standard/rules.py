@@ -7,7 +7,8 @@ rule (on or off) and per setting. Two are built in and cannot be changed:
 * ``KLC strict``: the KiCad Library Convention (https://klc.kicad.org).
 
 The others belong to the user. They are saved in the settings file, and each library names the
-configuration it follows. The rules themselves are in ``engine.py``.
+configuration it follows. The code of the rules is in ``symbols.py``, ``stacking.py``,
+``footprints.py`` and ``model.py``.
 """
 
 from __future__ import annotations

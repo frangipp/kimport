@@ -31,8 +31,10 @@ from kimport.importing.catalog import ERROR_MARK, ArchiveRow
 from kimport.importing.watcher import DownloadWatcher
 from kimport.kicad import geometry as geo
 from kimport.kicad.env import kicad_pid, process_alive
+from kimport.libraries import registration
 from kimport.libraries.library import Library
-from kimport.standard import placement, engine as standardize
+from kimport.standard import engine as standardize
+from kimport.standard import model, placement
 from window.controls.dialogs import ask
 from window.controls.drawings import StepBar
 from window.controls.theme import (THEME, Dark, app_icons, apply_theme, enable_dark_mode,
@@ -233,10 +235,10 @@ class MainFrame(wx.Frame):
     def ensure_registered(self, lib: Library) -> None:
         """A library that receives a component must be in KiCad the way its profile
         asks: register it there if that is not done yet."""
-        if not lib.profile.kicad or lib.is_registered():
+        if not lib.profile.kicad or registration.is_registered(lib):
             return
         try:
-            lib.register()
+            registration.register(lib)
         except (OSError, ValueError) as e:
             self.tell(f"⚠ Cannot add {lib.name} to KiCad: {e}")
             return
@@ -357,7 +359,7 @@ class MainFrame(wx.Frame):
         node = standardize.original(plan, item)[1] if original else item.node
 
         def job():
-            solids, place = standardize.model_shape(plan, item), standardize.model_placement(node)
+            solids, place = model.shape_of(plan, item), model.placement_of(node)
             return placement.top_view(solids, geo.pads(node), place) if solids and place else None
 
         self._draw(view, job, needs_cli=False)

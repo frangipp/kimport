@@ -22,7 +22,8 @@ from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from kimport.importing.catalog import IMPORTED, Entry
-from kimport.importing.importer import ImportPlan, ImportResult, Importer, free_item_name
+from kimport.importing.importer import Importer, free_item_name
+from kimport.importing.plan import ImportPlan, ImportResult
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import SExprError, parse_file
 from kimport.libraries.library import Component, Library

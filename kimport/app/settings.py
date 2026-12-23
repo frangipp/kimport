@@ -16,6 +16,7 @@ from typing import Collection, List, Optional, Tuple
 from kimport.app.config import Config
 from kimport.files import norm_path
 from kimport.kicad.tables import SCOPES
+from kimport.libraries import registration
 from kimport.libraries.library import Library
 from kimport.libraries.profile import LibraryProfile
 
@@ -121,7 +122,7 @@ class SettingsEdit:
         for lib in self.cfg.all_libraries().values():
             lib.ensure()
             try:
-                done = {k: v for k, v in lib.sync_kicad().items()
+                done = {k: v for k, v in registration.sync_kicad(lib).items()
                         if v not in ("already present", "no")}
             except (OSError, ValueError) as e:
                 done = {"KiCad": f"not added ({e})"}
@@ -137,6 +138,6 @@ class SettingsEdit:
 
 def _unregister(lib: Library, scope: str, name: str) -> None:
     try:
-        lib.unregister(scope, name=name)
+        registration.unregister(lib, scope, name=name)
     except (OSError, ValueError):         # no table there: nothing to remove
         pass

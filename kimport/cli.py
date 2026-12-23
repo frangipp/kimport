@@ -27,10 +27,12 @@ from kimport import __version__
 from kimport.app.config import Config
 from kimport.importing import catalog, review
 from kimport.importing.archive import ArchiveError
-from kimport.importing.importer import POLICIES, Importer, ImportPlan
+from kimport.importing.importer import Importer
+from kimport.importing.plan import POLICIES, ImportPlan
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
 from kimport.kicad.tables import SCOPES
+from kimport.libraries import registration
 from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile, clean_library_name,
                                        display_path)
 from kimport.standard import engine as standardize
@@ -91,7 +93,7 @@ def cmd_setup(args, cfg: Config) -> int:
         print(f"  {p.relative_to(lib.root).as_posix()}")
     print(f"3D paths: {'relative to ' + cfg.project_dir if cfg.project_dir else 'absolute (no project)'}")
     try:
-        for item, state in lib.sync_kicad().items():
+        for item, state in registration.sync_kicad(lib).items():
             print(f"  {item}: {state}")
     except (OSError, ValueError) as e:
         print(f"! Cannot add the library to KiCad: {e}", file=sys.stderr)

@@ -49,6 +49,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- | --- |
 | `profile.py` | `LibraryProfile`: name, folders, layout of a library; path helpers | Touch files |
 | `library.py` | `Library`: symbols, footprints, 3D models, history, backups, move, delete | Decide what to do with a conflict |
+| `registration.py` | Puts a library in the tables and favourites of KiCad, or takes it out | Remove an entry that kimport did not make |
 
 `importing/`, from an archive to a library:
 
@@ -56,7 +57,9 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- | --- |
 | `archive.py` | Safe extraction, inventory of the files | Run or trust anything in an archive |
 | `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
-| `importer.py` | `Importer.analyze` builds an `ImportPlan`; `Importer.apply` writes it | Write while analysing; apply a plan with an open conflict |
+| `plan.py` | `ImportPlan`: the items read, their conflicts, the choices made; `ImportResult` | Read or write a library |
+| `reader.py` | `read_archive`: an archive becomes an `ImportPlan` | Look at the library |
+| `importer.py` | `Importer`: compares a plan with the library, then writes it | Write while analysing; apply a plan with an open conflict |
 | `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
@@ -67,6 +70,10 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- | --- |
 | `rules.py` | The rules of the Standardize step, their settings, and the built-in configurations | Know what a rule does to a component |
 | `engine.py` | `standardize(plan, options)`: applies a configuration to the items of a plan | Change the position or size of a pad, or the pad a pin goes to; write to a library |
+| `fixes.py` | A fix, the state kept in the plan, the check of what never changes | Know one rule in particular |
+| `symbols.py`, `stacking.py`, `footprints.py` | The rules on symbols, on similar pins, on footprints | Change another item than the one received |
+| `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model |
+| `pins.py`, `drawing.py` | Read the pins; write positions, texts and lines | |
 | `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 

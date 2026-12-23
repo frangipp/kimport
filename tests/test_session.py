@@ -1,20 +1,14 @@
 """State of the window without the window: archives, pending imports, applying."""
 
-import sys
-from pathlib import Path
-
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import fixtures as fx  # noqa: E402
-from kimport.app.config import Config  # noqa: E402
-from kimport.app.session import Session  # noqa: E402
-from kimport.importing import catalog, review  # noqa: E402
-from kimport.kicad.kicadcli import KicadCli  # noqa: E402
-from kimport.libraries.profile import LibraryProfile  # noqa: E402
-from kimport.standard.rules import BUILT_IN, KIMPORT, KLC  # noqa: E402
+import fixtures as fx
+from kimport.app.config import Config
+from kimport.app.session import Session
+from kimport.importing import catalog, review
+from kimport.kicad.kicadcli import KicadCli
+from kimport.libraries.profile import LibraryProfile
+from kimport.standard.rules import BUILT_IN, KIMPORT, KLC
 
 
 @pytest.fixture

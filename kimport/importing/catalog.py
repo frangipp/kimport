@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from kimport.importing.archive import ArchiveError
-from kimport.importing.importer import ImportPlan, Importer
+from kimport.importing.importer import Importer
+from kimport.importing.plan import ImportPlan
 from kimport.importing.sources import SourceInfo, label_for
 from kimport.libraries.library import Component, Library
 

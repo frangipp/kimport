@@ -30,9 +30,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from kimport.files import atomic_write, free_path, is_inside, norm_path
 from kimport.kicad import items as ki
-from kimport.kicad.env import config_dir
 from kimport.kicad.sexpr import Node, QStr, dumps, head, parse_file
-from kimport.kicad.tables import PIN_KEYS, SCOPES, TABLE_DESCR, TABLES, LibTable, set_pinned
 from kimport.libraries.profile import LibraryProfile, display_path
 
 
@@ -106,15 +104,6 @@ class Library:
         """3D model path as written in the footprint: relative to the project when
         possible, otherwise absolute."""
         return self.project_relative(p) or Path(os.path.abspath(p)).as_posix()
-
-    def table_uri(self, p: Path, scope: str) -> str:
-        """URI for a library table. The project table uses ``${KIPRJMOD}`` (the
-        project folder), the global table an absolute path."""
-        if scope == "project":
-            rel = self.project_relative(p)
-            if rel is not None:
-                return "${KIPRJMOD}" if rel == "." else "${KIPRJMOD}/" + rel
-        return Path(os.path.abspath(p)).as_posix()
 
     # ------------------------------------------------------------ state
     def ensure(self) -> None:
@@ -390,103 +379,6 @@ class Library:
                   if e.get("library", self.name) == self.name
                   and any(f" {self.name}:" in w for w in e.get("written", []) + e.get("skipped", []))]
         return legacy + self._read_history(self.history_file)
-
-    # ------------------------------------------------------------ KiCad tables
-    def table_dir(self, scope: str) -> Path:
-        if scope == "global":
-            return config_dir()
-        if self.project_dir is None:
-            raise ValueError("no project folder configured: cannot add to the project tables")
-        return self.project_dir
-
-    def register(self, scope: Optional[str] = None, table_dir: Optional[Path] = None,
-                 favorite: Optional[bool] = None) -> Dict[str, str]:
-        """Register the library in the project tables or in KiCad's global tables
-        (by default: the profile's settings), and pin it as a favourite (or unpin
-        it) according to ``favorite``.
-
-        Returns {file: "added" | "updated" | "already present", "favorite": ...}.
-        KiCad must reload the project (or be restarted for the global table).
-        """
-        scope = scope or self.profile.scope
-        favorite = self.profile.favorite if favorite is None else favorite
-        if scope not in SCOPES:
-            raise ValueError(f"unknown scope: {scope}")
-        table_dir = table_dir or self.table_dir(scope)
-        self.ensure()
-        result = {}
-        for (fname, root_name), target in zip(TABLES, (self.sym_file, self.fp_dir)):
-            table = LibTable(table_dir / fname, root_name, create=(scope == "project"))
-            result[fname] = table.add(self.name, self.table_uri(target, scope), TABLE_DESCR)
-        settings = self.settings_file(scope)
-        if settings is not None:
-            changed = set_pinned(settings, scope, self.name, favorite)
-            result["favorite"] = ("added" if favorite else "removed") if changed else \
-                ("already present" if favorite else "no")
-        return result
-
-    def sync_kicad(self) -> Dict[str, str]:
-        """Apply the profile's integration settings: registration in the right
-        table (and removal from the other one), favourite. Returns the changes."""
-        out: Dict[str, str] = {}
-        keep = self.profile.scope if self.profile.kicad else None
-        for scope in SCOPES:
-            if scope == keep:
-                continue
-            try:
-                if self.unregister(scope):
-                    out[f"{scope} tables"] = "removed"
-            except (OSError, ValueError):
-                pass
-        if keep:
-            out.update(self.register())
-        return out
-
-    def settings_file(self, scope: str) -> Optional[Path]:
-        """File where KiCad stores the favourites: the project's .kicad_pro, or
-        kicad_common.json for the global tables (None if it does not exist)."""
-        if scope == "global":
-            f = config_dir() / "kicad_common.json"
-            return f if f.is_file() else None
-        if self.project_dir is None:
-            return None
-        pros = sorted(self.project_dir.glob("*.kicad_pro"))
-        same = [p for p in pros if p.stem == self.project_dir.name]
-        return (same or pros or [None])[0]
-
-    def is_registered(self) -> bool:
-        """Is the library in KiCad the way the profile asks (right table, right
-        address, favourite)?"""
-        scope = self.profile.scope
-        try:
-            table_dir = self.table_dir(scope)
-            if not all(LibTable(table_dir / fname, root).uri(self.name) == self.table_uri(target, scope)
-                       for (fname, root), target in zip(TABLES, (self.sym_file, self.fp_dir))):
-                return False
-            settings = self.settings_file(scope)
-            if settings is None:
-                return True
-            section, sym_key, fp_key = PIN_KEYS[scope]
-            sec = json.loads(settings.read_text(encoding="utf-8")).get(section, {})
-            pinned = all(self.name in sec.get(k, []) for k in (sym_key, fp_key))
-            return pinned == self.profile.favorite
-        except (OSError, ValueError):
-            return False
-
-    def unregister(self, scope: str = "project", table_dir: Optional[Path] = None,
-                   name: Optional[str] = None) -> bool:
-        """Remove an entry created by kimport (and its favourite). Returns True if a
-        table was changed."""
-        table_dir = table_dir or self.table_dir(scope)
-        changed = False
-        for fname, root_name in TABLES:
-            path = table_dir / fname
-            if path.exists():
-                changed |= LibTable(path, root_name).remove(name or self.name, only_kimport=True)
-        settings = self.settings_file(scope)
-        if settings is not None:
-            set_pinned(settings, scope, name or self.name, pinned=False)
-        return changed
 
 
 def same_item(a: Node, b: Node) -> bool:

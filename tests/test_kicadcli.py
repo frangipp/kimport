@@ -1,23 +1,18 @@
 """Conversions and drawings made by the real kicad-cli (skipped if KiCad is not installed)."""
 
-import sys
 import zipfile
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT), str(ROOT / "plugin"), str(ROOT / "tests")]
-
-import fixtures as fx  # noqa: E402
-from kimport.app.preview import Previewer  # noqa: E402
-from kimport.importing.importer import import_archive  # noqa: E402
-from kimport.kicad.env import find_kicad_cli  # noqa: E402
-from kimport.kicad.kicadcli import KicadCli  # noqa: E402
-from kimport.kicad.sexpr import QStr, dumps, find, find_all, parse  # noqa: E402
-from kimport.libraries.library import Library  # noqa: E402
-from kimport.libraries.profile import LibraryProfile  # noqa: E402
-from kimport.standard import engine as standardize  # noqa: E402
+import fixtures as fx
+from kimport.app.preview import Previewer
+from kimport.importing.importer import import_archive
+from kimport.kicad.env import find_kicad_cli
+from kimport.kicad.kicadcli import KicadCli
+from kimport.kicad.sexpr import QStr, dumps, find, find_all, parse
+from kimport.libraries.library import Library
+from kimport.libraries.profile import LibraryProfile
+from kimport.standard import engine as standardize
 
 CLI = KicadCli(find_kicad_cli())
 pytestmark = pytest.mark.skipif(not CLI.available, reason="kicad-cli not found")

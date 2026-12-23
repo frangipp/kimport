@@ -22,3 +22,4 @@ include = ["kimport*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [".", "plugin", "tests", "tools"]

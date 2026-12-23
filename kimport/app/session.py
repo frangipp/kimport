@@ -18,7 +18,8 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 from kimport.app.config import Config
 from kimport.importing import catalog, review
 from kimport.importing.catalog import ERROR_MARK, ArchiveRow
-from kimport.importing.importer import ImportPlan, Importer
+from kimport.importing.importer import Importer
+from kimport.importing.plan import ImportPlan
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
 from kimport.libraries.library import Library
