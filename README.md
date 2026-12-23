@@ -83,7 +83,7 @@ To uninstall, run the same command with `--uninstall`. Your libraries stay.
 | --- | --- |
 | KiCad | 10.0 (tested with 10.0.3). Other versions are not supported. |
 | Windows | Windows 11, 64-bit (tested) |
-| Linux, macOS | Not tested. The code has paths for both, but expect problems. |
+| Linux, macOS | Not supported yet. The automated tests pass on Linux, but the plugin is not used there: expect problems. Nothing is tested on macOS. |
 | Python | The one shipped with KiCad. The command line alone needs Python 3.9 or later. |
 
 ## Status

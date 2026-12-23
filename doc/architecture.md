@@ -19,6 +19,7 @@ kimport/     core: everything that reads or writes files, no user interface
 plugin/      the window opened by the KiCad button
 tools/       plugin installation, icons, pictures of the documentation
 tests/       automated tests
+.github/     the same tests, run by GitHub at every change
 ```
 
 The window and the command line both call the core, and both write through the same

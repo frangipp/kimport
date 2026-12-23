@@ -33,7 +33,7 @@ wxPython comes with KiCad, so make the test environment from KiCad's Python (onc
     .venv\Scripts\python -m pip install pytest pyflakes
 
     .venv\Scripts\python -m pytest -q
-    .venv\Scripts\python -m pyflakes kimport plugin
+    .venv\Scripts\python -m pyflakes kimport plugin tools
     .venv\Scripts\python -m kimport --help
 
 Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
@@ -61,4 +61,6 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Button, start from KiCad, open project | `tools/install_plugin.py`, `plugin/plugin.json`, `plugin/kimport_action.py`, `kimport/kicad/api.py`, `env.py` | `test_kicad_plugin.py` |
 | Look of the window | `plugin/window/controls/` | `test_controls.py`, `test_window.py` |
 | Promises of the README on the files of the user | "Why an LLM?" in `README.md` | `test_safety.py` |
+| Tests run by GitHub, badge | `.github/workflows/tests.yml`, [doc/development.md](doc/development.md) | |
+| Pictures and animations of the docs | `tools/make_screenshots.py`, `make_gifs.py`, [doc/development.md](doc/development.md) | |
 | Command line | `kimport/cli.py` | `test_config.py` |

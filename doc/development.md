@@ -21,9 +21,26 @@ To test real archives, put them in `tests/corpus/<source>/`, where `<source>` is
 provider identifier from `importing/sources.py`. This folder is ignored by git, because the models
 usually cannot be redistributed.
 
-GitHub runs the tests at every push on `main` and for every pull request
-(`.github/workflows/tests.yml`): on Windows with wxPython, on Linux with KiCad 10, and without
-either on Python 3.9. The badge of the README shows the last result on `main`.
+`tests/test_safety.py` checks what the README promises about the files of the user ("Why an
+LLM?"): nothing written before "Apply", backups identical to the originals, a failed write that
+breaks no file, no file written elsewhere. It works on a library already in use, and records
+every file that Python opens for writing. Change a promise and its test together. Two promises
+are checked elsewhere: the pads and the pins in `test_standardize.py`, the copy of the library
+tables in `test_registration.py`.
+
+### On GitHub
+
+`.github/workflows/tests.yml` runs the tests at every push on `main` and for every pull request.
+The badge of the README shows the last result on `main`.
+
+| Job | What it has | What it skips |
+| --- | --- | --- |
+| Windows | Python 3.11 and wxPython 4.2, like KiCad 10. Runs `pyflakes` too | What needs `kicad-cli` |
+| Linux with KiCad 10 | The latest KiCad 10.0, wxPython, a virtual screen | |
+| Command line alone | Python 3.9, the oldest supported | The window, and what needs `kicad-cli` |
+
+The real archives (`tests/corpus/`) are never there. The log of a job lists the tests it skipped,
+and why.
 
 ## Trying a change in KiCad
 
@@ -42,9 +59,22 @@ same one share the same API address.
 `python3 tools/make_screenshots.py` makes them again from the real window, with made-up
 components. It needs Linux, wxPython, `kicad-cli`, `xvfb-run` and ImageMagick.
 
-`python3 tools/make_gifs.py` makes the two animations of the README again, with KiCad itself.
-It also needs KiCad 10, Pillow, openbox, xdotool and gifsicle. Run it after a change that shows
-in the window.
+`python3 tools/make_gifs.py` makes the two animations of the README again, with KiCad itself, in
+about two minutes. `use` or `install` after the command makes only one. It also needs KiCad 10,
+Pillow, openbox, xdotool, gifsicle, and the Inter and DejaVu fonts. On Ubuntu 24.04, with the
+`ppa:kicad/kicad-10.0-releases` repository:
+
+```
+sudo apt install --no-install-recommends kicad python3-wxgtk4.0 python3-pil xvfb xauth \
+    imagemagick openbox xdotool gifsicle fonts-inter fonts-dejavu-core
+```
+
+Run both scripts after a change that shows in the window, then look at the result:
+
+- `use` finds the buttons of kimport by itself. `install` clicks at fixed places in KiCad and in
+  the Libraries step: if one of them moves, correct the numbers in `install()`.
+- Both scripts work in `/tmp/my_board`, delete it at the end, and refuse to start if it exists.
+- Only show made-up components: the models of the providers usually cannot be redistributed.
 
 ## Adding a provider
 
