@@ -135,8 +135,9 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
   administrator rights, nothing else to install.
 - **It asks before it downloads a program.** To convert an EasyEDA part, kimport needs
   `easyeda2kicad`. It is downloaded once, only if you agree, and its checksum is verified.
-- **It says what it sends.** A search sends the part number to easyeda.com, and nothing else
-  about you or your project. Untick **Search EasyEDA / LCSC too** to stay on your computer.
+- **It says what it sends.** A search sends the part number to easyeda.com, an import from
+  EasyEDA asks it for that part, and nothing else about you or your project is sent. Untick
+  **Search EasyEDA / LCSC too** to search only on your computer.
 - **Archives are not trusted.** Nothing inside a `.zip` is ever run, and an archive that
   tries to write outside its folder is refused.
 
@@ -160,4 +161,6 @@ downloaded component. If something looks wrong,
 
 [MIT](LICENSE). EasyEDA parts are converted by
 [easyeda2kicad](https://github.com/uPesy/easyeda2kicad.py), a separate program (AGPL-3.0) that
-is not part of kimport: it is downloaded from PyPI only if you agree.
+is not part of kimport: it is downloaded from PyPI only if you agree. The components you import
+keep the terms of the site they come from: for EasyEDA, see
+[Conditions of EasyEDA](doc/usage.md#conditions-of-easyeda).

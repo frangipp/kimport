@@ -94,6 +94,22 @@ as explained at the top of `found.py`. Then give it an identifier and a place in
 `DETECTORS`; and add it to `kimport/app/finder.py`. A site that needs an account only gets an
 address, in `sites.py`.
 
+The tests never go on the internet: `conftest.py` refuses every request, and `fixtures.py` has a
+made-up answer of EasyEDA and a small program in place of the converter. So also try a change
+with the real site (the second command needs a library, see `setup`):
+
+```
+python -m kimport search NE555P
+python -m kimport search NE555P --get C46749 --converter --dry-run
+```
+
+## Updating easyeda2kicad
+
+Read what changed in the new version, its licence included. Then change `VERSION`, `URL` and
+`SHA256` together in `kimport/search/converter.py`, with the values of the `.whl` file on
+[PyPI](https://pypi.org/project/easyeda2kicad/#files), and import a few real parts as above. Each
+version has its own folder: kimport asks the user again before it downloads the new one.
+
 ## Adding a provider
 
 Add an entry to `DETECTORS` in `kimport/importing/sources.py`: an identifier, a label and a list of
