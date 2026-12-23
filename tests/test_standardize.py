@@ -369,17 +369,36 @@ def test_similar_pins_become_one():
     plan = _plan([_pins_symbol(pins, arrow.format(0) + arrow.format(10))])
     before = _pin_table(plan.symbols[0].node)
     assert MERGE not in _fixes(plan, {MERGE: False})
-    fix = _fixes(plan, {"arrows": False})[MERGE]
+    fix = _fixes(plan, {"arrows": False, "stack_hide": False})[MERGE]
     assert fix.applied and fix.part == "VSS"
     assert fix.text == "VSS_1, VSS_2, VSS → VSS[6] [7, A2, A10, B1, B2, B3]"
     table = _pin_table(plan.symbols[0].node)
     assert table.pop("[7,A2,A10,B1,B2,B3]") == ("VSS[6]", "power_in", 5)        # with room around
+    assert "0" not in _number_sizes(plan).values()
     assert table == {n: before[n] for n in "123"}             # not connected is not a signal
     assert not find_all(find_all(plan.symbols[0].node, "symbol")[0], "polyline")
 
     plan.standard.choices[fix.key] = False
     _fixes(plan)
     assert _pin_table(plan.symbols[0].node) == before
+
+
+def _number_sizes(plan):
+    return {pin_text(p, "number"): find(find(find(find(p, "number"), "effects"), "font"), "size")[1]
+            for _, p in pins_of(plan.symbols[0].node)}
+
+
+def test_the_numbers_of_a_stacked_pin_are_hidden():
+    pins = [("power_in", "1", "VIN", 0), ("power_in", "2", "VIN", 5), ("input", "3", "EN", 7.5),
+            ("power_in", "[4-6]", "GND", -5)]                # it came stacked
+    plan = _plan([_pins_symbol(pins)])
+    _fixes(plan)
+    assert _number_sizes(plan) == {"[1,2]": "0", "3": "1.27", "[4-6]": "0"}
+    assert _pin_table(plan.symbols[0].node)["[1,2]"][2] == 5         # the highest: no text there
+    _fixes(plan, {"text": False})
+    assert _number_sizes(plan)["[1,2]"] == "0"
+    _fixes(plan, BUILT_IN[KLC])
+    assert set(_number_sizes(plan).values()) == {"1.27"}
 
 
 def test_a_stacked_pin_can_be_stacked_again():

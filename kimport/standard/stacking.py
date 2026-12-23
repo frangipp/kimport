@@ -8,7 +8,7 @@ import re
 from typing import List, Optional, Tuple
 
 from kimport.kicad.sexpr import Node, QStr, find, find_all, head
-from kimport.standard.drawing import is_hidden
+from kimport.standard.drawing import is_hidden, set_font
 from kimport.standard.fixes import Fix, State, untouchable
 from kimport.standard.pins import (base_name, over_a_pin, pad_numbers, pin_ends, pin_lines,
                                    pin_text, pins_of, units_of)
@@ -38,7 +38,7 @@ def merge_pins(state: State, options, name: str, sym: Node) -> Node:
             continue
         signal = key[1]
         names = list(dict.fromkeys(pin_text(p, "name") for p in pins))
-        stacked = _stack(trial, pins, signal, bool(options["stack_count"]))
+        stacked = _stack(trial, pins, signal, options)
         fix = Fix(MERGE, "symbol", name, f"{', '.join(names)} → {stacked}",
                   *_same_signal(signal, len(names) > 1), part=signal)
         state.fixes.append(fix)
@@ -74,10 +74,10 @@ def _same_signal(name: str, numbered: bool) -> Tuple[bool, bool, str]:
         "check in the datasheet that these pads are the same signal"
 
 
-def _stack(sym: Node, pins: List[Node], name: str, count: bool) -> str:
+def _stack(sym: Node, pins: List[Node], name: str, options) -> str:
     """Keep one of ``pins`` for all of them; returns its new name and number. KiCad writes a
     long number on several lines, over the pins nearby: the pin with the most room stays, then
-    the highest."""
+    the highest. No room is needed if the number is hidden."""
     shown = [p for p in pins if not is_hidden(p)] or pins
     members = {id(p) for p in pins}
     units = [find_all(unit, "pin") for _, unit in units_of(sym)]
@@ -86,6 +86,8 @@ def _stack(sym: Node, pins: List[Node], name: str, count: bool) -> str:
 
     def rank(pin: Node):
         outer, _, angle = pin_ends(pin)
+        if options["stack_hide"]:
+            return 0, -outer[1], outer[0]
         room = min((math.dist(outer, e[0]) for e in ends if e[2] == angle), default=ROOM)
         return -round(min(room, ROOM), 3), -outer[1], outer[0]
 
@@ -101,7 +103,9 @@ def _stack(sym: Node, pins: List[Node], name: str, count: bool) -> str:
     first[1] = min(kinds, key=lambda k: {"power_in": 0, "power_out": 1, "passive": 3,
                                          "unspecified": 4}.get(k, 2))
     numbers = sorted({n for p in pins for n in pad_numbers(p)}, key=_natural)
-    name += f"[{len(numbers)}]" if count else ""
+    name += f"[{len(numbers)}]" if options["stack_count"] else ""
     find(first, "name")[1] = QStr(name)
     find(first, "number")[1] = QStr(f"[{','.join(numbers)}]")
+    if options["stack_hide"]:
+        set_font(find(first, "number"), 0)
     return f"{name} [{', '.join(numbers)}]"

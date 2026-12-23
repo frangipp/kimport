@@ -14,7 +14,7 @@ from kimport.standard.drawing import is_hidden, justify, set_at, set_font, set_h
 from kimport.standard.fixes import Context, RuleFunction, unsure
 from kimport.standard.pins import (over_a_pin, pad_numbers, pin_direction, pin_ends, pin_lines,
                                    pins_of, units_of)
-from kimport.standard.rules import KEEP_REFERENCES
+from kimport.standard.rules import KEEP_REFERENCES, MERGE
 
 GRID = 1.27                 # symbols: pins must end on it
 
@@ -198,12 +198,14 @@ def _text(sym: Node, ctx: Context) -> Optional[str]:
     if ki.symbol_extends(sym):
         return None                # drawn by its parent
     size, gap = ctx.options["text_size"], ctx.options["pin_name_offset"]
+    hide = ctx.options[MERGE] and ctx.options["stack_hide"]
     before = dumps(sym)
     for _, pin in pins_of(sym):
         for what in ("name", "number"):
             n = find(pin, what)
             if n is not None:
-                set_font(n, size)
+                stacked = what == "number" and len(pad_numbers(pin)) > 1
+                set_font(n, 0 if hide and stacked else size)
     offset = find(find(sym, "pin_names") or [], "offset")
     if offset is not None and float(offset[1]) != gap:
         offset[1] = fmt(gap)

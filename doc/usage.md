@@ -58,7 +58,7 @@ once. Several libraries can follow the same configuration.
 | Fields | Keeps only the standard fields. An empty description or datasheet is filled in from the others. Option: keep the order references (manufacturer, part numbers) | not kept | not kept |
 | Reference prefix | `IC` becomes `U`, `P` becomes `J`… | | |
 | Pin length | Same length for every pin. The body stays in place | 5.08 mm (200 mils) | 2.54 mm, and 1.27 mm more for each character of the pin number after the second one |
-| Stack similar pins | Several `VSS` pins (or `VSS_1`, `VSS_2`…) become one, see below | named `VSS[4]` | named `VSS` |
+| Stack similar pins | Several `VSS` pins (or `VSS_1`, `VSS_2`…) become one, see below | named `VSS[4]`, number hidden | named `VSS`, number visible |
 | Text size and position | Reference and value above the body | 1.27 mm | 1.27 mm |
 | Body | One outline, background colour | 0.254 mm | 0.254 mm |
 | Arrows over the pins | Removes the arrows Ultra Librarian draws on the pins | | |
@@ -74,7 +74,8 @@ fix that would do so is dropped.
 
 **Stack similar pins.** One pin stays, with all the pad numbers: `[A2,E3,E6]`. KiCad 10
 connects it to each of these pads. The others are removed. Its name tells how many pads it
-stands for, `GND[5]`; with KLC strict, the name stays `GND`. Grounds and supplies are ticked for
+stands for, `GND[5]`; its number is hidden with a text
+size of 0. With KLC strict, the name stays `GND` and the number is visible. Grounds and supplies are ticked for
 you. Other names (`OUT_1` and `OUT_2`, for example) may be two different signals: check the
 datasheet, then tick them. Pins marked as not connected are never stacked. The place of the
 removed pins stays empty.

@@ -66,7 +66,9 @@ RULES = (
          "Several GND pins become one pin with all their numbers, [A2,E3,E6]: KiCad 10 connects "
          "it to every pad. The other pins are removed.", (
              Setting("stack_count", "Count the pads in the name, GND[5]", True, False,
-                     help="The official KiCad libraries keep the name alone, GND"),), major=True),
+                     help="The official KiCad libraries keep the name alone, GND"),
+             Setting("stack_hide", "Hide the numbers of the pin", True, False,
+                     help="Text size of 0: the pads stay connected")), major=True),
     Rule("text", "symbol", "Text size and position", "Reference and value above the body", (
         Setting("text_size", "Size", 1.27, 1.27, 0.5, 5),
         Setting("pin_name_offset", "Pin name offset", 0.508, 0.508, 0, 5))),
