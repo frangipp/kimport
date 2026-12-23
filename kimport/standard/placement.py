@@ -104,6 +104,7 @@ class _Pads:
         self.holes, self.count = len(holes), len(holes) + len(flat)     # then the bare holes
         self.boxes = [Box(b.x1, -b.y2, b.x2, -b.y1).grown(REACH)
                       for b in (p.box for p in holes + flat + bare)]
+        self.drills = [Box(h.x1, -h.y2, h.x2, -h.y1).grown(REACH) for h in (p.hole for p in holes)]
         self.cells: Dict[Tuple[int, int], List[int]] = {}
         for i, b in enumerate(self.boxes):
             for cx in range(int(b.x1 // self.CELL), int(b.x2 // self.CELL) + 1):
@@ -114,15 +115,17 @@ class _Pads:
         return [i for i in self.cells.get((int(x // self.CELL), int(y // self.CELL)), ())
                 if _within(self.boxes[i], x, y)]
 
-    def fit(self, points: Sequence[Point], dx: float, dy: float) -> _Fit:
-        """``points``: those of the model, the lowest first."""
+    def fit(self, points: Sequence[Point], dx: float, dy: float, tight: bool = False) -> _Fit:
+        """``points``: those of the model, the lowest first. ``tight``: what is over the copper
+        of a hole, such as the shoulder of a pin, rests on the board."""
         level, below, contacts = None, {}, {}
         for x, y, z in points:
             x, y = x + dx, y + dy
             if level is not None and z > level + CONTACT:
                 break
             pads = self.under(x, y)
-            hole = next((i for i in pads if i < self.holes or i >= self.count), None)
+            hole = next((i for i in pads if i >= self.count or i < self.holes
+                         and (not tight or _within(self.drills[i], x, y))), None)
             if level is None and hole is not None:
                 below.setdefault(hole, []).append((x, y, z))
                 continue
@@ -191,13 +194,16 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
                 centred = target.fit(turned, x, y)
                 if centred[:3] >= fit[:3]:
                     dx, dy, fit = x, y, centred
+            tight = target.fit(turned, dx, dy, True) if fit.filled else fit
+            passes = tight[:3] == fit[:3]        # the pins are thin enough for the holes
+            fit = tight if passes else fit
             far = min(outline.farthest_side(Box(p.x1 + dx, p.y1 + dy, p.x2 + dx, p.y2 + dy))
                       for p in parts) if outline and target.holes else 0
             offset = (round(dx, 3) + 0.0, round(dy, 3) + 0.0, round(-fit.level, 3) + 0.0)
-            found.append(((*fit[:3], -far), Placement(offset, rotate)))
+            found.append(((*fit[:3], passes, -far), Placement(offset, rotate)))
     found.sort(key=lambda f: f[0], reverse=True)
     top = found[0][0]                        # the outline only tells equal ones apart
-    best = [p for score, p in found if score[:3] == top[:3] and score[3] >= top[3] - SAME]
+    best = [p for score, p in found if score[:4] == top[:4] and score[4] >= top[4] - SAME]
     if (now.touched >= top[0] - 0.02 and now.touched >= POOR and now.filled >= top[1] - 0.02
             and now.inside >= top[2] - 0.2 and height_ok):
         return Verdict(now.touched, now.touched, None)

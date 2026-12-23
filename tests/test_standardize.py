@@ -356,6 +356,13 @@ def test_a_height_is_not_corrected_without_asking():
     assert not verdict.sure and "height" in verdict.note
 
 
+def test_the_shoulders_of_the_pins_rest_on_the_board():
+    """Like a TO-220: the top of its pins is too wide for the holes."""
+    shoulders = [_block(x - .7, y - .2, -1, x + .7, y + .2, 0.5) for x, y in ((-2, 1), (2, 0))]
+    verdict = check(PIN_PART + shoulders, _pads(HOLES), PIN_BODY, Placement(rotate=(90, 0, 0)))
+    assert verdict.sure and verdict.placement.offset == (0, 0, 1)
+
+
 def test_two_pins_do_not_tell_the_direction():
     solids = [_block(-3, -1, 0, 3, 1, 4), PINS[0], PINS[1]]
     pads = _pads('(pad "1" thru_hole rect (at -2 -1) (size 1.6 1.6) (drill 1)) '
