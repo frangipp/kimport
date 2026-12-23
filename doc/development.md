@@ -41,10 +41,36 @@ same one share the same API address.
 
 `python3 tools/make_screenshots.py` makes them again from the real window, with made-up
 components. It needs Linux, wxPython, `kicad-cli`, `xvfb-run` and ImageMagick.
+`tools/make_icons.py` draws the icons of the plugin.
 
 `python3 tools/make_gifs.py` makes the two animations of the README again, with KiCad itself.
 It also needs KiCad 10, Pillow, openbox, xdotool and gifsicle. Run it after a change that shows
 in the window.
+
+## Where new code goes
+
+- It reads or writes files, or decides something: `kimport/`, in the first folder that has all
+  it needs (see [architecture.md](architecture.md)). It can then be tested without the window.
+- It is shown on screen: `plugin/window/`, in `pages/` for one step, in `controls/` if several
+  pages use it.
+- `tools/install_plugin.py` copies whole folders, so a new module needs no other declaration.
+  A new folder needs an `__init__.py`.
+
+## Adding a rule to Standardize
+
+1. Describe it in `RULES`, in `kimport/standard/rules.py`, with its settings and their two
+   values (kimport, KLC). The window and the settings file follow.
+2. Write its function in `symbols.py` or `footprints.py`: it changes the item it receives, and
+   returns what it did, or nothing. Add it to `SYMBOL_RULES` or `FOOTPRINT_RULES`, whose order
+   is the order of the fixes.
+3. Add a test to `tests/test_standardize.py`.
+
+## Adding a source to the search
+
+Write a module in `kimport/search/` with a `label`, `search(text)` and `fetch(found, folder)`,
+as explained at the top of `found.py`. Then give it an identifier and a place in `rank`, in
+`found.py`; a label in `label_for`, in `kimport/importing/sources.py`, if it is not one of
+`DETECTORS`; and add it to `kimport/app/finder.py`. A site that needs an account only gets an address, in `sites.py`.
 
 ## Adding a provider
 

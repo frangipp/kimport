@@ -8,7 +8,8 @@
 | wxPython, shipped with KiCad | The plugin window |
 | KiCad IPC API | Launching the plugin from the PCB editor, finding the open project |
 | `kicad-cli` | Converting legacy and older file formats, drawing the previews |
-| pytest | Tests |
+| `easyeda2kicad` | Converting EasyEDA parts; a separate program, downloaded only if the user agrees |
+| pytest, GitHub Actions | Tests |
 
 The plugin installs no dependency.
 
@@ -27,8 +28,8 @@ never the opposite.
 
 ### Core (`kimport/`)
 
-Each folder uses only those listed before it, and `files.py` (atomic writes, path comparison,
-free names). One exception: a library profile takes the name of the default configuration
+Each folder is a layer: it uses only those listed before it, and `files.py` (atomic writes,
+path comparison, free names). One exception: a library profile takes the name of the default configuration
 from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line, is on top.
 
 `kicad/`, the files and programs of KiCad:
@@ -56,7 +57,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role | Must not |
 | --- | --- | --- |
 | `archive.py` | Safe extraction, inventory of the files | Run or trust anything in an archive |
-| `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
+| `sources.py` | Provider detection (`DETECTORS`); origin written in the archives made by `search/` | Influence what is imported |
 | `plan.py` | `ImportPlan`: the items read, their conflicts, the choices made; `ImportResult` | Read or write a library |
 | `reader.py` | `read_archive`: an archive becomes an `ImportPlan` | Look at the library |
 | `vrml.py` | The scale a VRML model needs in KiCad | Guess the scale of a file that has its own |
@@ -133,6 +134,30 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 A page receives the session and the window. It reads the session, calls the window to
 act, and is redrawn by it. Pages do not know each other.
 
+### Tests (`tests/`)
+
+A test file covers a subject, not a module: the table of [CLAUDE.md](../CLAUDE.md) gives the
+code and the tests of each task. Shared by all of them:
+
+| Module | Role |
+| --- | --- |
+| `fixtures.py` | Made-up archives, one per provider, and 3D files |
+| `conftest.py` | Folders, libraries and web answers prepared for the tests |
+| `test_corpus.py` | Runs on real archives, if there are some in `tests/corpus/` |
+| `test_safety.py` | The promises of the README on the files of the user |
+
+### Files written by kimport
+
+| Where | What | Written by |
+| --- | --- | --- |
+| Folders of a library | Symbols, footprints, 3D models | `library.py` |
+| `.kimport/` in the root folder of a library | History, `backups/`, `trash/` | `library.py` |
+| Library tables and favourites of KiCad | One entry per library | `tables.py`, for `registration.py` |
+| Settings folder (`%APPDATA%\kimport` on Windows) | `config.json` and its copy | `config.py` |
+| `archives/` in the settings folder | Archives made from search results | `found.py` |
+| `tools/` in the settings folder | `easyeda2kicad`, if the user agreed | `converter.py` |
+| Temporary folders, deleted after use | Extracted archives, conversions, drawings | `reader.py`, `preview.py` |
+
 ## How a search works
 
 `app/finder.py` asks every source at the same time, and shows each answer when it comes. The
@@ -149,11 +174,14 @@ source, delete that module and `converter.py`, and their uses in `finder.py`.
 1. **Extract** the archive into a temporary folder.
 2. **Detect** the provider. Each one has weighted clues (archive name, folders, text in
    the files); the best score above a threshold wins, otherwise the source is
-   `generic`. This only affects the label, not the import.
+   `generic`. An archive made by the search says itself where it comes from. This only
+   affects the label and the part number shown, not what is imported.
 3. **Read** the symbols and footprints. Current formats are preferred; legacy `.lib`
    and `.mod` files are converted with `kicad-cli`.
-4. **Link** each footprint to its 3D model (path already in the footprint, then same
-   name, then the only one left) and each symbol to its footprint.
+4. **Link** each footprint to its 3D model: path already in the footprint, then same name,
+   then the only one left, then a name that contains the other. STEP models come first; a
+   VRML model is only used for a footprint left without one. Each symbol is linked to its
+   footprint in the same way; if several are possible, the user chooses.
 5. **Compare** with the target library to find duplicates and conflicts.
 6. **Standardize** (always in the window, `--standardize` on the command line): each rule
    gives a fix or nothing. The items are rebuilt from their original state at every
@@ -187,8 +215,8 @@ the same kind of plan from an existing library.
   symbol is missing, so a parent still in use is not removed.
 - **One task at a time.** Long operations run in order on a single background thread.
   On closing, the current task is given time to finish and the pending ones are dropped.
-  Drawings and the fixes ticked by the user have their own threads, so they never wait
-  behind an import.
+  Drawings, searches and the fixes ticked by the user have their own threads, so they never
+  wait behind an import.
 - **The window stays free.** A result coming from the background redraws the page in front
   only. `engine.compute` works on copies, in the background; `engine.commit` puts
   the result in the plan, in the UI thread. "Apply" waits for the last result.
