@@ -18,6 +18,18 @@ has nothing to do for now.
    each one is added to KiCad. Changes are written by **Save**; leaving the step with
    unsaved changes asks whether to save them. A message at the top tells when KiCad must be
    restarted to see the change.
+   - **New**, **Duplicate** and **Delete** manage the libraries, chosen in the list next
+     to them. Only one KiCad project is set at a time, and it is the only absolute path
+     shown: the others are written from it, `${KIPRJMOD}/...`.
+   - The layout (symbol file, footprint folder, 3D folder, `{name}` standing for the
+     library name) is shown as the tree it will make, folders first. **Default layout**
+     puts it back.
+   - **Add to KiCad** (on by default) registers the library in the **Local (project)**
+     tables (the default) or the **Global** ones. **Favorite** (on by default) pins it at
+     the top of KiCad's library lists.
+   - **Delete** asks whether to remove the library from the settings only, or to move its
+     files to `.kimport/trash/` too, when you click **Save**. A folder used by another
+     library is kept.
 2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
@@ -52,6 +64,10 @@ has nothing to do for now.
      It is greyed out while a conflict has no choice. **Discard changes** drops them
      without writing anything. Changes waiting for another library are named at the
      top: choose that library in the band to review them.
+
+The window closes by itself when KiCad closes. Closing it while a task is running, or
+with changes not applied, asks first. The task in progress always finishes before the
+window closes, so no library is left half-written; the tasks still waiting are cancelled.
 
 ## Search by part number
 
