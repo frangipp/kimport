@@ -206,3 +206,52 @@ def process_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+class KicadProcess:
+    """The KiCad that launched kimport.
+
+    Its process goes on for a while after its last window has closed: ``shown`` tells when
+    KiCad is closed for the user, ``running`` when it has really ended."""
+
+    def __init__(self, pid: int):
+        self.pid = pid
+        self._window: Optional[int] = None      # one of its windows, asked first
+
+    def running(self) -> bool:
+        return process_alive(self.pid)
+
+    def shown(self) -> Optional[bool]:
+        """KiCad has a window on the screen, even minimised. None: no way to know."""
+        if platform.system() != "Windows":
+            return None
+        if self._window is None or not _shows(self._window, self.pid):
+            self._window = _window_of(self.pid)
+        return self._window is not None
+
+
+def _shows(window: int, pid: int) -> bool:
+    """``window`` is a visible window of the process, with a title (its hidden helpers have
+    none)."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.windll.user32
+    owner = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(wintypes.HWND(window), ctypes.byref(owner))
+    return (owner.value == pid and bool(user32.IsWindowVisible(wintypes.HWND(window)))
+            and user32.GetWindowTextLengthW(wintypes.HWND(window)) > 0)
+
+
+def _window_of(pid: int) -> Optional[int]:
+    import ctypes
+    from ctypes import wintypes
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def look(window, _):
+        if _shows(window, pid):
+            found.append(window)
+        return not found                        # the first one is enough
+
+    ctypes.windll.user32.EnumWindows(look, 0)
+    return found[0] if found else None

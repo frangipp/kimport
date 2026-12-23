@@ -67,9 +67,10 @@ has nothing to do for now.
      without writing anything. Changes waiting for another library are named at the
      top: choose that library in the band to review them.
 
-The window closes by itself when KiCad closes. Closing it while a task is running, or
-with changes not applied, asks first. The task in progress always finishes before the
-window closes, so no library is left half-written; the tasks still waiting are cancelled.
+Closing the window while a task is running, or with changes not applied, asks first. When
+KiCad closes, kimport closes too, without asking: on Windows its window goes away with the last
+one of KiCad. The task in progress always finishes before the program ends, even with the window
+gone, so no library is left half-written; the tasks still waiting are cancelled.
 
 ## Search by part number
 

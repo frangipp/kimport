@@ -17,6 +17,7 @@ session and call the window.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import List, Set
 
@@ -30,7 +31,7 @@ from kimport.importing import catalog, review
 from kimport.importing.catalog import ERROR_MARK, ArchiveRow
 from kimport.importing.watcher import DownloadWatcher
 from kimport.kicad import geometry as geo
-from kimport.kicad.env import kicad_pid, process_alive
+from kimport.kicad.env import KicadProcess, kicad_pid
 from kimport.libraries import registration
 from kimport.libraries.library import Library
 from kimport.search.easyeda import TERMS
@@ -51,6 +52,10 @@ from window.worker import Worker
 
 # Longest wait for the current task when closing (seconds).
 SHUTDOWN_TIMEOUT = 60
+# How often KiCad is looked at (milliseconds), and how long it may stay without a window before
+# kimport closes even if its process goes on (seconds).
+KICAD_CHECK = 200
+KICAD_GONE = 5
 STEPS = ("Libraries", "Import", "Standardize", "Review")
 LIBRARIES, IMPORT, STANDARDIZE, REVIEW = range(4)
 # KiCad 10 reads the library tables when it starts or opens the project, and writes its own
@@ -119,11 +124,14 @@ class MainFrame(wx.Frame):
 
         self.timer = wx.Timer(self)            # watches the downloads
         self.Bind(wx.EVT_TIMER, self.on_timer, self.timer)
-        self.kicad = kicad_pid()               # closes together with KiCad
+        pid = kicad_pid()                      # closes together with KiCad
+        self.kicad = KicadProcess(pid) if pid else None
+        self.kicad_seen = False                # a window of KiCad was found
+        self.kicad_gone = 0.0                  # when its last window went away
         self.kicad_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.on_kicad_timer, self.kicad_timer)
         if self.kicad:
-            self.kicad_timer.Start(2000)
+            self.kicad_timer.Start(KICAD_CHECK)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.reload()
         fit_on_screen(self, 1060, 760)
@@ -547,16 +555,40 @@ class MainFrame(wx.Frame):
     # ================================================================ closing
     def on_kicad_timer(self, _):
         """KiCad closed: close too, without asking. The current task finishes
-        (``on_close``), the pending ones are dropped."""
-        if self.kicad and not process_alive(self.kicad):
-            self.kicad_timer.Stop()
-            for win in wx.GetTopLevelWindows():  # open modal dialogs included
-                if isinstance(win, wx.Dialog) and win.IsModal():
-                    win.EndModal(wx.ID_CANCEL)
-            self.Close(force=True)
-            # An open native message box would block the exit: force it, as on_close
-            # has already stopped the worker thread.
-            wx.CallLater(3000, os._exit, 0)
+        (``on_close``), the pending ones are dropped.
+
+        KiCad needs seconds to end after its last window has closed: kimport hides at once,
+        and comes back if KiCad does."""
+        if not self.kicad.running():
+            self._close_with_kicad()
+            return
+        shown = self.kicad.shown()
+        if shown:
+            self.kicad_seen = True
+            if self.kicad_gone:
+                self.kicad_gone = 0.0
+                self.Show()
+        elif shown is False and self.kicad_seen:
+            if not self.kicad_gone:
+                self.kicad_gone = time.monotonic()
+                self._end_dialogs()
+                self.Hide()
+            elif time.monotonic() - self.kicad_gone > KICAD_GONE:
+                self._close_with_kicad()
+
+    @staticmethod
+    def _end_dialogs() -> None:
+        for win in wx.GetTopLevelWindows():
+            if isinstance(win, wx.Dialog) and win.IsModal():
+                win.EndModal(wx.ID_CANCEL)
+
+    def _close_with_kicad(self) -> None:
+        self.kicad_timer.Stop()
+        self._end_dialogs()
+        self.Close(force=True)
+        # An open native message box would block the exit: force it, as on_close
+        # has already stopped the worker thread.
+        wx.CallLater(500, os._exit, 0)
 
     def on_close(self, evt):
         pending = self.worker.pending

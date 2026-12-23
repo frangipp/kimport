@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -9,7 +11,7 @@ import pytest
 import install_plugin
 from kimport.kicad import api as kicad_api, env as kicad_env
 from kimport.kicad.api import decode, encode
-from kimport.kicad.env import KICAD_EXES, find_ancestor, process_alive
+from kimport.kicad.env import KICAD_EXES, KicadProcess, find_ancestor, process_alive
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -73,3 +75,26 @@ def test_find_kicad_ancestor_through_venv_launcher():
     assert find_ancestor(50, table, KICAD_EXES) == 30
     assert find_ancestor(40, {40: (1, "explorer.exe"), 1: (0, "x")}, KICAD_EXES) is None
     assert process_alive(os.getpid())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="windows of a process: Windows only")
+def test_a_program_that_goes_on_after_its_window_has_closed():
+    code = ("import ctypes, os, sys; print(os.getpid()); u = ctypes.windll.user32; "
+            "u.CreateWindowExW.restype = ctypes.c_void_p; "
+            "h = ctypes.c_void_p(u.CreateWindowExW(0, 'STATIC', 'Editor', 0x10CF0000, 0, 0, 200, "
+            "200, None, None, None, None)); print('open', flush=True); sys.stdin.readline(); "
+            "u.DestroyWindow(h); print('closed', flush=True); sys.stdin.readline()")
+    program = subprocess.Popen([sys.executable, "-c", code], text=True,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        kicad = KicadProcess(int(program.stdout.readline()))   # a venv has a launcher before it
+        for word, shown in (("open", True), ("closed", False)):
+            assert program.stdout.readline().strip() == word
+            assert kicad.shown() is shown and kicad.running()
+            program.stdin.write("\n")
+            program.stdin.flush()
+        program.wait(10)
+        assert not kicad.running()
+    finally:
+        program.kill()
+        program.communicate()
