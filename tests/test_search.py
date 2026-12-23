@@ -15,7 +15,7 @@ from kimport.importing.reader import read_archive
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
 from kimport.libraries.profile import LibraryProfile
-from kimport.search import converter, web
+from kimport.search import converter, sites, web
 from kimport.search.easyeda import EasyEda
 from kimport.search.found import EASYEDA, Found, SearchError, best
 from kimport.search.kicad_libs import KicadLibraries
@@ -134,7 +134,21 @@ def test_an_archive_cannot_invent_its_source(tmp_path):
         plan.cleanup()
 
 
+def test_a_library_is_shown_in_its_folder_not_opened(tmp_path, monkeypatch):
+    path = tmp_path / "my lib.kicad_sym"
+    assert not sites.open_page(str(path))
+    path.write_text("")
+    started = []
+    monkeypatch.setattr(sites.subprocess, "Popen", started.append)
+    for system, command in (("Windows", f'explorer /select,"{path}"'),
+                            ("Darwin", ["open", "-R", str(path)]),
+                            ("Linux", ["xdg-open", str(tmp_path)])):
+        monkeypatch.setattr(sites.platform, "system", lambda system=system: system)
+        assert sites.open_page(str(path)) and started.pop() == command
+
+
 def test_addresses_of_the_sites():
+    assert [s.name for s in SITES] == ["SnapMagic", "Ultra Librarian", "SamacSys", "Mouser"]
     assert SITES[0].url(" A/B 1&2 ") == "https://www.snapeda.com/search/?q=A%2FB%201%262"
     with pytest.raises(SearchError, match="no internet"):
         web.fetch(SITES[0].url("x"))
@@ -159,9 +173,12 @@ def test_finder(settings, online):
     jobs = finder.start("NE555P")
     assert finder.waiting == ["Your libraries", "EasyEDA / LCSC"]
     assert not finder.received(*old[1][:2], True, [])  # an older search
+    assert finder.summary() == ("Searching for NE555P…  0 results so far\n"
+                                "Your libraries: searching…    EasyEDA / LCSC: searching…")
     for request, source, job in jobs:
         assert finder.received(request, source, True, job())
-    assert finder.summary() == "1 result for NE555P" and not finder.waiting
+    assert finder.summary() == ("Search finished: 1 result for NE555P\n"
+                                "Your libraries: ✓ 0    EasyEDA / LCSC: ✓ 1")
     (found,) = finder.results
     assert finder.needs_converter(found)
     archive = finder.fetch_job(found, install=True)()
@@ -170,7 +187,7 @@ def test_finder(settings, online):
     settings.online_search = False
     ((request, source, _),) = finder.start("NE555P")
     finder.received(request, source, False, SearchError("broken"))
-    assert "⚠ Your libraries: broken" in finder.summary()
+    assert "Your libraries: ⚠ broken" in finder.summary()
     assert finder.start("  ") == []
 
 

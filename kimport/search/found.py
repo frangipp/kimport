@@ -36,7 +36,7 @@ class Found:
     package: str = ""
     description: str = ""
     datasheet: str = ""
-    page: str = ""                      # web page of the seller, when there is no datasheet
+    page: str = ""                      # where to see it: address of a web page, or a file
     contents: str = ""                  # "symbol, footprint, 3D"
 
 
@@ -61,12 +61,19 @@ def best(text: str, results: List[Found]) -> List[Found]:
     return sorted(results, key=lambda f: rank(text, f))[:MAX_RESULTS]
 
 
-def write_archive(folder: Path, name: str, found: Found, note: str,
+def archive_name(found: Found) -> str:
+    """Name of the archive made from a result: always the same for the same component."""
+    start = "LCSC" if found.source == EASYEDA else "KiCad"
+    ident = found.ident.split(":", 1)[0]            # C7950, or the library of KiCad
+    return sanitize_name(f"{start}_{ident}_{found.reference}") + ".zip"
+
+
+def write_archive(folder: Path, found: Found, note: str,
                   files: Dict[str, Union[str, bytes, Path]]) -> Path:
     """Zip of ``files`` (name in the archive: text, bytes or path), with a small file that
     tells kimport where it comes from."""
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{sanitize_name(name)}.zip"
+    path = folder / archive_name(found)
     tmp = path.with_name(path.name + ".kimport-tmp")
     origin = {"source": found.source, "reference": found.reference, "id": found.ident,
               "note": note}

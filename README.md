@@ -30,8 +30,8 @@ registers the library in KiCad.
 - **Archive import**: finds the symbols, footprints and STEP models in the archive
   and detects the provider. Unknown sources are imported too.
 - **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an
-  import in one click. For SnapMagic, Ultra Librarian and SamacSys, kimport opens the right
-  page and picks up the archive you download.
+  import in one click. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the
+  right page and picks up the archive you download.
 - **Automatic linking**: symbol → footprint → 3D model, with 3D paths relative to
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project
@@ -88,7 +88,7 @@ To uninstall, run the same command with `--uninstall`. Your libraries stay.
 
 ## Status
 
-Version 0.10.0, under development.
+Version 0.10.1, under development.
 
 | Step | State |
 | --- | --- |

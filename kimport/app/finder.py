@@ -9,7 +9,7 @@ Like in ``session.py``, the slow work is returned as *jobs* to run in the backgr
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from kimport.app.config import Config, config_path
 from kimport.kicad.env import find_kicad_cli
@@ -26,7 +26,7 @@ class Finder:
     def __init__(self, cfg: Config):
         self.text = ""                          # last search
         self.results: List[Found] = []          # the best first
-        self.errors: List[str] = []
+        self.states: Dict[str, str] = {}        # what to show for each source
         self.waiting: List[str] = []            # sources that have not answered yet
         self._request = 0
         self.folder = config_path().parent      # archives and tools, next to the settings
@@ -53,9 +53,10 @@ class Finder:
     def start(self, text: str) -> List[Tuple[int, str, Job]]:
         """Jobs (request, source, job) that look for ``text``."""
         self._request += 1
-        self.text, self.results, self.errors = text.strip(), [], []
+        self.text, self.results = text.strip(), []
         sources = self._sources() if self.text else []
         self.waiting = [s.label for s in sources]
+        self.states = {s.label: "searching…" for s in sources}
         return [(self._request, s.label, lambda s=s, text=self.text: s.search(text))
                 for s in sources]
 
@@ -65,19 +66,20 @@ class Finder:
             return False
         self.waiting.remove(source)
         if ok:
+            self.states[source] = f"✓ {len(res)}"
             self.results = sorted(self.results + res, key=lambda f: rank(self.text, f))
         else:
-            self.errors.append(f"{source}: {res}")
+            self.states[source] = f"⚠ {res}"
         return True
 
     def summary(self) -> str:
-        """What the search gave, for the log."""
+        """Two lines for the log: is it finished, and the state of each source."""
         n = len(self.results)
-        lines = [f"{n} result{'s' if n != 1 else ''} for {self.text}" if n or not self.waiting
-                 else f"Searching for {self.text}…"]
-        if self.waiting:
-            lines.append("Waiting for: " + ", ".join(self.waiting))
-        return "\n".join(lines + ["⚠ " + e for e in self.errors])
+        count = f"{n} result{'s' if n != 1 else ''}"
+        first = (f"Searching for {self.text}…  {count} so far" if self.waiting
+                 else f"Search finished: {count} for {self.text}")
+        return first + "\n" + "    ".join(f"{name}: {state}" for name, state in
+                                          self.states.items())
 
     # ================================================================ import
     def needs_converter(self, found: Found) -> bool:

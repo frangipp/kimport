@@ -112,7 +112,7 @@ class KicadLibraries:
         return best(text, [
             Found(KICAD, f"{e.library}:{e.name}", e.name, origin=f"KiCad: {e.library}",
                   package=e.package.split(":", 1)[-1], description=e.description,
-                  datasheet=e.datasheet,
+                  datasheet=e.datasheet, page=str(self.symbols / f"{e.library}.kicad_sym"),
                   contents="symbol, footprint" if e.package else "symbol")
             for e in self.index() if matches(text, e.name)])
 
@@ -138,7 +138,7 @@ class KicadLibraries:
             else:
                 note = f"the footprint {package} was not found in KiCad"
         files = {member.replace("/", "_"): content for member, content in files.items()}
-        return write_archive(folder, f"KiCad_{found.reference}", found, note, files)
+        return write_archive(folder, found, note, files)
 
     def _add_model(self, files: dict, footprint: Path) -> str:
         """Returns what to tell the user."""

@@ -1,11 +1,13 @@
 """Results of the search by part number, shown in the Import step in place of the archives.
 
-"Import" makes an archive of the selected result and prepares it: the Standardize step opens.
+Each row starts with two small buttons: "+" makes an archive of the result and adds it to the
+list of archives, the arrow opens its source. "Import" does the same as "+", then prepares the
+archive: the Standardize step opens.
 The buttons of the web sites open the page of the component in the browser, for the sources
 that need an account; the archive is then found in the Downloads folder.
 
-The panel reads the session and calls the window (import_found, open_site, open_page,
-set_online_search).
+The panel reads the session and calls the window (add_found, import_found, open_site,
+open_page, set_online_search).
 """
 
 from __future__ import annotations
@@ -15,8 +17,10 @@ from typing import TYPE_CHECKING, Callable, List, Optional
 import wx
 
 from kimport.app.session import Session
-from kimport.search.found import Found
-from kimport.search.sites import SITES
+from kimport.search.found import LIBRARY, Found
+from kimport.search.sites import SITES, is_web
+from window.controls import drawings
+from window.controls.button_list import ButtonList
 from window.controls.theme import set_enabled
 
 if TYPE_CHECKING:
@@ -33,9 +37,7 @@ class SearchPanel(wx.Panel):
         self.session, self.window = session, window
         self.results: List[Found] = []
         v = wx.BoxSizer(wx.VERTICAL)
-        self.list = wx.ListCtrl(self, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
-        for i, (name, width) in enumerate(self.COLS):
-            self.list.InsertColumn(i, name, width=self.FromDIP(width))
+        self.list = ButtonList(self, 2, self.COLS, self.on_row_button, self.row_tip)
         self.list.SetMinSize(self.FromDIP(wx.Size(300, 120)))
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, lambda e: self.update_buttons())
         self.list.Bind(wx.EVT_LIST_ITEM_DESELECTED, lambda e: self.update_buttons())
@@ -46,9 +48,9 @@ class SearchPanel(wx.Panel):
         self.import_btn = wx.Button(self, label="Import  →")
         self.import_btn.Bind(wx.EVT_BUTTON, self.on_import)
         self.sheet_btn = wx.Button(self, label="Datasheet")
-        self.sheet_btn.SetToolTip("Open it in the browser")
+        self.sheet_btn.SetToolTip("Open the datasheet in the browser")
         self.sheet_btn.Bind(wx.EVT_BUTTON,
-                            lambda e: window.open_page(self._document()))
+                            lambda e: window.open_page(self.selected().datasheet))
         self.online = wx.CheckBox(self, label="Search EasyEDA / LCSC too")
         self.online.SetToolTip("The part number is sent to easyeda.com. When off, only your "
                                "libraries and those of KiCad are searched.")
@@ -69,8 +71,8 @@ class SearchPanel(wx.Panel):
         self.site_btns = []
         for site in SITES:
             button = wx.Button(self, label=site.name)
-            button.SetToolTip(f"Search on {site.name} in the browser. Download the KiCad files "
-                              "there: kimport takes the archive from the Downloads folder.")
+            button.SetToolTip(f"Search on {site.name} in the browser. {site.hint}: "
+                              "kimport takes the archive from the Downloads folder.")
             button.Bind(wx.EVT_BUTTON, lambda e, s=site: window.open_site(s, self.wanted()))
             self.site_btns.append(button)
             row.Add(button, 0, wx.RIGHT, 6)
@@ -85,10 +87,8 @@ class SearchPanel(wx.Panel):
         try:
             self.list.DeleteAllItems()
             for i, f in enumerate(self.results):
-                self.list.InsertItem(i, f.reference)
-                for col, text in enumerate((f.origin, f.manufacturer, f.package, f.contents,
-                                            f.description), 1):
-                    self.list.SetItem(i, col, text)
+                self.list.add_row(self._icons(f), (f.reference, f.origin, f.manufacturer,
+                                                   f.package, f.contents, f.description))
                 if f == keep:
                     self.list.Select(i)
         finally:
@@ -105,27 +105,49 @@ class SearchPanel(wx.Panel):
         found = self.selected()
         return found.reference if found else self.session.finder.text
 
-    def _document(self) -> str:
-        found = self.selected()
-        return found.datasheet or found.page if found else ""
+    # ----------------------------------------------------------- buttons of a row
+    def _can_add(self, found: Found) -> bool:
+        return (found.source != LIBRARY and not self.window.fetching(found)
+                and self.session.archive_row(found) is None)
 
+    def _icons(self, found: Found) -> tuple:
+        added = self.session.archive_row(found) is not None
+        return (drawings.ADDED if added else drawings.ADD if self._can_add(found)
+                else drawings.ADD_OFF, drawings.OPEN if found.page else drawings.OPEN_OFF)
+
+    def row_tip(self, row: int, button: int) -> str:
+        """What a click would do, or why it does nothing."""
+        found = self.results[row]
+        if button == 1:
+            return ("" if not found.page else "Open the page of the part in the browser"
+                    if is_web(found.page) else "Show the library in its folder")
+        if self._can_add(found):
+            return "Add to the archives"
+        return (f"Already in {found.origin}" if found.source == LIBRARY else "Downloading…"
+                if self.window.fetching(found) else "Already in the archives")
+
+    def on_row_button(self, row: int, button: int) -> None:
+        found = self.results[row]
+        if button == 1:
+            if found.page:
+                self.window.open_page(found.page)
+        elif self._can_add(found):
+            self.window.add_found(found)
+
+    # ----------------------------------------------------------- buttons of the page
     def update_buttons(self) -> None:
         found = self.selected()
         name = self.session.active_name()
         set_enabled(self.import_btn, found is not None and self.session.can_import(found)
                     and not self.window.fetching(found))
-        self.import_btn.SetLabel(f"Import into {name}  →" if name else "Import  →")
-        self.sheet_btn.SetLabel("Product page" if found and not found.datasheet and found.page
-                                else "Datasheet")
-        set_enabled(self.sheet_btn, _is_page(self._document()))
+        label = f"Import into {name}  →" if name else "Import  →"
+        if label != self.import_btn.GetLabel():
+            self.import_btn.SetLabel(label)
+            self.Layout()
+        set_enabled(self.sheet_btn, bool(found and is_web(found.datasheet)))
         for button in self.site_btns:
             set_enabled(button, bool(self.wanted()))
-        self.Layout()
 
     def on_import(self, _):
         if self.import_btn.IsEnabled():
             self.window.import_found(self.selected())
-
-
-def _is_page(address: str) -> bool:
-    return address.lower().startswith(("https://", "http://"))

@@ -127,6 +127,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `theme.py` | Colours, dark mode, icons |
 | `widgets.py` | Shared controls: banner (messages and questions at the top of the window), lists, logs, copyable texts, path fields |
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
+| `button_list.py` | List with small buttons at the start of each row |
 | `dialogs.py` | Questions asked in several places |
 
 A page receives the session and the window. It reads the session, calls the window to

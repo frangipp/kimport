@@ -109,10 +109,17 @@ class ImportPage(wx.Panel):
             self.refresh()
 
     def _show_results(self, on: bool) -> None:
-        self.results.Show(on)
-        for item in self.archives:
-            self.GetSizer().Show(item, not on)
-        self.Layout()
+        """In one drawing: otherwise Windows moves the log together with its pixels, and some of
+        them stay on the results."""
+        self.Freeze()
+        try:
+            self.results.Show(on)
+            for item in self.archives:
+                self.GetSizer().Show(item, not on)
+            self.Layout()
+        finally:
+            self.Thaw()
+        self.Refresh()
 
     # ----------------------------------------------------------- list
     def refresh(self, select: Optional[List[ArchiveRow]] = None) -> None:
@@ -174,7 +181,7 @@ class ImportPage(wx.Panel):
     def show_detail(self) -> None:
         """What is known of the selected archive, in the log."""
         sel = self.selected()
-        if len(sel) == 1:
+        if len(sel) == 1 and not self.results.IsShown():
             self.say(sel[0].detail)
 
     def say(self, text: str) -> None:

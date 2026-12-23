@@ -47,7 +47,15 @@ matter. The results take the place of the archives:
 | Your libraries | Copied into the active library, if it is in another one |
 | The libraries of KiCad | One click. The symbol, its footprint if KiCad gives one, and the 3D model if it is installed |
 | EasyEDA / LCSC | One click. The first time, kimport asks to download `easyeda2kicad`, the program that converts these parts |
-| SnapMagic, Ultra Librarian, SamacSys | A button opens the search of the site in the browser, because an account is needed. Download the KiCad files there: kimport watches the Downloads folder and adds the archive to the list |
+| SnapMagic, Ultra Librarian, SamacSys, Mouser | A button opens the search of the site in the browser, because an account is needed. Download the KiCad files there: kimport watches the Downloads folder and adds the archive to the list |
+
+Each row starts with two small buttons:
+
+- **+** adds the component to the list of archives, without leaving the results: useful to take
+  several components. A green tick shows the ones that are there already.
+- **↗** opens the source: the page of the part at LCSC, or the folder of the library.
+
+The log says where kimport is still searching, and how many results each source gave.
 
 **Import** opens the Standardize step, then nothing is written before "Apply", as for any
 archive. The models of EasyEDA are not verified by the manufacturers: compare the pins and the

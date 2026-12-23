@@ -34,7 +34,7 @@ class OwnLibraries:
                 out.append(Found(
                     LIBRARY, f"{lib.name}:{name}", name, origin=lib.name, package=package,
                     description=props.get("Description") or props.get("ki_description") or "",
-                    datasheet=props.get("Datasheet", ""),
+                    datasheet=props.get("Datasheet", ""), page=str(lib.sym_file),
                     contents="symbol, footprint" if package in footprints else "symbol"))
         return best(text, out)
 

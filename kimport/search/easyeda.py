@@ -48,8 +48,7 @@ class EasyEda:
             self.converter.convert(found.ident, work)
             files = {p.relative_to(work).as_posix(): p for p in sorted(work.rglob("*"))
                      if p.suffix.lower() in (".kicad_sym", ".kicad_mod", ".step", ".wrl")}
-            return write_archive(folder, f"LCSC_{found.ident}_{found.reference}", found, NOTE,
-                                 files)
+            return write_archive(folder, found, NOTE, files)
 
 
 def _get(data: Any, *path: str) -> Any:

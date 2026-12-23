@@ -24,7 +24,7 @@ from kimport.importing.plan import ImportPlan
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
 from kimport.libraries.library import Library
-from kimport.search.found import LIBRARY, Found
+from kimport.search.found import LIBRARY, Found, archive_name
 from kimport.standard import engine as standardize
 from kimport.standard.rules import BUILT_IN, KIMPORT, Value, Values, clean, free_name
 
@@ -156,6 +156,14 @@ class Session:
         """A result of the search is not in the active library already."""
         return self.cfg.configured and not (found.source == LIBRARY
                                             and found.origin == self.active_name())
+
+    def archive_row(self, found: Found) -> Optional[ArchiveRow]:
+        """Row of the archive made from a result, if there is one already."""
+        if found.source == LIBRARY:
+            return None
+        name = archive_name(found)
+        return next((r for r in self.rows if r.archive == name and not r.error
+                     and (r.busy or r.available)), None)
 
     def library_row(self, found: Found) -> ArchiveRow:
         """Row for a result that is in another library, to copy it from there."""
