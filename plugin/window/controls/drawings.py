@@ -280,21 +280,6 @@ def tree_icons(win: wx.Window) -> wx.ImageList:
     """Small glyphs of the review tree, in this order: component imported with
     kimport, component added outside kimport, staged import, symbol, footprint,
     3D model."""
-    size = win.FromDIP(16)
-    images = wx.ImageList(size, size)
-
-    def draw(paint) -> None:
-        bmp = wx.Bitmap(size, size, 32)
-        bmp.UseAlpha()
-        dc = wx.MemoryDC(bmp)
-        dc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
-        dc.Clear()
-        gc = wx.GraphicsContext.Create(dc)
-        paint(gc, size)
-        del gc
-        dc.SelectObject(wx.NullBitmap)
-        images.Add(bmp)
-
     def kimport_logo(gc, s):
         icon = ICONS / "kimport-24.png"
         if icon.is_file():
@@ -359,6 +344,51 @@ def tree_icons(win: wx.Window) -> wx.ImageList:
             gc.SetBrush(wx.Brush(wx.Colour(*colour)))
             gc.DrawPath(side)
 
-    for paint in (kimport_logo, manual, staged, symbol, footprint, model):
-        draw(paint)
+    return _image_list(win.FromDIP(16), (kimport_logo, manual, staged, symbol, footprint, model))
+
+
+def _image_list(size: int, paints) -> wx.ImageList:
+    images = wx.ImageList(size, size)
+    for paint in paints:
+        bmp = wx.Bitmap(size, size, 32)
+        bmp.UseAlpha()
+        dc = wx.MemoryDC(bmp)
+        dc.SetBackground(wx.Brush(wx.Colour(0, 0, 0, 0)))
+        dc.Clear()
+        gc = wx.GraphicsContext.Create(dc)
+        paint(gc, size)
+        del gc
+        dc.SelectObject(wx.NullBitmap)
+        images.Add(bmp)
     return images
+
+
+# Pictures of ``row_icons``, in their order.
+ADD, ADD_OFF, ADDED, OPEN, OPEN_OFF = range(5)
+
+
+def row_icons(win: wx.Window) -> wx.ImageList:
+    """Small buttons of a row: add (possible, impossible, done), open the source."""
+    def button(gc, s, on: bool) -> None:
+        """Frame of the button, and the pen of what is drawn in it."""
+        gc.SetPen(wx.Pen(Dark.MUTED if on else Dark.STEP, 1))
+        gc.SetBrush(wx.Brush(Dark.STEP if on else Dark.INPUT))
+        gc.DrawRoundedRectangle(0.5, 0.5, s - 2, s - 2, s * 0.2)
+        gc.SetPen(wx.Pen(Dark.FG if on else Dark.DISABLED, max(1, s // 10)))
+
+    def add(gc, s, on=True):
+        button(gc, s, on)
+        gc.StrokeLine(s * 0.48, s * 0.25, s * 0.48, s * 0.71)
+        gc.StrokeLine(s * 0.25, s * 0.48, s * 0.71, s * 0.48)
+
+    def added(gc, s):  # tick, without a frame: nothing to click
+        gc.SetPen(wx.Pen(Dark.OK, max(2, s // 8)))
+        gc.StrokeLines([(s * 0.2, s * 0.5), (s * 0.42, s * 0.72), (s * 0.8, s * 0.25)])
+
+    def leave(gc, s, on=True):  # arrow to the top right
+        button(gc, s, on)
+        gc.StrokeLine(s * 0.28, s * 0.68, s * 0.68, s * 0.28)
+        gc.StrokeLines([(s * 0.38, s * 0.28), (s * 0.68, s * 0.28), (s * 0.68, s * 0.58)])
+
+    return _image_list(win.FromDIP(18), (
+        add, lambda gc, s: add(gc, s, False), added, leave, lambda gc, s: leave(gc, s, False)))

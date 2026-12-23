@@ -5,8 +5,10 @@ Archives are dropped on the dashed area or on the list, or chosen by clicking
 the dashed area. "Import selected" stages the selected rows for the active
 library and opens the Standardize step. Nothing is written before "Apply" in the Review step.
 
+A search by part number shows its results (``search_panel``) in place of the list.
+
 The page reads the session and calls the window for every action (add_archives,
-stage, forget_rows, set_watching).
+stage, forget_rows, set_watching, search).
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from kimport.importing.catalog import ArchiveRow
 from window.controls.drawings import DropZone, PathDrop
 from window.controls.theme import Dark, set_enabled
 from window.controls.widgets import LogView
+from window.pages.search_panel import SearchPanel
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -36,18 +39,21 @@ class ImportPage(wx.Panel):
         self.rows: List[ArchiveRow] = []
         v = wx.BoxSizer(wx.VERTICAL)
 
-        # Search by reference: the place is ready, the feature comes later.
         search = wx.BoxSizer(wx.HORIZONTAL)
         search.Add(wx.StaticText(self, label="Find a part number:"), 0,
                    wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
-        self.search = wx.TextCtrl(self)
-        self.search.SetHint("Coming soon: search a part by its reference and import it")
-        self.search.Enable(False)
+        self.search = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
+        self.search.SetHint("For example NE555P: in your libraries, those of KiCad and EasyEDA")
+        self.search.Bind(wx.EVT_TEXT, lambda e: self.update_buttons())
+        self.search.Bind(wx.EVT_TEXT_ENTER, self.on_search)
         search.Add(self.search, 1, wx.RIGHT, 6)
         self.search_btn = wx.Button(self, label="Search")
-        set_enabled(self.search_btn, False)
+        self.search_btn.Bind(wx.EVT_BUTTON, self.on_search)
         search.Add(self.search_btn, 0)
         v.Add(search, 0, wx.EXPAND | wx.ALL, 8)
+        self.results = SearchPanel(self, session, window, self.show_archives)
+        self.results.Hide()
+        v.Add(self.results, 3, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
 
         self.drop = DropZone(self, window.add_archives)
         v.Add(self.drop, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
@@ -82,6 +88,7 @@ class ImportPage(wx.Panel):
         nxt.Bind(wx.EVT_BUTTON, lambda e: on_next())
         row.Add(nxt, 0)
         v.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.archives = (self.drop, self.list, row)     # hidden while the results are shown
 
         self.log = LogView(self)
         self.log.SetMinSize(self.FromDIP(wx.Size(-1, 110)))
@@ -89,9 +96,36 @@ class ImportPage(wx.Panel):
         self.SetSizer(v)
         self.update_buttons()
 
+    # ----------------------------------------------------------- search
+    def on_search(self, _):
+        if self.search_btn.IsEnabled():
+            self._show_results(True)
+            self.window.search(self.search.GetValue())
+
+    def show_archives(self) -> None:
+        if self.results.IsShown():
+            self._show_results(False)
+            self.say("")
+            self.refresh()
+
+    def _show_results(self, on: bool) -> None:
+        """In one drawing: otherwise Windows moves the log together with its pixels, and some of
+        them stay on the results."""
+        self.Freeze()
+        try:
+            self.results.Show(on)
+            for item in self.archives:
+                self.GetSizer().Show(item, not on)
+            self.Layout()
+        finally:
+            self.Thaw()
+        self.Refresh()
+
     # ----------------------------------------------------------- list
     def refresh(self, select: Optional[List[ArchiveRow]] = None) -> None:
         """Redraw the list; keeps the selection unless ``select`` is given."""
+        if self.results.IsShown():
+            self.results.refresh()
         keep = {id(r) for r in (select if select is not None else self.selected())}
         self.rows = list(self.session.rows)
         self.list.Freeze()
@@ -127,6 +161,9 @@ class ImportPage(wx.Panel):
         return out
 
     def update_buttons(self) -> None:
+        set_enabled(self.search_btn, bool(self.search.GetValue().strip()))
+        if self.results.IsShown():
+            self.results.update_buttons()
         sel = self.selected()
         target = self.session.active_name()
         importable = any(not r.busy and not r.error and r.available and target not in r.staged
@@ -144,7 +181,7 @@ class ImportPage(wx.Panel):
     def show_detail(self) -> None:
         """What is known of the selected archive, in the log."""
         sel = self.selected()
-        if len(sel) == 1:
+        if len(sel) == 1 and not self.results.IsShown():
             self.say(sel[0].detail)
 
     def say(self, text: str) -> None:

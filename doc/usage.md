@@ -15,8 +15,8 @@ step. Each step has its own log under its buttons.
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
    selected**: kimport prepares them and opens the Standardize step. **Forget selected**
-   removes rows from the list (the files stay in the libraries). The field to search a
-   part by its reference is a placeholder for a later version.
+   removes rows from the list (the files stay in the libraries). A component can also be
+   found by its part number, see [Search by part number](#search-by-part-number).
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
    then tick them. What to check comes first, then the main changes; the others are listed
@@ -36,6 +36,34 @@ step. Each step has its own log under its buttons.
      symbol, footprint or 3D model to keep. A 3D model still used by a footprint is
      kept, and so is a symbol from which another one is derived.
    - **Apply** writes everything. It is greyed out while a conflict has no choice.
+
+## Search by part number
+
+Type a part number (or a part of it) in the Import step. Dashes and capital letters do not
+matter. The results take the place of the archives:
+
+| Found in | Import |
+| --- | --- |
+| Your libraries | Copied into the active library, if it is in another one |
+| The libraries of KiCad | One click. The symbol, its footprint if KiCad gives one, and the 3D model if it is installed |
+| EasyEDA / LCSC | One click. The first time, kimport asks to download `easyeda2kicad`, the program that converts these parts |
+| SnapMagic, Ultra Librarian, SamacSys, Mouser | A button opens the search of the site in the browser, because an account is needed. Download the KiCad files there: kimport watches the Downloads folder and adds the archive to the list |
+
+Each row starts with two small buttons:
+
+- **+** adds the component to the list of archives, without leaving the results: useful to take
+  several components. A green tick shows the ones that are there already.
+- **↗** opens the source: the page of the part at LCSC, or the folder of the library.
+
+The log says where kimport is still searching, and how many results each source gave.
+
+**Import** opens the Standardize step, then nothing is written before "Apply", as for any
+archive. The models of EasyEDA are not verified by the manufacturers: compare the pins and the
+pads with the datasheet.
+
+The part number is sent to easyeda.com. Untick **Search EasyEDA / LCSC too** to search only on
+your computer. The archives made from the results, and `easyeda2kicad`, are next to the settings
+(`%APPDATA%\kimport\archives` and `tools`).
 
 ## Standardization
 
@@ -98,6 +126,7 @@ python -m kimport import LIB_TPS62130RGTR.zip
 | `libs` / `use NAME` | List the libraries / choose the active one |
 | `detect ZIP...` | Analyse archives without writing anything |
 | `import ZIP...` | Import archives into the active library (`--lib` for another one) |
+| `search REF` | Find a component by its part number. `--get ID` imports a result, `--offline` leaves EasyEDA out |
 | `list` / `history` | Imported components / history of a library |
 | `copy REF --to LIB` | Add an imported component to another library |
 | `remove REF` | Remove a component from a library |

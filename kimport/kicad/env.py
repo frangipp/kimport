@@ -101,6 +101,17 @@ def find_kicad_cli(explicit: Optional[str] = None) -> Optional[Path]:
     return None
 
 
+def kicad_share(cli: Optional[Path]) -> Optional[Path]:
+    """Folder of the libraries that come with KiCad, found from its ``kicad-cli``."""
+    if cli is None:
+        return None
+    here = Path(cli).resolve().parent
+    for share in (here.parent / "share" / "kicad", here.parent / "SharedSupport"):
+        if (share / "symbols").is_dir():
+            return share
+    return None
+
+
 # --------------------------------------------------------------------------
 # Parent KiCad process (to close the plugin together with KiCad)
 # --------------------------------------------------------------------------

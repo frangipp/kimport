@@ -1,7 +1,10 @@
 """The real window, never shown on screen: from an empty configuration to an applied import."""
 
+import hashlib
+import json
 import threading
 import time
+import webbrowser
 
 import pytest
 
@@ -12,7 +15,11 @@ from kimport.app.config import Config  # noqa: E402
 from kimport.app.session import Session  # noqa: E402
 from kimport.importing import catalog  # noqa: E402
 from kimport.kicad.kicadcli import KicadCli  # noqa: E402
+from kimport.search import converter, web  # noqa: E402
+from kimport.search.found import EASYEDA, Found  # noqa: E402
+from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
 import window.main_window as mw  # noqa: E402
+from window.controls import drawings  # noqa: E402
 
 
 @pytest.fixture
@@ -334,3 +341,175 @@ def test_settings_of_the_standard(window, tmp_path):
     assert not panel.fields["silk_line"].IsEnabled()
     window.go(mw.REVIEW)                                  # leaving the page closes them
     assert not page.cover.IsShown()
+
+
+@pytest.fixture
+def online(window, tmp_path, monkeypatch):
+    """The window with two libraries, on the Import step. EasyEDA knows one part.
+    Returns what was opened in the browser."""
+    wheel = fx.fake_converter()
+    monkeypatch.setattr(converter, "SHA256", hashlib.sha256(wheel).hexdigest())
+    monkeypatch.setattr(web, "fetch", lambda url, form=None: wheel if url == converter.URL
+                        else json.dumps(fx.easyeda_answer(fx.easyeda_part())).encode())
+    opened = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: opened.append(url) or True)
+    window.session.finder.kicad = KicadLibraries(None)
+    _configure(window, tmp_path, "One", "Two")
+    window.go(mw.IMPORT)
+    return opened
+
+
+def _wait_search(window):
+    end = time.time() + 20
+    while (window.search_worker.busy or window.busy) and time.time() < end:
+        time.sleep(0.01)
+        wx.GetApp().ProcessPendingEvents()
+    assert not window.search_worker.busy and not window.busy
+
+
+def test_search_by_part_number(window, online):
+    """From a part number to a pending import, then to a second library."""
+    page, results = window.import_page, window.import_page.results
+
+    def wait():
+        _wait_search(window)
+
+    assert not page.search_btn.IsEnabled()
+    page.search.SetValue("ne555")
+    _click(page.search_btn)
+    wait()
+    assert results.IsShown() and not page.list.IsShown() and not page.drop.IsShown()
+    assert "Search finished: 1 result for ne555" in page.log.GetValue()
+    assert results.list.GetItemText(0, 2) == "NE555P" and not results.import_btn.IsEnabled()
+
+    results.list.Select(0)
+    results.update_buttons()
+    assert not results.sheet_btn.IsEnabled()              # EasyEDA gives no datasheet
+    _click(results.import_btn)                            # asks before it downloads a program
+    _answer(window, "Cancel")
+    assert not window.search_worker.busy
+    _click(results.import_btn)
+    _answer(window, "Download and import")
+    assert not results.import_btn.IsEnabled()             # not twice
+    wait()
+    assert window.page == mw.STANDARDIZE
+    (staged,) = window.session.staged()
+    assert staged.reference == "NE555P"
+    window.go(mw.REVIEW)
+    window.apply_changes()
+    wait()
+    first = window.session.active_name()
+    assert window.session.active_library().symbol_names() == ["NE555P"]
+
+    window.go(mw.IMPORT)                                  # now it is in a library
+    _click(page.search_btn)
+    wait()
+    assert [f.origin for f in results.results] == [first, "EasyEDA: C7593"]
+    results.list.Select(0)
+    results.update_buttons()
+    assert not results.import_btn.IsEnabled()             # already there
+    window.lib_choice.SetStringSelection("One" if first == "Two" else "Two")
+    window.on_switch_library(None)
+    results.list.Select(0)
+    _click(results.import_btn)                            # copied from the other library
+    wait()
+    assert window.page == mw.STANDARDIZE and len(window.session.staged()) == 1
+
+    window.go(mw.IMPORT)
+    _click(results.site_btns[0])
+    wait()
+    assert online == ["https://www.snapeda.com/search/?q=NE555P"]
+    assert page.watch.GetValue() and window.watcher is not None
+    results.online.SetValue(False)
+    window.set_online_search(False)
+    wait()
+    assert len(results.results) == 1 and not Config.load().online_search
+    page.show_archives()
+    assert page.list.IsShown() and page.drop.IsShown() and not results.IsShown()
+
+
+def test_buttons_of_a_result(window, online):
+    page, results = window.import_page, window.import_page.results
+    page.search.SetValue("NE555")
+    _click(page.search_btn)
+    _wait_search(window)
+    icon = lambda column: results.list.GetItem(0, column).GetImage()  # noqa: E731
+    assert (icon(0), icon(1)) == (drawings.ADD, drawings.OPEN)
+
+    results.on_row_button(0, 1)
+    _wait_search(window)
+    assert online == ["https://www.lcsc.com/product-detail/C7593.html"]
+
+    results.on_row_button(0, 0)
+    _answer(window, "Download and add")
+    assert icon(0) == drawings.ADD_OFF and results.row_tip(0, 0) == "Downloading…"
+    _wait_search(window)
+    assert window.page == mw.IMPORT and results.IsShown()     # the user can add others
+    assert "NE555P was added to the archives" in page.log.GetValue()
+    assert icon(0) == drawings.ADDED and results.row_tip(0, 0) == "Already in the archives"
+    (row,) = window.session.rows
+    assert row.status == catalog.PENDING
+    results.on_row_button(0, 0)
+    assert not window.search_worker.busy                  # already there: nothing to do
+
+    results.list.Select(0)
+    results.update_buttons()
+    _click(results.import_btn)                            # with the archive already there
+    assert not window.search_worker.busy
+    _wait_search(window)
+    assert window.page == mw.STANDARDIZE and row.status == catalog.STAGED
+
+
+def test_the_button_under_the_mouse_is_found(window, online):
+    window.Show()
+    page = window.import_page
+    page.search.SetValue("NE555")
+    _click(page.search_btn)
+    _wait_search(window)
+    results = page.results.list
+    wx.Yield()
+    rect, x = results._row_rect(0), 3
+    for button in range(2):
+        assert results.button_at(wx.Point(x, rect.y + rect.height // 2)) == (0, button)
+        x += results.GetColumnWidth(button)
+    assert results.button_at(wx.Point(x, rect.y + rect.height // 2)) == (-1, -1)
+    assert results.button_at(wx.Point(3, rect.bottom + rect.height)) == (-1, -1)
+
+
+def test_no_trace_of_the_archives_on_the_results(window, online):
+    """On Windows, a piece of the log stayed over the text under the results."""
+    window.Show()
+    page = window.import_page
+    wx.Yield()
+    calls = []
+    for name in ("Freeze", "Layout", "Thaw", "Refresh"):
+        real = getattr(page, name)
+        setattr(page, name, lambda *args, n=name, f=real: calls.append(n) or f(*args))
+    page._show_results(True)
+    assert calls == ["Freeze", "Layout", "Thaw", "Refresh"]
+
+    def picture():
+        page.Update()
+        wx.Yield()
+        area = page.results.GetScreenRect()
+        bitmap = wx.Bitmap(area.width, area.height)
+        dc = wx.MemoryDC(bitmap)
+        dc.Blit(0, 0, area.width, area.height, wx.ScreenDC(), area.x, area.y)
+        dc.SelectObject(wx.NullBitmap)
+        return bytes(bitmap.ConvertToImage().GetData())
+
+    shown = picture()
+    page.results.Refresh()                                # all of it drawn again
+    assert picture() == shown
+
+
+def test_failed_download_is_told(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.go(mw.IMPORT)
+    found = Found(EASYEDA, "C1", "X")
+    window._fetch(found, import_it=True, install=True)
+    end = time.time() + 10
+    while window.search_worker.busy and time.time() < end:
+        time.sleep(0.01)
+        wx.GetApp().ProcessPendingEvents()
+    assert "no internet" in window.import_page.log.GetValue() and not window.fetching(found)
