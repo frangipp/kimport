@@ -75,7 +75,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `symbols.py`, `stacking.py`, `footprints.py` | The rules on symbols, on similar pins, on footprints | Change another item than the one received |
 | `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model |
 | `pins.py`, `drawing.py` | Read the pins; write positions, texts and lines | |
-| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads, its pins in the holes | Move a model that is already well placed |
+| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads, its pins in the holes. See [Position of the 3D models](model-placement.md) | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 
 `app/`, state and settings, shared by the window and the command line:

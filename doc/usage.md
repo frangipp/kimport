@@ -80,6 +80,18 @@ you. Other names (`OUT_1` and `OUT_2`, for example) may be two different signals
 datasheet, then tick them. Pins marked as not connected are never stacked. The place of the
 removed pins stays empty.
 
+**3D model position.** Works for surface mount parts, through-hole parts, and parts with both.
+The fix is ticked when one place clearly fits. It is not ticked when you have to decide:
+
+- "several angles fit: check where pin 1 is": the pins also go in the other way round (DIP,
+  capacitor, terminal block). Compare the model with the pin 1 mark or the + sign.
+- "only the height looks wrong: check it": the pins are in the right holes, but the part is
+  above or below the board.
+
+"Not checked" means that no place was found, for example a connector sunk in a cutout of the
+board: the model stays as it was in the archive. How it works, and its limits:
+[Position of the 3D models](model-placement.md).
+
 A component already in the library is not changed, unless you import it again.
 
 ## Command line

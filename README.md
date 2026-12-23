@@ -108,6 +108,7 @@ Current limits:
 
 - [Usage](doc/usage.md): command line, settings, troubleshooting
 - [Architecture](doc/architecture.md): tools, role of each module, how an import works
+- [Position of the 3D models](doc/model-placement.md): how a model finds its place, known limits
 - [Development](doc/development.md): setup, tests, adding a provider
 
 ## Why an LLM?
