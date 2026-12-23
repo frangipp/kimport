@@ -26,7 +26,7 @@ POOR = 0.6              # below this, nothing is proposed
 FLOATING = 0.05         # height error that is worth correcting
 SAME = 0.5              # two placements this close to the outline are as good
 PIN = 0.3               # a pin goes at least this far below the board
-VIA = 0.45              # a smaller hole is a via: no pin goes through it
+VIA = 0.35              # a smaller hole is a via: no pin goes through it
 
 
 @dataclass(frozen=True)
@@ -178,7 +178,9 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
 
     # The outline on the fabrication layer is the one of the case, without the leads.
     case = max(solids, key=_volume)
-    centers = [union(*target.boxes[:n]).center for n in {target.count, target.holes} if n]
+    centers = [union(*target.boxes[:target.count]).center]
+    if target.holes:
+        centers.append(Box.around(b.center for b in target.boxes[:target.holes]).center)
     found: List[Tuple[Tuple[float, ...], Placement]] = []
     for rotate in _rotations():
         m = Placement(rotate=rotate).matrix

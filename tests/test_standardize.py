@@ -387,6 +387,19 @@ def test_a_via_is_not_a_hole_for_a_pin():
     assert check(PART, PADS + vias, BODY, Placement(rotate=(90, 0, 0))).sure
 
 
+def test_thin_pins_and_wide_tabs_find_their_holes():
+    """Like a USB-C connector with a row of thin pins: their holes are hardly bigger than vias,
+    and the middle of the copper is not the middle of the pins."""
+    thin, tabs = [(x, 2) for x in (-1.5, -.7, .1, .9)], [(-3, -2), (3, -2)]
+    pads = _pads(" ".join(
+        f'(pad "{x}" thru_hole circle (at {x} {-y}) (size {size} {size}) (drill {drill}))'
+        for part, size, drill in ((thin, 0.65, 0.4), (tabs, 2, 1.3)) for x, y in part))
+    pins = [_block(x - .1, y - .1, -2, x + .1, y + .1, 1) for x, y in thin + tabs]
+    verdict = check([_block(-3, -5, 0, 3, 2.5, 3)] + pins, pads, None, Placement((0, 4, 0)))
+    assert verdict.sure and verdict.best == 1.0
+    assert verdict.placement.offset == pytest.approx((0, 0, 0), abs=0.01)
+
+
 def test_a_peg_goes_in_a_hole_without_copper():
     peg = [_block(-.4, -.4, -1, .4, .4, 0.5)]
     bare = _pads('(pad "" np_thru_hole circle (at 0 0) (size 1 1) (drill 1))')
