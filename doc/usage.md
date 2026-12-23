@@ -30,6 +30,8 @@ has nothing to do for now.
    - **Delete** asks whether to remove the library from the settings only, or to move its
      files to `.kimport/trash/` too, when you click **Save**. A folder used by another
      library is kept.
+
+   ![The Libraries step](images/kimport_libraries.png)
 2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
@@ -112,9 +114,10 @@ The archives made from the results, and `easyeda2kicad`, are next to the setting
 - **The converter.** `easyeda2kicad` is a separate program, under the AGPL-3.0 licence. kimport
   downloads it once from PyPI, when you agree, and checks that it is the expected file.
 - **The right to use the models.** EasyEDA asks to be named as the source of its library; kimport
-  writes it in the notes of the import. Its [terms](https://easyeda.com/page/legal) allow its
-  content for personal and noncommercial purposes, unless another of its documents says
-  otherwise. For a product that you sell, check this point with EasyEDA first.
+  writes it in the notes of the import. Its [terms](https://easyeda.com/page/legal) allow the
+  documents of its services for personal and noncommercial purposes, unless something else is
+  written in them. They do not name the symbols, footprints and 3D models. For a product that
+  you sell, ask EasyEDA first.
 - **No guarantee.** The models are not verified by the manufacturers: compare the pins and the
   pads with the datasheet. The search uses an address that EasyEDA does not document, so it may
   stop working without notice.
@@ -227,8 +230,9 @@ name:
   .kimport/           history, backups/ and trash/
 ```
 
-Deleting a library together with its files moves them to `.kimport/trash/`. Empty
-that folder by hand when you no longer need them.
+Deleting a library together with its files moves them to `.kimport/trash/`. kimport never
+empties `trash/` nor `backups/`, which gets a copy of the changed files at every "Apply": do
+it by hand when you no longer need them.
 
 The settings are stored in `%APPDATA%\kimport\config.json`, with a copy of the previous
 version in `config.json.bak`. If the file is damaged, it is set aside as

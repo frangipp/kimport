@@ -33,6 +33,7 @@ from kimport.kicad import geometry as geo
 from kimport.kicad.env import kicad_pid, process_alive
 from kimport.libraries import registration
 from kimport.libraries.library import Library
+from kimport.search.easyeda import TERMS
 from kimport.search.found import EASYEDA, LIBRARY, Found
 from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
@@ -352,7 +353,8 @@ class MainFrame(wx.Frame):
         if self.session.finder.needs_converter(found):
             self.ask("EasyEDA parts are converted for KiCad by easyeda2kicad, a separate free "
                      "program (AGPL-3.0 licence). kimport can download it once from PyPI, the "
-                     "Python package site (70 kB).", (
+                     "Python package site (70 kB). The models keep the terms of EasyEDA: read them "
+                     f"before you use one in a commercial product, {TERMS}", (
                          (label, lambda: self._fetch(found, import_it, install=True)),
                          ("Cancel", None)))
         else:
