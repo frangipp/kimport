@@ -204,6 +204,9 @@ class ReviewPage(wx.Panel):
         self.filling = True            # the selection of the user does not change
         self.tree.Freeze()
         try:
+            # Without this, Windows tells that the active line changes, wxWidgets takes it for a
+            # click, and the tree takes the keyboard from the filter.
+            self.tree.ClearFocusedItem()
             self.tree.DeleteAllItems()
             root = self.tree.AddRoot("")
             first = None

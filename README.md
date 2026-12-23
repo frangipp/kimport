@@ -96,7 +96,7 @@ stay. To uninstall, run the same command with `--uninstall`: your libraries stay
 
 ## Status
 
-Version 0.10.4, under development. What changed: see the
+Version 0.10.5, under development. What changed: see the
 [releases](https://github.com/frangipp/kimport/releases).
 
 | Step | State |

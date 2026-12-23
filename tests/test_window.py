@@ -14,6 +14,7 @@ import fixtures as fx  # noqa: E402
 from kimport.app.config import Config  # noqa: E402
 from kimport.app.session import Session  # noqa: E402
 from kimport.importing import catalog  # noqa: E402
+from kimport.importing.importer import import_archive  # noqa: E402
 from kimport.kicad.kicadcli import KicadCli  # noqa: E402
 from kimport.search import converter, web  # noqa: E402
 from kimport.search.found import EASYEDA, Found  # noqa: E402
@@ -250,6 +251,42 @@ def test_typing_in_the_filter_only_changes_the_tree(window, tmp_path):
     now = list(page.totals.GetChildren()) + list(page.inspector.GetChildren())
     assert [t.GetWindow() if isinstance(t, wx.SizerItem) else t for t in now] == \
         [t.GetWindow() if isinstance(t, wx.SizerItem) else t for t in texts]
+
+
+@pytest.mark.parametrize("selected", ["nothing", "a component", "a component, by a click"])
+def test_the_filter_keeps_the_keyboard(window, tmp_path, selected):
+    """On Windows, emptying a tree with an active line gave the keyboard to the tree: the user
+    had to click the filter again after each letter."""
+    _configure(window, tmp_path, "One")
+    for name in ("ALPHA", "ALPINE", "BETA"):
+        archive = fx._zip(tmp_path / f"{name}.zip", {f"{name}.kicad_sym": fx.sym(name, name),
+                                                     f"{name}.kicad_mod": fx.fp(name)})
+        import_archive(archive, window.session.active_library())
+    window.reload()
+    window.Show()
+    window.go(mw.REVIEW)
+    page = window.review_page
+    if selected != "nothing":
+        page.shown_key = next(g.key for g in page.groups if g.title == "ALPHA")
+        page.rows = None
+        page.refresh()
+        assert page.tree.GetSelections()
+    if selected.endswith("click"):
+        page.tree.SetFocus()
+        wx.GetApp().Yield()
+    page.search.SetFocus()
+    wx.GetApp().Yield()
+    field = wx.Window.FindFocus()
+    if field is None and wx.Platform != "__WXMSW__":
+        pytest.skip("no keyboard on this screen")
+    assert field is not None and field is not page.tree
+    for letter in "alphx":
+        page.search.WriteText(letter)
+        wx.GetApp().Yield()
+        assert wx.Window.FindFocus() is field, f"lost after {page.search.GetValue()}"
+    assert page.tree.GetCount() == 1 and page.search.GetValue() == "alphx"
+    page.search.SetValue("")                              # the selection comes back with the line
+    assert len(page.tree.GetSelections()) == (selected != "nothing")
 
 
 def test_buttons_follow_what_can_be_done(window, tmp_path):
