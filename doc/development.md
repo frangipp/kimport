@@ -21,6 +21,10 @@ To test real archives, put them in `tests/corpus/<source>/`, where `<source>` is
 provider identifier from `importing/sources.py`. This folder is ignored by git, because the models
 usually cannot be redistributed.
 
+GitHub runs the tests at every push on `main` and for every pull request
+(`.github/workflows/tests.yml`): on Windows with wxPython, on Linux with KiCad 10, and without
+either on Python 3.9. The badge of the README shows the last result on `main`.
+
 ## Trying a change in KiCad
 
 Close KiCad, run `tools/install_plugin.py` again (see the [README](../README.md)) and
