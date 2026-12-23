@@ -21,6 +21,7 @@ from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
 import window.main_window as mw  # noqa: E402
 from window.controls import drawings  # noqa: E402
+from window.controls.widgets import ScrolledPage  # noqa: E402
 
 
 @pytest.fixture
@@ -251,6 +252,38 @@ def test_typing_in_the_filter_only_changes_the_tree(window, tmp_path):
     now = list(page.totals.GetChildren()) + list(page.inspector.GetChildren())
     assert [t.GetWindow() if isinstance(t, wx.SizerItem) else t for t in now] == \
         [t.GetWindow() if isinstance(t, wx.SizerItem) else t for t in texts]
+
+
+def _scrolled_pages(parent):
+    for child in parent.GetChildren():
+        if isinstance(child, wx.ScrolledWindow):
+            yield child
+        yield from _scrolled_pages(child)
+
+
+def test_a_click_does_not_move_the_page(window, tmp_path):
+    """Pressing New under a question scrolled the page: the button left the mouse, and the
+    click was lost."""
+    _configure(window, tmp_path, "One", "Two")
+    window.Show()
+    page = window.libraries_page
+    window.go(mw.LIBRARIES)
+
+    def focus(control):
+        """What wx sends when a control receives the keyboard. Where the page is after it."""
+        event = wx.ChildFocusEvent(control)
+        event.SetEventObject(control)
+        page.body.GetEventHandler().ProcessEvent(event)
+        return page.body.GetViewStart()[1]
+
+    page.on_delete(None)
+    wx.GetApp().Yield()
+    frame, width = page.delete_btn.GetParent().GetSize().height, page.body.GetSize().width
+    page.body.SetSize(width, frame + 10)                  # wx wants to show the whole frame
+    assert focus(page.delete_btn) == 0
+    page.body.SetSize(width, frame // 3)
+    assert focus(page.kicad) > 0                          # hidden, reached with Tab: shown
+    assert {type(p) for p in _scrolled_pages(window)} == {ScrolledPage}
 
 
 @pytest.mark.parametrize("selected", ["nothing", "a component", "a component, by a click"])

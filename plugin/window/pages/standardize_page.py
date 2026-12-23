@@ -21,7 +21,7 @@ from kimport.standard import engine as standardize
 from kimport.standard.rules import BY_ID
 from window.controls.drawings import SvgView
 from window.controls.theme import Dark, dress
-from window.controls.widgets import LogView
+from window.controls.widgets import LogView, ScrolledPage
 from window.pages.standard_panel import StandardPanel
 
 if TYPE_CHECKING:
@@ -117,8 +117,7 @@ class StandardizePage(wx.Panel):
                 self.views[kind, original] = view
                 grid.Add(view, 1, wx.EXPAND)
         right.Add(grid, 3, wx.EXPAND)
-        self.fixes = wx.ScrolledWindow(main)
-        self.fixes.SetScrollRate(0, self.FromDIP(12))
+        self.fixes = ScrolledPage(main)
         self.fixes.SetSizer(wx.BoxSizer(wx.VERTICAL))
         self.fixes.SetMinSize(self.FromDIP(wx.Size(300, 150)))
         right.Add(self.fixes, 2, wx.EXPAND | wx.TOP, 8)

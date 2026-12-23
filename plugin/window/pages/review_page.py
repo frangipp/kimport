@@ -24,7 +24,7 @@ from kimport.importing.review import Group, Part
 from window.controls.dialogs import ask
 from window.controls.drawings import SvgView, tree_icons
 from window.controls.theme import Dark, dress, set_enabled
-from window.controls.widgets import DropDown, LogView
+from window.controls.widgets import DropDown, LogView, ScrolledPage
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -112,8 +112,7 @@ class ReviewPage(wx.Panel):
         self.tree.Bind(wx.EVT_TREE_ITEM_EXPANDED, lambda e: self._track(e, True))
         self.tree.Bind(wx.EVT_TREE_ITEM_COLLAPSED, lambda e: self._track(e, False))
         self.tree.Bind(wx.EVT_TREE_ITEM_MENU, self.on_tree_menu)
-        self.inspector = wx.ScrolledWindow(self.split)
-        self.inspector.SetScrollRate(0, self.FromDIP(12))
+        self.inspector = ScrolledPage(self.split)
         self.inspector.SetSizer(wx.BoxSizer(wx.VERTICAL))
         self.split.SplitVertically(self.tree, self.inspector, -self.FromDIP(450))
         self.split.SetSashGravity(1.0)   # the tree takes the extra room

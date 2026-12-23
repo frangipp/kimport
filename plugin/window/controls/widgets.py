@@ -97,6 +97,23 @@ class Banner(wx.Panel):
             self.InvalidateBestSize()
 
 
+class ScrolledPage(wx.ScrolledWindow):
+    """Page that scrolls when the window is too small for it, and stays still on a click.
+
+    wx shows in full the frame around the control that receives the keyboard. The page then
+    moved when a button was pressed: the button was no longer under the mouse, and the click
+    was lost. Only a hidden control reached with the keyboard moves the page."""
+
+    def __init__(self, parent, style: int = wx.VSCROLL):
+        super().__init__(parent, style=style)
+        self.SetScrollRate(0, self.FromDIP(12))
+
+    def ShouldScrollToChildOnFocus(self, child) -> bool:  # noqa: N802
+        rect = child.GetScreenRect()
+        view = wx.Rect(self.ClientToScreen(wx.Point(0, 0)), self.GetClientSize())
+        return not view.Contains(rect) and not rect.Contains(wx.GetMousePosition())
+
+
 class DropDown(wx.Button):
     """Choice list that looks like the "Add to a library" menu: a button opening a
     native menu (dark and readable on hover, unlike the wx.Choice list). Same

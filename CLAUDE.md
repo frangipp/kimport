@@ -23,6 +23,8 @@ the user's libraries. Core in `kimport/`, window in `plugin/`. Overview:
   in the `update_buttons` of its page.
 - Redraw only what changed: on Windows, a text written again or a rebuilt panel blinks. No
   layout from a size event through `wx.CallAfter`: it froze the window once.
+- A part of the window that scrolls is a `ScrolledPage`: `wx.ScrolledWindow` moves under the
+  mouse when a button is pressed, and the click is lost.
 - Folders of `kimport/`, each one using only those before it: `kicad`, `libraries`,
   `importing`, `search`, `standard`, `app`. Imports are absolute
   (`from kimport.kicad import items`).

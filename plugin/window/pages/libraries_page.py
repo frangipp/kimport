@@ -24,7 +24,8 @@ from kimport.kicad.api import open_project_dir
 from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile, clean_library_name,
                                        layout_tree)
 from window.controls.theme import Dark, set_enabled
-from window.controls.widgets import CopyableLines, CopyableText, DropDown, LogView, PathPicker
+from window.controls.widgets import (CopyableLines, CopyableText, DropDown, LogView, PathPicker,
+                                     ScrolledPage)
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -45,8 +46,7 @@ class LibrariesPage(wx.Panel):
         self.loading = False
 
         # Scrollable body: on a small screen the page scrolls instead of overflowing.
-        self.body = wx.ScrolledWindow(self, style=wx.VSCROLL)
-        self.body.SetScrollRate(0, self.FromDIP(12))
+        self.body = ScrolledPage(self)
         inner = wx.BoxSizer(wx.VERTICAL)
         inner.Add(self._project_box(), 0, wx.EXPAND | wx.ALL, 8)
         inner.Add(self._library_box(), 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
