@@ -38,7 +38,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- | --- |
 | `sexpr.py` | Lossless S-expression parser and writer | Interpret or round numbers |
 | `items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or drawings |
-| `geometry.py` | Positions and sizes of pads and drawings | Change anything |
+| `geometry.py` | Positions and sizes of pads and drawings; outline of the part (`body_box`), without the marks beside it | Change anything |
 | `tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
 | `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
 | `api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
@@ -84,7 +84,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `engine.py` | `standardize(plan, options)`: applies a configuration to the items of a plan | Change the position or size of a pad, or the pad a pin goes to; write to a library |
 | `fixes.py` | A fix, the state kept in the plan, the check of what never changes | Know one rule in particular |
 | `symbols.py`, `stacking.py`, `footprints.py` | The rules on symbols, on similar pins, on footprints | Change another item than the one received |
-| `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model |
+| `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model, or a VRML one |
 | `pins.py`, `drawing.py` | Read the pins; write positions, texts and lines | |
 | `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
@@ -154,7 +154,8 @@ source, delete that module and `converter.py`, and their uses in `finder.py`.
 3. **Read** the symbols and footprints. Current formats are preferred; legacy `.lib`
    and `.mod` files are converted with `kicad-cli`.
 4. **Link** each footprint to its 3D model (path already in the footprint, then same
-   name, then the only one left) and each symbol to its footprint.
+   name, then the only one left, then a close name) and each symbol to its footprint. STEP
+   files first, then VRML ones for the footprints that still have no model.
 5. **Compare** with the target library to find duplicates and conflicts.
 6. **Standardize** (always in the window, `--standardize` on the command line): each rule
    gives a fix or nothing. The items are rebuilt from their original state at every
@@ -177,6 +178,10 @@ the same kind of plan from an existing library.
   changed one is dropped. "Stack similar pins" has its own check: every pad number is still
   there, on a pin of the same name. It uses the notation of KiCad 10, `[1,2,5-7]`, that
   connects one pin to several pads.
+- **The place of a 3D model is found from its contacts.** Each way of laying the model on one
+  of its faces is tried, with a few moves (centred on the body, on the pads). The score is the
+  share of the pads under a corner of the model that touches the board, or under the centre of
+  a contact larger than its pad. From 90 %, the fix is sure; under 60 %, nothing is proposed.
 - **Configurations are flat.** One value per rule and per setting (`rules.py`), kept in the
   settings file next to the libraries, which only name the one they follow. A missing or
   unusable value is replaced by the one of kimport.
@@ -193,6 +198,9 @@ the same kind of plan from an existing library.
 - **The window stays free.** A result coming from the background redraws the page in front
   only. `engine.compute` works on copies, in the background; `engine.commit` puts
   the result in the plan, in the UI thread. "Apply" waits for the last result.
+- **What is on screen is drawn once.** Windows shows a text that is written again, or a panel
+  that is rebuilt, as a blink. So `Banner` and the Review page change only what is different,
+  and a banner is shown or hidden in one drawing with the page below it.
 - **Nothing written without a review.** The window never writes to a library before
   "Apply" in the Review step (settings are written by "Save" in the Libraries step).
 

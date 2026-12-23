@@ -3,9 +3,16 @@
 ## The window
 
 kimport works in a single window. The band at the top lists the steps in the order
-they are used; click any of them to open it. The library chosen on the right of the
+they are used; click any of them to open it, or use the **Next** button of a step. A
+small badge on a step counts what waits there (new archives, imports being prepared,
+pending changes); `⚠` on Review counts the conflicts without a choice, and `!` on
+Libraries means that no library is set up yet. The library chosen on the right of the
 band (**Active library**) receives the imports and is the one shown in the Review
 step. Each step has its own log under its buttons.
+
+Messages and questions appear under the band, one at a time: the note about restarting KiCad
+waits while a question is open, then comes back until you click **OK**. A greyed out button
+has nothing to do for now.
 
 1. **Libraries**: the KiCad project, the libraries and their folder layout, and how
    each one is added to KiCad. Changes are written by **Save**; leaving the step with
@@ -14,13 +21,15 @@ step. Each step has its own log under its buttons.
 2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
-   selected**: kimport prepares them and opens the Standardize step. **Forget selected**
-   removes rows from the list (the files stay in the libraries). A component can also be
+   selected** (or double-click a row): kimport prepares them and opens the Standardize
+   step. **Forget selected** (or Del) removes rows from the list (the files stay in the
+   libraries). Both buttons are greyed out while no row is selected. A component can also be
    found by its part number, see [Search by part number](#search-by-part-number).
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
    then tick them. What to check comes first, then the main changes; the others are listed
-   on request. **Settings…** shows the configuration that the library follows. Click a drawing to enlarge it. See [Standardization](#standardization).
+   on request. **Settings…** shows the configuration that the library follows. Click a
+   drawing to enlarge it. See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
    - Components are grouped: symbol, footprint, 3D model. A small hollow circle marks
      the ones added outside kimport; the kimport icon marks the imported ones; a blue
@@ -32,10 +41,17 @@ step. Each step has its own log under its buttons.
      kimport).
    - Select a component to see a small drawing of its symbol and footprint (needs
      `kicad-cli`), choose what to do for each conflict, or remove it.
+   - For each item in conflict, choose **Replace the existing one**, **Keep both
+     (rename the new one)** or **Keep the existing one**. **Resolve all conflicts** gives
+     the same choice to all of them at once. **Cancel this import** (or right-click)
+     takes a pending import out.
    - **Remove selected** (or Del) marks whole components; untick on the right the
      symbol, footprint or 3D model to keep. A 3D model still used by a footprint is
      kept, and so is a symbol from which another one is derived.
-   - **Apply** writes everything. It is greyed out while a conflict has no choice.
+   - **Apply** writes the changes of the active library: removals first, then imports.
+     It is greyed out while a conflict has no choice. **Discard changes** drops them
+     without writing anything. Changes waiting for another library are named at the
+     top: choose that library in the band to review them.
 
 ## Search by part number
 
@@ -92,8 +108,8 @@ once. Several libraries can follow the same configuration.
 | Arrows over the pins | Removes the arrows Ultra Librarian draws on the pins | | |
 | Rounded pads | Rectangular pads become rounded rectangles of the same size. Other shapes stay as they are | 12.5 % of the short side, 0.25 mm at most | 25 %, 0.25 mm at most |
 | Solder mask expansion | The opening is larger than the pad on each side. A pad with a negative value, or more than 0.2 mm, keeps its own. A warning tells when less than 0.1 mm of solder mask is left between two pads | 0.05 mm | value of the board |
-| Courtyard | Rectangle around the pads and the body. Margin: normal, connector or crystal, BGA, very small part | 0.25, 0.5, 1, 0.15 mm | same |
-| Line widths | Silkscreen, fabrication layer, courtyard | 0.12, 0.1, 0.05 mm | same |
+| Courtyard | Rectangle around the pads and the body. A mark drawn beside the part (pin 1 dot, `+` sign) does not count. Margin: normal, connector or crystal, BGA, very small part | 0.25, 0.5, 1, 0.15 mm | same |
+| Line widths | Silkscreen, fabrication layer, courtyard. Filled drawings and dots stay as they are | 0.12, 0.1, 0.05 mm | same |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer | 1 mm, 0.15 mm thick | same |
 | 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong | | |
 
@@ -102,11 +118,20 @@ fix that would do so is dropped.
 
 **Stack similar pins.** One pin stays, with all the pad numbers: `[A2,E3,E6]`. KiCad 10
 connects it to each of these pads. The others are removed. Its name tells how many pads it
-stands for, `GND[5]`; its number is hidden with a text
-size of 0. With KLC strict, the name stays `GND` and the number is visible. Grounds and supplies are ticked for
-you. Other names (`OUT_1` and `OUT_2`, for example) may be two different signals: check the
-datasheet, then tick them. Pins marked as not connected are never stacked. The place of the
-removed pins stays empty.
+stands for, `GND[5]`; its number is hidden with a text size of 0. With KLC strict, the name
+stays `GND` and the number is visible. Grounds and supplies are ticked for you. Other names
+(`OUT_1` and `OUT_2`, for example) may be two different signals: check the datasheet, then
+tick them. Pins marked as not connected are never stacked. The place of the removed pins stays
+empty.
+
+**3D model position.** The fix is not ticked for you when kimport is not sure: less than 90 %
+of the pads are under a contact, or the part fits at several angles and nothing shows where
+pin 1 is. Look at the drawing from above, then tick it. The position is not checked, and a
+line says why, when:
+
+- the footprint has through-hole pads;
+- the model is a VRML file, or has a scale in the footprint;
+- the contacts of the model do not match the pads: it may be the model of another part.
 
 A component already in the library is not changed, unless you import it again.
 
@@ -169,7 +194,17 @@ The settings are stored in `%APPDATA%\kimport\config.json`, with a copy of the p
 version in `config.json.bak`. If the file is damaged, it is set aside as
 `config.damaged-<date>.json`, the copy is used, and kimport tells you.
 
-## 3D model paths
+## 3D models
+
+Each footprint takes the model that its file names, else the one of the same name, else the
+only one left, else one with a close name. The variants of a footprint (`X`, `X-L`, `X-M`) share
+the same model. In the Review step, a component tells when a model was not linked or is empty.
+
+STEP is preferred. A VRML model (`.wrl`) is used only when there is no STEP: KiCad shows it in
+3D, but leaves it out when you export the board to STEP. Some of these files are written in
+metres, and KiCad would draw them as a dot: the footprint then gets the right scale.
+
+### Paths
 
 Footprints store the path of their 3D model relative to the KiCad project folder, for
 example `../Libraries/MyLib3D/part.step`. It stays valid as long as the project and the

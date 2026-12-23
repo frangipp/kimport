@@ -27,7 +27,7 @@ registers the library in KiCad.
 
 ## Features
 
-- **Archive import**: finds the symbols, footprints and STEP models in the archive
+- **Archive import**: finds the symbols, footprints and 3D models in the archive
   and detects the provider. Unknown sources are imported too.
 - **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an
   import in one click. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the
