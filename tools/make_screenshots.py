@@ -8,6 +8,7 @@ virtual screen, at twice the usual resolution, with a made-up project and compon
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -49,6 +50,11 @@ PINS = (("1", "VIN_1", "power_in", -1, 3), ("2", "VIN_2", "power_in", -1, 2),
         ("3", "EN", "input", -1, 0), ("4", "SS", "passive", -1, -3), ("5", "FB", "input", 1, -1),
         ("6", "GND", "power_in", 1, -3), ("7", "GND", "power_in", 1, -2),
         ("8", "SW", "output", 1, 3), ("9", "GND", "power_in", 1, -4))
+
+
+# Answer of EasyEDA in the picture of the search.
+PARTS = (("C9000001", "KX4812", "SOIC-8-EP"), ("C9000002", "KX4812-TR", "SOIC-8-EP"),
+         ("C9000003", "KX4812QFN", "QFN-16"), ("C9000004", "KX4812A-TR", "SOIC-8-EP"))
 
 
 def regulator(name: str) -> dict:
@@ -106,7 +112,8 @@ def play(app, frame, steps) -> None:
     import wx
 
     def tick():
-        if frame.busy or frame.preview_worker.busy or frame.session.preparing():
+        if (frame.busy or frame.preview_worker.busy or frame.search_worker.busy
+                or frame.session.preparing()):
             wx.CallLater(100, tick)
             return
         try:
@@ -126,6 +133,8 @@ def take() -> None:
 
     import fixtures
     import window.main_window as mw
+    from kimport.search import web
+    from kimport.search.kicad_libs import KicadLibraries
 
     app = wx.App()
     frame = mw.MainFrame()
@@ -184,6 +193,17 @@ def take() -> None:
         review.say("")
         yield
         grab("kimport_review.png")
+        frame.go(mw.IMPORT)
+        frame.session.finder.kicad = KicadLibraries(None)
+        web.fetch = lambda url, form=None: json.dumps(fixtures.easyeda_answer(*(
+            {**fixtures.easyeda_part(number, name, Manufacturer="Example Semi", package=package),
+             "description": "Step-down regulator"} for number, name, package in PARTS))).encode()
+        frame.import_page.search.SetValue("KX4812")
+        frame.import_page.on_search(None)
+        yield
+        frame.import_page.results.list.Select(1)
+        yield
+        grab("kimport_search.png")
 
     play(app, frame, scenario())
 
