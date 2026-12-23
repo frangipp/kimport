@@ -10,15 +10,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fixtures as fx  # noqa: E402
-from kimport import geometry as geo  # noqa: E402
-from kimport import kicad_items as ki  # noqa: E402
-from kimport import standardize as st  # noqa: E402
-from kimport.importer import FootprintItem, ImportPlan, SymbolItem  # noqa: E402
-from kimport.placement import Placement, check  # noqa: E402
-from kimport.sexpr import dumps, find, find_all, parse  # noqa: E402
-from kimport.sources import SourceInfo  # noqa: E402
-from kimport.standard import BUILT_IN, KIMPORT, KLC, RULES, clean  # noqa: E402
-from kimport.step_model import StepError, apply, read_solids  # noqa: E402
+from kimport.importing.importer import FootprintItem, ImportPlan, SymbolItem  # noqa: E402
+from kimport.importing.sources import SourceInfo  # noqa: E402
+from kimport.kicad import geometry as geo  # noqa: E402
+from kimport.kicad import items as ki  # noqa: E402
+from kimport.kicad.sexpr import dumps, find, find_all, parse  # noqa: E402
+from kimport.standard import engine as st  # noqa: E402
+from kimport.standard.placement import Placement, check  # noqa: E402
+from kimport.standard.rules import BUILT_IN, KIMPORT, KLC, RULES, clean  # noqa: E402
+from kimport.standard.step_model import StepError, apply, read_solids  # noqa: E402
 
 
 def _prop(name, value):

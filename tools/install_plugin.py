@@ -25,7 +25,7 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from kimport.kicad_env import find_kicad_cli, plugins_dir  # noqa: E402
+from kimport.kicad.env import find_kicad_cli, plugins_dir  # noqa: E402
 
 FOLDER = "io.github.kimport.importer"
 LAUNCHER = "kimport.cmd"

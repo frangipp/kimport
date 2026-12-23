@@ -10,13 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fixtures as fx  # noqa: E402
-from kimport import catalog, review  # noqa: E402
-from kimport import kicad_items as ki  # noqa: E402
-from kimport.sexpr import parse  # noqa: E402
-from kimport.config import Config  # noqa: E402
-from kimport.importer import Importer, import_archive  # noqa: E402
-from kimport.library import Component  # noqa: E402
-from kimport.profile import LibraryProfile  # noqa: E402
+from kimport.app.config import Config  # noqa: E402
+from kimport.importing import catalog, review  # noqa: E402
+from kimport.importing.importer import Importer, import_archive  # noqa: E402
+from kimport.kicad import items as ki  # noqa: E402
+from kimport.kicad.sexpr import parse  # noqa: E402
+from kimport.libraries.library import Component  # noqa: E402
+from kimport.libraries.profile import LibraryProfile  # noqa: E402
 
 
 @pytest.fixture

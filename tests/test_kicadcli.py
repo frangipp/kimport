@@ -10,14 +10,14 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "plugin"), str(ROOT / "tests")]
 
 import fixtures as fx  # noqa: E402
-from kimport import standardize  # noqa: E402
-from kimport.importer import import_archive  # noqa: E402
-from kimport.kicad_env import find_kicad_cli  # noqa: E402
-from kimport.kicadcli import KicadCli  # noqa: E402
-from kimport.library import Library  # noqa: E402
-from kimport.preview import Previewer  # noqa: E402
-from kimport.profile import LibraryProfile  # noqa: E402
-from kimport.sexpr import QStr, dumps, find, find_all, parse  # noqa: E402
+from kimport.app.preview import Previewer  # noqa: E402
+from kimport.importing.importer import import_archive  # noqa: E402
+from kimport.kicad.env import find_kicad_cli  # noqa: E402
+from kimport.kicad.kicadcli import KicadCli  # noqa: E402
+from kimport.kicad.sexpr import QStr, dumps, find, find_all, parse  # noqa: E402
+from kimport.libraries.library import Library  # noqa: E402
+from kimport.libraries.profile import LibraryProfile  # noqa: E402
+from kimport.standard import engine as standardize  # noqa: E402
 
 CLI = KicadCli(find_kicad_cli())
 pytestmark = pytest.mark.skipif(not CLI.available, reason="kicad-cli not found")
@@ -92,7 +92,7 @@ def test_merged_pins_stay_on_one_net(tmp_path):
 
 
 def test_every_unit_of_a_symbol_is_drawn(tmp_path):
-    from drawings import svg_size
+    from window.controls.drawings import svg_size
     unit = ('(symbol "T_{0}_1" (rectangle (start -5 5) (end 5 -5) (stroke (width 0.25) '
             '(type default)) (fill (type none))))')
     text = ('(kicad_symbol_lib (version 20241209) (generator "x") (symbol "T" {} '
@@ -112,7 +112,7 @@ def test_every_unit_of_a_symbol_is_drawn(tmp_path):
 
 def test_drawings_can_be_displayed(tmp_path):
     wx = pytest.importorskip("wx")
-    from drawings import SvgView, svg_size
+    from window.controls.drawings import SvgView, svg_size
 
     lib = Library(LibraryProfile("Lib", str(tmp_path / "libs")))
     import_archive(fx.generic(tmp_path), lib, cli=CLI)

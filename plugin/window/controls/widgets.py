@@ -1,0 +1,302 @@
+"""Controls shared by the pages: banner, drop-down list, copyable text, log, folder field."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable, Optional, Sequence, Tuple
+
+import wx
+
+from kimport.libraries.profile import display_path, expand_path
+from window.controls.theme import Dark, dress
+
+
+class Banner(wx.Panel):
+    """Message at the top of the window, in place of a message box: the user can read it and
+    go on working. A question has buttons; a click hides the banner, then runs the action."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.text = ""
+        self.buttons: list = []
+        self._width = 0
+        self.SetSizer(wx.BoxSizer(wx.HORIZONTAL))
+        self.Bind(wx.EVT_SIZE, self._on_size)
+        self.Hide()
+
+    def show(self, text: str, actions: Sequence[Tuple[str, Optional[Callable]]] = (("OK", None),)
+             ) -> None:
+        self.text = text
+        self.DestroyChildren()
+        self.buttons = []
+        sizer = self.GetSizer()
+        sizer.Clear()
+        self.label = wx.StaticText(self, label="")
+        self.label.SetForegroundColour(Dark.FG)
+        sizer.Add(self.label, 1, wx.ALIGN_CENTER_VERTICAL | wx.ALL, 8)
+        for label, action in actions:
+            button = wx.Button(self, label=label)
+            button.Bind(wx.EVT_BUTTON, lambda e, a=action: self._answer(a))
+            self.buttons.append(button)
+            sizer.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.TOP | wx.BOTTOM | wx.RIGHT, 6)
+        self.SetBackgroundColour(Dark.BANNER)
+        dress(self, Dark.BANNER)
+        self.Show()
+        self._wrap()
+
+    def hide(self) -> None:
+        if self.IsShown():
+            self.Hide()
+            self.GetParent().Layout()
+
+    def _answer(self, action: Optional[Callable]) -> None:
+        self.hide()
+        if action is not None:
+            wx.CallAfter(action)               # the button must live until its event ends
+
+    def _on_size(self, evt) -> None:
+        evt.Skip()
+        if self.IsShown() and evt.GetSize().width != self._width:
+            wx.CallAfter(self._wrap)
+
+    def _wrap(self) -> None:
+        """Lines as long as the room left by the buttons, and the height they need."""
+        if not self or not self.IsShown():
+            return
+        self._width = self.GetParent().GetClientSize().width - self.FromDIP(16)
+        room = self._width - sum(b.GetBestSize().width + 6 for b in self.buttons)
+        self.label.SetLabel(self.text.replace("&", "&&"))
+        self.label.Wrap(max(self.FromDIP(200), room - self.FromDIP(30)))
+        self.InvalidateBestSize()
+        self.GetParent().Layout()
+
+
+class DropDown(wx.Button):
+    """Choice list that looks like the "Add to a library" menu: a button opening a
+    native menu (dark and readable on hover, unlike the wx.Choice list). Same
+    interface as wx.Choice for the parts we use, and emits ``wx.EVT_CHOICE``.
+
+    Windows reserves a column for check marks on the left of menus: here it
+    ticks the selected item."""
+
+    ARROW = " ▾"  # like "Add to a library ▾"
+
+    def __init__(self, parent, choices=()):
+        super().__init__(parent)  # centred text, like the other buttons
+        self._items: list = list(choices)
+        self._sel = wx.NOT_FOUND
+        self.Bind(wx.EVT_BUTTON, self._popup)
+        self._update()
+
+    # --- wx.Choice interface
+    def GetCount(self) -> int:  # noqa: N802
+        return len(self._items)
+
+    def GetString(self, i: int) -> str:  # noqa: N802
+        return self._items[i]
+
+    def GetStrings(self) -> list:  # noqa: N802
+        return list(self._items)
+
+    def SetString(self, i: int, text: str) -> None:  # noqa: N802
+        self._items[i] = text
+        self._update()
+
+    def Set(self, items) -> None:  # noqa: N802
+        self._items, self._sel = list(items), wx.NOT_FOUND
+        self._update()
+
+    SetItems = Set
+
+    def Append(self, text: str) -> int:  # noqa: N802
+        self._items.append(text)
+        self._update()
+        return len(self._items) - 1
+
+    def Delete(self, i: int) -> None:  # noqa: N802
+        del self._items[i]
+        if self._sel == i:
+            self._sel = wx.NOT_FOUND
+        elif self._sel > i:
+            self._sel -= 1
+        self._update()
+
+    def GetSelection(self) -> int:  # noqa: N802
+        return self._sel
+
+    def SetSelection(self, i: int) -> None:  # noqa: N802
+        self._sel = i if 0 <= i < len(self._items) else wx.NOT_FOUND
+        self._update()
+
+    def GetStringSelection(self) -> str:  # noqa: N802
+        return self._items[self._sel] if self._sel != wx.NOT_FOUND else ""
+
+    def SetStringSelection(self, text: str) -> bool:  # noqa: N802
+        if text not in self._items:
+            return False
+        self.SetSelection(self._items.index(text))
+        return True
+
+    # --- internal
+    def _update(self) -> None:
+        self.SetLabel(self.GetStringSelection() + self.ARROW)
+        # Fixed width, that of the longest item, so that the button keeps its size
+        # from one selection to the next.
+        widest = max((self.GetTextExtent(t + self.ARROW).width for t in self._items),
+                     default=self.FromDIP(60))
+        self.SetMinSize((widest + self.FromDIP(24), -1))
+        if self.GetContainingSizer():
+            self.GetParent().Layout()
+
+    def _popup(self, _evt) -> None:
+        menu = wx.Menu()
+        for i, text in enumerate(self._items):
+            item = menu.AppendCheckItem(wx.ID_ANY, text)
+            item.Check(i == self._sel)
+            menu.Bind(wx.EVT_MENU, lambda e, i=i: self._pick(i), item)
+        self.PopupMenu(menu, (0, self.GetSize().height))
+        menu.Destroy()
+
+    def _pick(self, i: int) -> None:
+        if i == self._sel:
+            return
+        self.SetSelection(i)
+        evt = wx.CommandEvent(wx.wxEVT_CHOICE, self.GetId())
+        evt.SetEventObject(self)
+        evt.SetInt(i)
+        evt.SetString(self._items[i])
+        self.GetEventHandler().ProcessEvent(evt)
+
+
+class CopyableText(wx.TextCtrl):
+    """Line of information that can be selected and copied (unlike
+    wx.StaticText): read-only field, no border, background colour. One line only:
+    its height is the control's native one, so text is never cut off (see
+    CopyableLines)."""
+
+    LOOKS_LIKE_LABEL = True   # coloured like its parent by theme.apply_theme
+
+    def __init__(self, parent, text: str = "", mono: bool = False):
+        super().__init__(parent, value=text, style=wx.TE_READONLY | wx.BORDER_NONE)
+        self.SetBackgroundColour(parent.GetBackgroundColour())
+        if mono:
+            self.SetFont(wx.Font(wx.FontInfo(self.GetFont().GetPointSize())
+                                 .Family(wx.FONTFAMILY_TELETYPE)))
+        # A long text must not widen the window (it can still be copied in full).
+        self.SetMinSize((self.FromDIP(120), -1))
+
+    def set(self, text: str) -> None:
+        self.ChangeValue(text)
+        self.SetToolTip(text)
+
+
+class CopyableLines(wx.BoxSizer):
+    """Several copyable lines, one field per line (at most ``count``: extra lines
+    are merged into the last one). With ``fit``, unused lines are hidden
+    (remember to lay out the parent again)."""
+
+    def __init__(self, parent, count: int, text: str = "", mono: bool = False,
+                 fit: bool = False):
+        super().__init__(wx.VERTICAL)
+        self.fit = fit
+        self.lines = [CopyableText(parent, mono=mono) for _ in range(count)]
+        for line in self.lines:
+            self.Add(line, 0, wx.EXPAND)
+        self.set(text)
+
+    def set(self, text: str) -> None:
+        parts = text.split("\n")
+        n = len(self.lines)
+        if len(parts) > n:
+            parts = parts[:n - 1] + ["   ".join(parts[n - 1:])]
+        for i, (line, part) in enumerate(zip(self.lines, parts + [""] * n)):
+            line.set(part)
+            if self.fit:
+                self.Show(line, i < len(parts))
+
+    def GetValue(self) -> str:
+        return "\n".join(line.GetValue() for line in self.lines).rstrip("\n")
+
+
+def line_colour(line: str) -> wx.Colour:
+    """Colour of a report line, from its shape."""
+    s = line.lstrip()
+    if s.startswith(("✗", "Error", "Unreadable")) or " failed" in s or s.startswith("Cannot"):
+        return Dark.ERROR
+    if s.startswith(("!", "⚠")) or line.startswith("  - "):
+        return Dark.WARN
+    if line.startswith("  + ") or s.startswith("Settings saved") or " imported into " in s:
+        return Dark.OK
+    if line.startswith("  = ") or s.startswith(("Backup:", "In KiCad,")):
+        return Dark.MUTED
+    return Dark.FG
+
+
+class LogView(wx.TextCtrl):
+    """Read-only report area: each line takes the colour of its type of
+    information (success, warning, error, detail)."""
+
+    def __init__(self, parent):
+        super().__init__(parent, style=wx.TE_MULTILINE | wx.TE_READONLY | wx.TE_RICH2
+                         | wx.HSCROLL)
+        self.SetFont(wx.Font(wx.FontInfo(9).Family(wx.FONTFAMILY_TELETYPE)))
+
+    def SetValue(self, text: str) -> None:  # noqa: N802 - wx API
+        self.Freeze()
+        try:
+            self.Clear()
+            for line in text.split("\n"):
+                self.SetDefaultStyle(wx.TextAttr(line_colour(line)))
+                self.AppendText(line + "\n")
+            self.SetInsertionPoint(0)
+            self.ShowPosition(0)
+        finally:
+            self.Thaw()
+
+
+class PathPicker(wx.BoxSizer):
+    """Folder: field + "Browse…" button. The path is shown relative to the project
+    (``${KIPRJMOD}/…``) when ``project`` is given; the value stays absolute
+    (GetPath)."""
+
+    def __init__(self, parent, project: Optional[Callable[[], str]] = None,
+                 on_change: Optional[Callable[[], None]] = None):
+        super().__init__(wx.HORIZONTAL)
+        self.parent, self.project, self.on_change = parent, project, on_change
+        self._abs = ""
+        self.text = wx.TextCtrl(parent)
+        self.text.Bind(wx.EVT_TEXT, self._edited)
+        browse = wx.Button(parent, label="Browse…")
+        browse.Bind(wx.EVT_BUTTON, self._browse)
+        self.Add(self.text, 1, wx.EXPAND | wx.RIGHT, 6)
+        self.Add(browse, 0)
+
+    def _project(self) -> Optional[Path]:
+        p = self.project() if self.project else ""
+        return Path(p) if p else None
+
+    def GetPath(self) -> str:  # noqa: N802
+        return self._abs
+
+    def SetPath(self, path: str) -> None:  # noqa: N802
+        self._abs = str(Path(path)) if path else ""
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Show the path again (after the project folder changed)."""
+        shown = display_path(self._abs, self._project()) if self.project else self._abs
+        self.text.ChangeValue(shown if self._abs else "")
+        if self.on_change:
+            self.on_change()
+
+    def _edited(self, _):
+        text = self.text.GetValue().strip()
+        self._abs = expand_path(text, self._project()) if text else ""
+        if self.on_change:
+            self.on_change()
+
+    def _browse(self, _):
+        with wx.DirDialog(self.parent, "Choose a folder", defaultPath=self._abs,
+                          style=wx.DD_DEFAULT_STYLE) as dlg:
+            if dlg.ShowModal() == wx.ID_OK:
+                self.SetPath(dlg.GetPath())

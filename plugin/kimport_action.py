@@ -11,7 +11,7 @@ for p in (HERE, HERE.parent):
         sys.path.insert(0, str(p))
         break
 
-from main_window import run  # noqa: E402
+from window.main_window import run  # noqa: E402
 
 if __name__ == "__main__":
     run()

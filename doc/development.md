@@ -18,7 +18,7 @@ and work in temporary folders, so your KiCad settings are not touched. Tests tha
 wxPython or `kicad-cli` are skipped if they are not installed.
 
 To test real archives, put them in `tests/corpus/<source>/`, where `<source>` is a
-provider identifier from `sources.py`. This folder is ignored by git, because the models
+provider identifier from `importing/sources.py`. This folder is ignored by git, because the models
 usually cannot be redistributed.
 
 ## Trying a change in KiCad
@@ -40,7 +40,7 @@ components. It needs Linux, wxPython, `kicad-cli`, `xvfb-run` and ImageMagick.
 
 ## Adding a provider
 
-Add an entry to `DETECTORS` in `kimport/sources.py`: an identifier, a label and a list of
+Add an entry to `DETECTORS` in `kimport/importing/sources.py`: an identifier, a label and a list of
 weighted clues. Then add a matching synthetic archive to `tests/fixtures.py` and a case to
 `test_detect_source`.
 

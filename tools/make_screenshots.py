@@ -106,7 +106,7 @@ def take() -> None:
     import wx
 
     import fixtures
-    import main_window as mw
+    import window.main_window as mw
 
     app = wx.App()
     frame = mw.MainFrame()

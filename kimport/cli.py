@@ -23,15 +23,18 @@ from dataclasses import replace
 from pathlib import Path
 from typing import List, Optional
 
-from . import __version__, catalog, review, standardize
-from .archive import ArchiveError
-from .config import Config
-from .importer import POLICIES, Importer, ImportPlan
-from .kicad_env import find_kicad_cli
-from .kicadcli import KicadCli
-from .kicad_tables import SCOPES
-from .profile import DEFAULT_LAYOUT, LibraryProfile, clean_library_name, display_path
-from .standard import BY_ID, Values
+from kimport import __version__
+from kimport.app.config import Config
+from kimport.importing import catalog, review
+from kimport.importing.archive import ArchiveError
+from kimport.importing.importer import POLICIES, Importer, ImportPlan
+from kimport.kicad.env import find_kicad_cli
+from kimport.kicad.kicadcli import KicadCli
+from kimport.kicad.tables import SCOPES
+from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile, clean_library_name,
+                                       display_path)
+from kimport.standard import engine as standardize
+from kimport.standard.rules import BY_ID, Values
 
 
 def _need(cfg: Config) -> None:
@@ -229,7 +232,7 @@ def cmd_relink(args, cfg: Config) -> int:
 
 
 def cmd_watch(args, cfg: Config) -> int:
-    from .watcher import DownloadWatcher
+    from kimport.importing.watcher import DownloadWatcher
 
     imp = _importer(cfg)
     dirs = args.dir or cfg.watch_dirs

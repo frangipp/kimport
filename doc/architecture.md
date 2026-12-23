@@ -27,50 +27,57 @@ never the opposite.
 
 ### Core (`kimport/`)
 
-Reading an archive:
+Each folder uses only those listed before it, and `files.py` (atomic writes, path comparison,
+free names). One exception: a library profile takes the name of the default configuration
+from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line, is on top.
+
+`kicad/`, the files and programs of KiCad:
+
+| Module | Role | Must not |
+| --- | --- | --- |
+| `sexpr.py` | Lossless S-expression parser and writer | Interpret or round numbers |
+| `items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or drawings |
+| `geometry.py` | Positions and sizes of pads and drawings | Change anything |
+| `tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
+| `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
+| `api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
+| `env.py` | KiCad folders, executables and parent process | |
+
+`libraries/`, the user's libraries:
+
+| Module | Role | Must not |
+| --- | --- | --- |
+| `profile.py` | `LibraryProfile`: name, folders, layout of a library; path helpers | Touch files |
+| `library.py` | `Library`: symbols, footprints, 3D models, history, backups, move, delete | Decide what to do with a conflict |
+
+`importing/`, from an archive to a library:
 
 | Module | Role | Must not |
 | --- | --- | --- |
 | `archive.py` | Safe extraction, inventory of the files | Run or trust anything in an archive |
 | `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
 | `importer.py` | `Importer.analyze` builds an `ImportPlan`; `Importer.apply` writes it | Write while analysing; apply a plan with an open conflict |
-| `standard.py` | The rules of the Standardize step, their settings, and the built-in configurations | Know what a rule does to a component |
-| `standardize.py` | `standardize(plan, options)`: applies a configuration to the items of a plan | Change the position or size of a pad, or the pad a pin goes to; write to a library |
-| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
-| `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
+| `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
+| `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
 
-The library:
+`standard/`, the Standardize step:
 
 | Module | Role | Must not |
 | --- | --- | --- |
-| `profile.py` | `LibraryProfile`: name, folders, layout of a library; path helpers | Touch files |
-| `library.py` | `Library`: symbols, footprints, 3D models, history, backups, move, delete | Decide what to do with a conflict |
-| `kicad_tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
-| `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
-| `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
+| `rules.py` | The rules of the Standardize step, their settings, and the built-in configurations | Know what a rule does to a component |
+| `engine.py` | `standardize(plan, options)`: applies a configuration to the items of a plan | Change the position or size of a pad, or the pad a pin goes to; write to a library |
+| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
+| `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 
-State and settings:
+`app/`, state and settings, shared by the window and the command line:
 
 | Module | Role | Must not |
 | --- | --- | --- |
 | `config.py` | `Config`: the settings file, its backup and its repair | Lose a damaged file (it is set aside) |
 | `settings.py` | `SettingsEdit`: a set of changes to the libraries, checked then applied | Write or move anything before every check has passed |
 | `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
-| `cli.py` | Command line | Have its own import logic |
-
-KiCad and files:
-
-| Module | Role | Must not |
-| --- | --- | --- |
-| `kicad_items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or drawings |
-| `geometry.py` | Positions and sizes of pads and drawings | Change anything |
-| `sexpr.py` | Lossless S-expression parser and writer | Interpret or round numbers |
-| `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
 | `preview.py` | Cached drawings of symbols and footprints | Write in a library |
-| `kicad_api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
-| `kicad_env.py` | KiCad folders, executables and parent process | |
-| `files.py` | Atomic writes, path comparison, free names | |
 
 ### Window (`plugin/`)
 
@@ -78,14 +85,29 @@ KiCad and files:
 | --- | --- |
 | `plugin.json` | Manifest read by KiCad |
 | `kimport_action.py` | Entry point |
+
+`window/`:
+
+| Module | Role |
+| --- | --- |
 | `main_window.py` | `MainFrame`: step band, active library; runs the jobs of the session, asks the questions, tells the pages to redraw |
+| `worker.py` | Background threads |
+
+`window/pages/`:
+
+| Module | Role |
+| --- | --- |
 | `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
 | `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
+
+`window/controls/`:
+
+| Module | Role |
+| --- | --- |
 | `theme.py` | Colours, dark mode, icons |
 | `widgets.py` | Shared controls: banner (messages and questions at the top of the window), lists, logs, copyable texts, path fields |
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
 | `dialogs.py` | Questions asked in several places |
-| `worker.py` | Background threads |
 
 A page receives the session and the window. It reads the session, calls the window to
 act, and is redrawn by it. Pages do not know each other.
@@ -122,7 +144,7 @@ the same kind of plan from an existing library.
   changed one is dropped. "Stack similar pins" has its own check: every pad number is still
   there, on a pin of the same name. It uses the notation of KiCad 10, `[1,2,5-7]`, that
   connects one pin to several pads.
-- **Configurations are flat.** One value per rule and per setting (`standard.py`), kept in the
+- **Configurations are flat.** One value per rule and per setting (`rules.py`), kept in the
   settings file next to the libraries, which only name the one they follow. A missing or
   unusable value is replaced by the one of kimport.
 - **Untrusted archives.** Paths leaving the target folder, oversized archives and
@@ -136,7 +158,7 @@ the same kind of plan from an existing library.
   Drawings and the fixes ticked by the user have their own threads, so they never wait
   behind an import.
 - **The window stays free.** A result coming from the background redraws the page in front
-  only. `standardize.compute` works on copies, in the background; `standardize.commit` puts
+  only. `engine.compute` works on copies, in the background; `engine.commit` puts
   the result in the plan, in the UI thread. "Apply" waits for the last result.
 - **Nothing written without a review.** The window never writes to a library before
   "Apply" in the Review step (settings are written by "Save" in the Libraries step).
@@ -150,7 +172,7 @@ launcher, `kimport.cmd`, which starts `kimport_action.py` with KiCad's own Pytho
 installs the plugin as `exec`. The `plugin.json` of the repository keeps the `python`
 type, for the other systems.
 
-KiCad gives the plugin the address of its API in the environment. `kicad_api.py` sends it
+KiCad gives the plugin the address of its API in the environment. `kicad/api.py` sends it
 one request (the open documents) without the `kicad-python` package.
 
 Libraries are registered in `sym-lib-table` and `fp-lib-table`, either the project's

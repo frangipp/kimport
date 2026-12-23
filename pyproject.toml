@@ -17,8 +17,8 @@ dev = ["pytest"]
 [project.scripts]
 kimport = "kimport.cli:main"
 
-[tool.setuptools]
-packages = ["kimport"]
+[tool.setuptools.packages.find]
+include = ["kimport*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

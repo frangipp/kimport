@@ -1,0 +1,137 @@
+"""Small drawings of symbols and footprints, made by ``kicad-cli`` (SVG).
+
+Items already in a library are drawn from the library files. Items of a staged
+import are not written yet: they are drawn from a temporary copy of the plan.
+Drawings are cached until the file they come from changes.
+"""
+
+from __future__ import annotations
+
+import re
+import tempfile
+import threading
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from kimport.importing.importer import ImportPlan
+from kimport.kicad import items as ki
+from kimport.kicad.kicadcli import KicadCli
+from kimport.kicad.sexpr import dumps
+from kimport.libraries.library import Library
+from kimport.standard import engine as standardize
+
+
+_SVG = re.compile(rb"<svg\b[^>]*>", re.S)
+_VIEW = re.compile(rb'viewBox="\s*([-\d.]+)[\s,]+([-\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)')
+
+
+def side_by_side(drawings: List[bytes]) -> bytes:
+    """One drawing with every unit of a symbol, in as many rows as makes it about one and a
+    half times wider than high, like the place it is shown in."""
+    units = []
+    for data in drawings:
+        head, view = _SVG.search(data), _VIEW.search(data)
+        if head is None or view is None:
+            return drawings[0]
+        units.append((data[head.end():data.rindex(b"</svg>")], *map(float, view.groups())))
+    if len(units) < 2:
+        return drawings[0]
+    gap = 0.05 * max(u[4] for u in units)
+
+    def layout(columns: int):
+        places, y, width = [], 0.0, 0.0
+        for i in range(0, len(units), columns):
+            x, row = 0.0, units[i:i + columns]
+            for _, _, _, w, h in row:
+                places.append((x, y))
+                x += w + gap
+            width, y = max(width, x - gap), y + max(u[4] for u in row) + gap
+        return width, y - gap, places
+
+    width, height, places = min((layout(n) for n in range(1, len(units) + 1)),
+                                key=lambda r: max(r[0] / 1.5, r[1]))
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.4f}mm" '
+           f'height="{height:.4f}mm" viewBox="0 0 {width:.4f} {height:.4f}">'.encode()]
+    for (body, x0, y0, _, _), (x, y) in zip(units, places):
+        out += [f'<g transform="translate({x - x0:.4f} {y - y0:.4f})">'.encode(), body, b"</g>"]
+    return b"\n".join(out + [b"</svg>\n"])
+
+
+class Previewer:
+    def __init__(self, cli: KicadCli):
+        self.cli = cli
+        self._tmp = tempfile.TemporaryDirectory(prefix="kimport_preview_")
+        self._cache: Dict[Tuple, bytes] = {}
+        self._staged: Dict[Tuple, Tuple[Path, Path]] = {}   # plan -> (.kicad_sym, .pretty)
+        self._count = 0
+        self._lock = threading.Lock()
+        self._files_lock = threading.Lock()
+
+    @property
+    def available(self) -> bool:
+        return self.cli.available
+
+    def _out_dir(self) -> Path:
+        with self._lock:
+            self._count += 1
+            return Path(self._tmp.name) / f"out{self._count}"
+
+    def _draw(self, kind: str, library: Path, name: str) -> bytes:
+        return side_by_side([f.read_bytes() for f in
+                             self.cli.export_svg(kind, library, name, self._out_dir())])
+
+    def library_item(self, lib: Library, kind: str, name: str) -> bytes:
+        """SVG of a symbol or footprint stored in ``lib``."""
+        src = lib.sym_file if kind == "symbol" else lib.fp_dir / f"{name}.kicad_mod"
+        key = (kind, str(src), name, src.stat().st_mtime_ns)
+        if key not in self._cache:
+            self._cache[key] = self._draw(kind, lib.sym_file if kind == "symbol" else lib.fp_dir,
+                                          name)
+        return self._cache[key]
+
+    def staged_item(self, plan: ImportPlan, kind: str, name: str,
+                    original: bool = False) -> bytes:
+        """SVG of a symbol or footprint of a plan (not written yet). ``original``: as it was
+        in the archive, under the name it had there."""
+        # The fixes of the Standardize step change the items: one drawing per state.
+        revision = 0 if original or plan.standard is None else plan.standard.revision
+        key = ("staged", id(plan), kind, name, revision, original)
+        if key not in self._cache:
+            with self._files_lock:         # several drawings are made at the same time
+                sym_file, pretty = self._plan_files(plan, revision, original)
+            self._cache[key] = self._draw(kind, sym_file if kind == "symbol" else pretty, name)
+        return self._cache[key]
+
+    def _plan_files(self, plan: ImportPlan, revision: int, original: bool) -> Tuple[Path, Path]:
+        key = (id(plan), revision, original)
+        if key not in self._staged:
+            def content(item):
+                return standardize.original(plan, item) if original else (item.name, item.node)
+
+            base = self._out_dir()
+            pretty = base / "staged.pretty"
+            pretty.mkdir(parents=True, exist_ok=True)
+            lib = ki.new_symbol_lib()
+            ki.set_lib_version(lib, plan.symbol_lib_version)
+            lib.extend(content(s)[1] for s in plan.symbols)
+            sym_file = base / "staged.kicad_sym"
+            sym_file.write_text(dumps(lib), encoding="utf-8")
+            for f in plan.footprints:
+                name, node = content(f)
+                (pretty / f"{name}.kicad_mod").write_text(dumps(node), encoding="utf-8")
+            self._staged[key] = (sym_file, pretty)
+        return self._staged[key]
+
+    def forget(self, plan: Optional[ImportPlan] = None) -> None:
+        """Drop the cached drawings (of one plan, or all)."""
+        if plan is None:
+            self._cache.clear()
+            self._staged.clear()
+            return
+        self._staged = {k: v for k, v in self._staged.items() if k[0] != id(plan)}
+        self._cache = {k: v for k, v in self._cache.items()
+                       if not (k[0] == "staged" and k[1] == id(plan))}
+
+    def close(self) -> None:
+        self._cache.clear()
+        self._tmp.cleanup()

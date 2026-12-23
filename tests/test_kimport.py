@@ -8,14 +8,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import fixtures as fx  # noqa: E402
-from kimport import kicad_items as ki  # noqa: E402
-from kimport.archive import ArchiveError  # noqa: E402
-from kimport.importer import Importer, import_archive  # noqa: E402
-from kimport.kicad_tables import LibTable  # noqa: E402
-from kimport.library import Library  # noqa: E402
-from kimport.profile import LibraryProfile  # noqa: E402
-from kimport.sexpr import QStr, dumps, parse, parse_file  # noqa: E402
-from kimport.watcher import DownloadWatcher  # noqa: E402
+from kimport.importing.archive import ArchiveError  # noqa: E402
+from kimport.importing.importer import Importer, import_archive  # noqa: E402
+from kimport.importing.watcher import DownloadWatcher  # noqa: E402
+from kimport.kicad import items as ki  # noqa: E402
+from kimport.kicad.sexpr import QStr, dumps, parse, parse_file  # noqa: E402
+from kimport.kicad.tables import LibTable  # noqa: E402
+from kimport.libraries.library import Library  # noqa: E402
+from kimport.libraries.profile import LibraryProfile  # noqa: E402
 
 
 @pytest.fixture
@@ -233,7 +233,7 @@ else:
 
 @pytest.fixture
 def fake_cli(tmp_path):
-    from kimport.kicadcli import KicadCli
+    from kimport.kicad.kicadcli import KicadCli
     # Python script started by an executable suited to the OS: shebang script
     # elsewhere, .cmd wrapper on Windows (where a file without an extension is not
     # executable).
@@ -334,8 +334,8 @@ def test_relink_converts_old_absolute_paths(lib, dl):
 
 
 # --------------------------------------------------------------- add / remove
-from kimport import catalog  # noqa: E402
-from kimport.config import Config  # noqa: E402
+from kimport.app.config import Config  # noqa: E402
+from kimport.importing import catalog  # noqa: E402
 
 
 def test_remove_component_keeps_shared_model(lib, dl):
@@ -348,7 +348,7 @@ def test_remove_component_keeps_shared_model(lib, dl):
     assert not (lib.model_dir / "TPS62130RGTR.stp").exists()
     assert (lib.last_backup_dir / "MyLib.pretty" / "QFN50P300X300X100-17N.kicad_mod").is_file()
     # A model still used by another footprint is not deleted.
-    from kimport.library import Component
+    from kimport.libraries.library import Component
     lib.remove(Component(models=["SOT-23-3.step"]))
     assert (lib.model_dir / "SOT-23-3.step").exists()
 
@@ -503,7 +503,7 @@ def test_delete_never_touches_root_project_or_kimport(tmp_path, dl):
 
 # --------------------------------------------------------------- parent KiCad
 def test_find_kicad_ancestor_through_venv_launcher():
-    from kimport.kicad_env import KICAD_EXES, find_ancestor, process_alive
+    from kimport.kicad.env import KICAD_EXES, find_ancestor, process_alive
     import os
     table = {50: (40, "python.exe"), 40: (30, r"C:\venv\Scripts\python.exe"),
              30: (1, "kicad.exe"), 1: (0, "System")}
@@ -513,7 +513,7 @@ def test_find_kicad_ancestor_through_venv_launcher():
 
 
 def test_layout_tree_is_sorted_and_relative_to_project(tmp_path):
-    from kimport.profile import layout_tree
+    from kimport.libraries.profile import layout_tree
     w = tmp_path / "w"
     assert layout_tree(LibraryProfile("Lib", str(w / "libs")), w / "proj") == [
         "${KIPRJMOD}/../libs/", "├── .kimport/", "├── Lib.pretty/", "├── Lib3D/",
@@ -526,7 +526,7 @@ def test_layout_tree_is_sorted_and_relative_to_project(tmp_path):
 
 
 def test_display_and_expand_paths(tmp_path):
-    from kimport.profile import display_path, expand_path
+    from kimport.libraries.profile import display_path, expand_path
     w = tmp_path / "w"
     proj, libs = w / "proj", w / "libs"
     assert display_path(proj, proj) == "${KIPRJMOD}"
@@ -574,8 +574,8 @@ def test_legacy_french_lines_are_shown_in_english():
 def test_log_line_colours():
     pytest.importorskip("wx")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
-    from theme import Dark
-    from widgets import line_colour
+    from window.controls.theme import Dark
+    from window.controls.widgets import line_colour
     assert line_colour("  + footprint A:B") == Dark.OK
     assert line_colour("  ! 3D model x is not linked") == Dark.WARN
     assert line_colour("✗ x.zip: unreadable archive") == Dark.ERROR
@@ -586,7 +586,7 @@ def test_log_line_colours():
 def test_worker_runs_jobs_in_order():
     wx = pytest.importorskip("wx")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
-    from worker import Worker
+    from window.worker import Worker
     app = wx.App(False) if not wx.GetApp() else wx.GetApp()  # noqa: F841
     w, out = Worker(), []
     for i in range(5):
@@ -607,7 +607,7 @@ def test_worker_shutdown_finishes_current_job_and_drops_queue():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
     import threading
     import time
-    from worker import Worker
+    from window.worker import Worker
     app = wx.App(False) if not wx.GetApp() else wx.GetApp()  # noqa: F841
     started, ran = threading.Event(), []
 
@@ -632,7 +632,7 @@ def test_worker_shutdown_finishes_current_job_and_drops_queue():
 def test_dropdown_behaves_like_choice():
     wx = pytest.importorskip("wx")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
-    from widgets import DropDown
+    from window.controls.widgets import DropDown
     app = wx.App(False) if not wx.GetApp() else wx.GetApp()  # noqa: F841
     frame = wx.Frame(None)
     dd, got = DropDown(frame, ["A", "B", "C"]), []

@@ -13,11 +13,11 @@ sys.path[:0] = [str(ROOT), str(ROOT / "plugin"), str(ROOT / "tests")]
 wx = pytest.importorskip("wx")
 
 import fixtures as fx  # noqa: E402
-import main_window as mw  # noqa: E402
-from kimport import catalog  # noqa: E402
-from kimport.config import Config  # noqa: E402
-from kimport.kicadcli import KicadCli  # noqa: E402
-from kimport.session import Session  # noqa: E402
+from kimport.app.config import Config  # noqa: E402
+from kimport.app.session import Session  # noqa: E402
+from kimport.importing import catalog  # noqa: E402
+from kimport.kicad.kicadcli import KicadCli  # noqa: E402
+import window.main_window as mw  # noqa: E402
 
 
 @pytest.fixture

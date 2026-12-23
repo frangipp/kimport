@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tools")]
 
 import install_plugin  # noqa: E402
-from kimport import kicad_api, kicad_env  # noqa: E402
-from kimport.kicad_api import decode, encode  # noqa: E402
+from kimport.kicad import api as kicad_api, env as kicad_env  # noqa: E402
+from kimport.kicad.api import decode, encode  # noqa: E402
 
 
 def _answer(documents: bytes, status: dict) -> bytes:
@@ -55,7 +55,7 @@ def test_installed_plugin_is_complete(tmp_path):
     source = json.loads((ROOT / "plugin" / "plugin.json").read_text(encoding="utf-8"))
     target = install_plugin.install(tmp_path, None)                   # "python" plugin
     assert json.loads((target / "plugin.json").read_text(encoding="utf-8")) == source
-    assert (target / "kimport" / "library.py").is_file()
+    assert (target / "kimport" / "libraries" / "library.py").is_file()
 
     exe = Path("C:/Program Files/KiCad/10.0/bin/pythonw.exe")
     target = install_plugin.install(tmp_path, exe)                    # installed again: executable
