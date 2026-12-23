@@ -3,7 +3,10 @@
 ## The window
 
 kimport works in a single window. The band at the top lists the steps in the order
-they are used; click any of them to open it. The library chosen on the right of the
+they are used; click any of them to open it, or use the **Next** button of a step. A
+small badge on a step counts what waits there (new archives, imports being prepared,
+pending changes); `⚠` on Review counts the conflicts without a choice, and `!` on
+Libraries means that no library is set up yet. The library chosen on the right of the
 band (**Active library**) receives the imports and is the one shown in the Review
 step. Each step has its own log under its buttons.
 
@@ -14,8 +17,9 @@ step. Each step has its own log under its buttons.
 2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
-   selected**: kimport prepares them and opens the Standardize step. **Forget selected**
-   removes rows from the list (the files stay in the libraries). A component can also be
+   selected** (or double-click a row): kimport prepares them and opens the Standardize
+   step. **Forget selected** (or Del) removes rows from the list (the files stay in the
+   libraries). Both buttons are greyed out while no row is selected. A component can also be
    found by its part number, see [Search by part number](#search-by-part-number).
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
@@ -32,10 +36,17 @@ step. Each step has its own log under its buttons.
      kimport).
    - Select a component to see a small drawing of its symbol and footprint (needs
      `kicad-cli`), choose what to do for each conflict, or remove it.
+   - For each item in conflict, choose **Replace the existing one**, **Keep both
+     (rename the new one)** or **Keep the existing one**. **Resolve all conflicts** gives
+     the same choice to all of them at once. **Cancel this import** (or right-click)
+     takes a pending import out.
    - **Remove selected** (or Del) marks whole components; untick on the right the
      symbol, footprint or 3D model to keep. A 3D model still used by a footprint is
      kept, and so is a symbol from which another one is derived.
-   - **Apply** writes everything. It is greyed out while a conflict has no choice.
+   - **Apply** writes the changes of the active library: removals first, then imports.
+     It is greyed out while a conflict has no choice. **Discard changes** drops them
+     without writing anything. Changes waiting for another library are named at the
+     top: choose that library in the band to review them.
 
 ## Search by part number
 
