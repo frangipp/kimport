@@ -38,6 +38,10 @@ same one share the same API address.
 `python3 tools/make_screenshots.py` makes them again from the real window, with made-up
 components. It needs Linux, wxPython, `kicad-cli`, `xvfb-run` and ImageMagick.
 
+`python3 tools/make_gifs.py` makes the two animations of the README again, with KiCad itself.
+It also needs KiCad 10, Pillow, openbox, xdotool and gifsicle. Run it after a change that shows
+in the window.
+
 ## Adding a provider
 
 Add an entry to `DETECTORS` in `kimport/importing/sources.py`: an identifier, a label and a list of
