@@ -201,3 +201,66 @@ def test_legacy_symbol_converted_with_cli(lib, dl, fake_cli):
     plan = Importer(lib, fake_cli).analyze(fx.legacy_only(dl))
     assert [s.name for s in plan.symbols] == ["LEGACYPART"]
     plan.cleanup()
+
+
+# ------------------------------------------------------- seen in real archives
+def _archive(dl, files, name="part.zip"):
+    return fx._zip(dl / name, files)
+
+
+def _models(plan):
+    return {f.name: f.model.name if f.model else None for f in plan.footprints}
+
+
+def test_ultra_librarian_without_its_prefix(lib, dl):
+    archive = _archive(dl, {"KiCADv6/2024-02-17_08-02-16.kicad_sym": fx.sym("B2B", "X").replace(
+        "(in_bom yes)", '(in_bom yes) (property "OCTOPART" "" (at 0 0 0))'),
+        "KiCADv6/footprints.pretty/X.kicad_mod": fx.fp("X")})
+    assert Importer(lib).analyze(archive).source.source == "ultralibrarian"
+
+
+def test_one_model_for_the_densities_of_a_footprint(lib, dl):
+    footprints = {f"KiCADv6/footprints.pretty/{n}.kicad_mod": fx.fp(n) for n in ("D8", "D8-L", "D8-M")}
+    symbol = {"KiCADv6/a.kicad_sym": fx.sym("LM358", "D8")}
+    plan = Importer(lib).analyze(_archive(dl, {**symbol, **footprints, "D0008A.stp": fx.step("a")}))
+    assert _models(plan) == dict.fromkeys(("D8", "D8-L", "D8-M"), "D0008A.stp")
+    assert not plan.warnings and plan.symbols[0].footprint == "D8"
+    plan = Importer(lib).analyze(_archive(dl, {
+        **symbol, **footprints, "D8.step": fx.step("a"), "other.step": fx.step("b")}))
+    assert set(_models(plan).values()) == {"D8.step"} and "other.step" in plan.warnings[0]
+
+
+def test_the_same_model_in_two_formats(lib, dl):
+    plan = Importer(lib).analyze(_archive(dl, {
+        "a.kicad_sym": fx.sym("A", "SW_A"), "SW_A.kicad_mod": fx.fp("SW_A"),
+        "109213.step": fx.step("a"), "109213.stp": fx.step("a")}))
+    assert _models(plan) == {"SW_A": "109213.step"} and not plan.warnings
+
+
+def test_names_that_hold_one_another_are_linked(lib, dl):
+    plan = Importer(lib).analyze(_archive(dl, {
+        "a.kicad_sym": fx.sym("RP2350A-QFN60"), "RP2350A_QFN-60_EP.kicad_mod": fx.fp("a"),
+        "RP2350B_QFN-80_EP.kicad_mod": fx.fp("b"), "RP2350A-QFN60.step": fx.step("a"),
+        "RP2350B-QFN80.step": fx.step("b")}))
+    assert _models(plan) == {"RP2350A_QFN-60_EP": "RP2350A-QFN60.step",
+                             "RP2350B_QFN-80_EP": "RP2350B-QFN80.step"}
+    assert plan.symbols[0].footprint == "RP2350A_QFN-60_EP"
+
+
+def test_two_models_with_nearly_the_same_name_are_not_guessed(lib, dl):
+    plan = Importer(lib).analyze(_archive(dl, {
+        "APHF1608LSEE.kicad_mod": fx.fp("a"), "APHF1608.step": fx.step("a"),
+        "APHF1608_.step": fx.step("b")}))
+    assert _models(plan) == {"APHF1608LSEE": None} and len(plan.warnings) == 2
+
+
+def test_an_empty_model_is_left_out(lib, dl):
+    plan = Importer(lib).analyze(_archive(dl, {"A.kicad_mod": fx.fp("A"), "A.step": ""}))
+    assert _models(plan) == {"A": None} and "is empty" in plan.warnings[0]
+
+
+def test_plus_sign_in_a_file_name(lib, dl):
+    plan = Importer(lib).analyze(_archive(dl, {
+        "a.kicad_sym": fx.sym("A", "T1644+4C_MXM"), "T1644&plus_4C_MXM.kicad_mod": fx.fp("a"),
+        "T1644&plus_4C_MXM-L.kicad_mod": fx.fp("b"), "R&D_1.kicad_mod": fx.fp("c")}))
+    assert plan.symbols[0].footprint == "T1644+4C_MXM" and "R&D_1" in _models(plan)

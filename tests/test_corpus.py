@@ -1,6 +1,7 @@
 """Tests on a corpus of real archives (not versioned).
 
-Put your archives in tests/corpus/<source>/*.zip, where <source> is samacsys,
+Put your archives in tests/corpus/<source>/*.zip (more folders above are fine), where
+<source> is samacsys,
 ultralibrarian, snapeda, octopart, easyeda or generic. Each archive must be
 recognised with the right source and give at least one symbol or footprint.
 Without a corpus, these tests are skipped.
@@ -15,7 +16,7 @@ from kimport.libraries.library import Library
 from kimport.libraries.profile import LibraryProfile
 
 CORPUS = Path(__file__).resolve().parent / "corpus"
-ARCHIVES = sorted(CORPUS.glob("*/*.zip")) if CORPUS.is_dir() else []
+ARCHIVES = sorted(CORPUS.glob("**/*.zip")) if CORPUS.is_dir() else []
 
 
 @pytest.mark.skipif(not ARCHIVES, reason="no corpus in tests/corpus/")

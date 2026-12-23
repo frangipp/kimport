@@ -6,7 +6,7 @@ import pytest
 
 import fixtures as fx
 from kimport.app.preview import Previewer
-from kimport.importing.importer import import_archive
+from kimport.importing.importer import Importer, import_archive
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
 from kimport.kicad.sexpr import QStr, dumps, find, find_all, parse
@@ -127,3 +127,11 @@ def test_drawings_can_be_displayed(tmp_path):
         previewer.close()
         frame.Destroy()
         app.ProcessPendingEvents()
+
+
+def test_two_symbol_files_of_the_same_name(lib, dl):
+    archive = fx._zip(dl / "part.zip", {
+        "a/part.kicad_sym": fx.sym("ONE"), "b/part.kicad_sym": fx.sym("TWO"),
+        "a/F.kicad_mod": fx.fp("F")})
+    plan = Importer(lib, CLI).analyze(archive)
+    assert [s.name for s in plan.symbols] == ["ONE", "TWO"] and not plan.warnings

@@ -3,6 +3,8 @@ from, converts the old formats if needed, and links symbols, footprints and 3D m
 
 from __future__ import annotations
 
+import html.entities
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -15,6 +17,9 @@ from kimport.importing.sources import detect, guess_reference
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli, KicadCliError
 from kimport.kicad.sexpr import Node, SExprError, parse_file
+
+
+SHORTEST = 6          # letters and digits that two names must share to be linked
 
 
 def read_archive(archive: Path, cli: KicadCli) -> ImportPlan:
@@ -65,10 +70,10 @@ def _load_symbols(plan: ImportPlan, inv: Inventory, work: Path,
                 plan.warnings.append(f"cannot convert {f.name}: {e}")
     seen: Dict[str, Node] = {}
     version = "0"
-    for f in files:
+    for i, f in enumerate(files):
         if cli.available:
-            try:
-                f = cli.upgrade_symbol_lib(f, work / "conv" / ("up_" + f.name))
+            try:                      # two folders may hold files of the same name
+                f = cli.upgrade_symbol_lib(f, work / "conv" / f"up{i}_{f.name}")
                 plan.converted = True
             except KicadCliError as e:
                 plan.warnings.append(f"cannot upgrade {f.name}: {e}")
@@ -125,7 +130,7 @@ def _load_footprints(plan: ImportPlan, inv: Inventory, work: Path,
             plan.warnings.append(f"{f.name} is unreadable: {e}")
             continue
         # The reference name is the file name (the one KiCad uses).
-        name = ki.sanitize_name(f.stem if f.stem else name)
+        name = ki.sanitize_name(_plain(f.stem) if f.stem else name)
         if name in seen:
             continue
         ki.rename_footprint(node, name)
@@ -133,36 +138,67 @@ def _load_footprints(plan: ImportPlan, inv: Inventory, work: Path,
     plan.footprints = list(seen.values())
 
 
+def _plain(stem: str) -> str:
+    """Some archives write ``+`` as ``&plus_`` in the name of a file."""
+    return re.sub(r"&(\w+?)_", lambda m: html.entities.html5.get(
+        m.group(1) + ";", m.group(0)), stem)
+
+
+def _key(name: str) -> str:
+    """Letters and digits only, to compare names written in different ways."""
+    return re.sub(r"[\W_]", "", name).lower()
+
+
+def _package(footprint: str) -> str:
+    """Name without the density of the pads: X-L, X-M and X-N are the same part as X."""
+    return re.sub(r"[-_][LMN]$", "", footprint)
+
+
+def _alike(a: str, b: str) -> bool:
+    """One of the names is inside the other: SAMTEC_TFM-104-02 and TFM-104-02."""
+    short, long = sorted((_key(a), _key(b)), key=len)
+    return len(short) >= SHORTEST and short in long
+
+
 def _link_models(plan: ImportPlan, inv: Inventory) -> None:
-    steps = inv.of("model")
+    steps = []
+    for m in inv.of("model"):
+        if m.stat().st_size:
+            steps.append(m)
+        else:
+            plan.warnings.append(f"3D model {m.name} is empty: not imported")
     wrls = inv.of("model_wrl")
     if not steps and wrls:
         plan.warnings.append("only a VRML model (.wrl) is provided: it is not imported "
                              "(STEP models are preferred)")
     if not steps:
         return
-    by_stem = {}
+    by_stem: Dict[str, Path] = {}      # one file for a model given as .step and .stp
     for m in steps:
         by_stem.setdefault(m.stem.lower(), m)
-    used = set()
     for fp in plan.footprints:
-        choice = None
-        for model in ki.footprint_models(fp.node):  # 1) path already given in the footprint
-            stem = Path(ki.model_basename(model)).stem.lower()
-            if stem in by_stem:
-                choice = by_stem[stem]
-                break
-        if choice is None:                          # 2) same name as the footprint
-            choice = by_stem.get(fp.name.lower())
-        fp.model = choice
-        if choice:
-            used.add(choice)
-    orphans = [m for m in steps if m not in used]
+        names = [Path(ki.model_basename(m)).stem for m in ki.footprint_models(fp.node)]
+        names += [fp.name, _package(fp.name)]        # the path in the footprint, then its name
+        fp.model = next((by_stem[n.lower()] for n in names if n.lower() in by_stem), None)
+
+    def left() -> Dict[str, Path]:
+        used = {fp.model for fp in plan.footprints}
+        return {stem: m for stem, m in by_stem.items() if m not in used}
+
     lonely = [fp for fp in plan.footprints if fp.model is None]
-    if len(lonely) == 1 and len(orphans) == 1:       # 3) only one of each
-        lonely[0].model = orphans[0]
-        orphans = []
-    for m in orphans:
+    if len(left()) == 1 and len({_package(fp.name) for fp in lonely}) == 1:
+        (only,) = left().values()                    # one part, one model
+        for fp in lonely:
+            fp.model = only
+    free = left()
+    keys = [_key(stem) for stem in free]
+    for fp in lonely:
+        alike = [stem for stem in free if _alike(stem, _package(fp.name))]
+        if fp.model is None and alike:
+            best = max(alike, key=lambda stem: len(_key(stem)))
+            if keys.count(_key(best)) == 1:          # not two files that only differ by a dash
+                fp.model = free[best]
+    for m in left().values():
         plan.warnings.append(f"3D model {m.name} is not linked to a footprint")
 
 
@@ -174,6 +210,9 @@ def _link_symbols(plan: ImportPlan) -> None:
         current = ki.get_property(s.node, "Footprint") or ""
         item = current.split(":", 1)[-1]
         match = fp_names.get(ki.sanitize_name(item).lower()) if item else None
+        alike = [f.name for f in plan.footprints if _alike(s.name, f.name)]
+        if not match and len(plan.footprints) > 1 and len(alike) == 1:
+            match = alike[0]
         if match:
             s.footprint = match
         elif len(plan.footprints) == 1:

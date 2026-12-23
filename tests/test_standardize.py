@@ -337,6 +337,14 @@ def test_step_assembly(tmp_path, part_first):
     assert [tuple(round(v, 6) for v in p) for p in solid] == [(10, 1, 0), (10, 2, 0.5)]
     path.write_text(_step("SI_UNIT($,.METRE.)"))
     assert round(read_solids(path)[0][0][0]) == 10000
+    mm = ("(CONVERSION_BASED_UNIT('MILLIMETRE',#50)LENGTH_UNIT()NAMED_UNIT(*));\\n"
+          "#50=LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE({}),#51);\\n"
+          "#51=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT({},.METRE.))")
+    for number, prefix, size in (("1.0", ".MILLI.", 10), ("25.4", ".MILLI.", 254),
+                                 ("2.54E-5", "$", 0.254)):          # Molex; inches; mils
+        path.write_text(_step().replace("(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))",
+                                        mm.format(number, prefix)))
+        assert round(read_solids(path)[0][0][0], 6) == size
     path.write_text("not a STEP file")
     with pytest.raises(StepError):
         read_solids(path)

@@ -88,6 +88,8 @@ DETECTORS: List[Tuple[str, str, List[Tuple[float, str, Check]]]] = [
     ("ultralibrarian", "Ultra Librarian", [
         (0.5, "archive name ul_<ref>.zip", _name(r"^ul_.+\.zip$")),
         (0.4, "KiCADv6 / KiCAD folder", _path(r"(^|/)kicad(v\d+)?/")),
+        (0.5, "symbol file named after the date of the download",
+         _path(r"(^|/)\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.(kicad_sym|lib)$")),
         (0.5, "mentions Ultra Librarian", _text("ultra librarian", "ultralibrarian")),
         (0.2, "folders for other EDA tools", _path(r"(^|/)(altium|eagle|orcad|pads|allegro)[^/]*/")),
     ]),

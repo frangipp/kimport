@@ -136,25 +136,24 @@ class _Reader:
         """Millimetres in the length unit of a representation."""
         for context in self.refs(rep)[-1:]:
             for u in self.refs(context):
-                body = self.entities.get(u, "")
-                if "LENGTH_UNIT" not in body:
-                    continue
-                if "CONVERSION_BASED_UNIT" in body:
-                    if self._is_inch(u):
-                        return 25.4
-                    raise StepError("unknown length unit")
-                m = re.search(r"SI_UNIT\s*\(\s*(\$|\.\w+\.)\s*,\s*\.METRE\.", body)
-                if m and m.group(1) in _PREFIX:
-                    return _PREFIX[m.group(1)]
+                if "LENGTH_UNIT" in self.entities.get(u, ""):
+                    return self._length(u)
         raise StepError("unknown length unit")
 
-    def _is_inch(self, u: int) -> bool:
-        for i in self.refs(u):
-            if "MEASURE" in self.entities.get(i, ""):
-                n = self.numbers(i)
-                if n and any(abs(n[0] - v) < 1e-6 for v in (25.4, 2.54, 0.0254)):
-                    return True
-        return False
+    def _length(self, u: int, depth: int = 0) -> float:
+        """Millimetres in a unit: metres with a prefix, or a number of another unit (inches,
+        mils, and the millimetres of some CAD tools)."""
+        body = self.entities.get(u, "")
+        m = re.search(r"SI_UNIT\s*\(\s*(\$|\.\w+\.)\s*,\s*\.METRE\.", body)
+        if m and m.group(1) in _PREFIX:
+            return _PREFIX[m.group(1)]
+        if "CONVERSION_BASED_UNIT" in body and depth < 3:
+            for i in self.refs(u):
+                if "MEASURE_WITH_UNIT" in self.entities.get(i, ""):
+                    size, refs = self.numbers(i), self.refs(i)
+                    if len(size) == 1 and size[0] > 0 and len(refs) == 1:
+                        return size[0] * self._length(refs[0], depth + 1)
+        raise StepError("unknown length unit")
 
     def _first_is_parent(self, relation: int, first: int, second: int,
                          same: Dict[int, Set[int]]) -> bool:

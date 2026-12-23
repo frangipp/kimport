@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+from collections import Counter
 from typing import List, Optional, Tuple
 
 from kimport.kicad.sexpr import Node, QStr, find, find_all, head
@@ -26,16 +27,10 @@ def merge_pins(state: State, options, name: str, sym: Node) -> Node:
     ``[A2,E3,E6]``: KiCad 10 connects it to every pad. One fix per signal."""
     if not options[MERGE]:
         return sym
-    keys = []
-    for suffix, pin in pins_of(sym):
-        key = _signal(suffix, pin)
-        if key and key not in keys:
-            keys.append(key)
-    for key in keys:
+    keys = Counter(_signal(suffix, pin) for suffix, pin in pins_of(sym))
+    for key in [k for k, count in keys.items() if k and count > 1]:
         trial = copy.deepcopy(sym)
         pins = [p for suffix, p in pins_of(trial) if _signal(suffix, p) == key]
-        if len(pins) < 2:
-            continue
         signal = key[1]
         names = list(dict.fromkeys(pin_text(p, "name") for p in pins))
         stacked = _stack(trial, pins, signal, options)
