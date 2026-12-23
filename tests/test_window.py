@@ -210,6 +210,26 @@ def test_a_message_stays_readable_while_the_window_is_resized(window):
     assert " ".join(label.GetLabelText().split()) == window.banner.text.strip()
 
 
+def test_one_message_at_a_time(window):
+
+    def shown():
+        return [b.text[:9] for b in (window.restart, window.banner) if b.IsShown()]
+
+    window.restart.show("⚠ Restart")
+    for _ in range(2):                                    # again and again: never two of them
+        window.ask("Question?", [("Yes", None), ("Cancel", None)])
+        assert shown() == ["Question?"]
+        window.restart.show("⚠ Restart KiCad")            # a note that comes meanwhile waits
+        assert shown() == ["Question?"]
+        _answer(window, "Cancel")
+        assert shown() == ["⚠ Restart"]
+    _click(window.restart.buttons[0])
+    assert shown() == []
+    window.tell("Something")                              # nothing comes back with it
+    _answer(window, "OK")
+    assert shown() == []
+
+
 def test_typing_in_the_filter_only_changes_the_tree(window, tmp_path):
     _configure(window, tmp_path, "One")
     window.go(mw.REVIEW)

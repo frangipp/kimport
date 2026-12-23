@@ -14,10 +14,17 @@ from window.controls.theme import Dark, dress
 
 class Banner(wx.Panel):
     """Message at the top of the window, in place of a message box: the user can read it and
-    go on working. A question has buttons; a click hides the banner, then runs the action."""
+    go on working. A question has buttons; a click hides the banner, then runs the action.
 
-    def __init__(self, parent):
+    Only one message is on screen: the banner ``behind`` this one waits until it is closed."""
+
+    def __init__(self, parent, behind: Optional["Banner"] = None):
         super().__init__(parent)
+        self.behind = behind
+        self.front: Optional[Banner] = None
+        if behind is not None:
+            behind.front = self
+        self.open = False                      # has a message, maybe waiting
         self.text = ""
         self.buttons: list = []
         self.SetSizer(wx.BoxSizer(wx.HORIZONTAL))
@@ -42,14 +49,27 @@ class Banner(wx.Panel):
             sizer.Add(button, 0, wx.ALIGN_CENTER_VERTICAL | wx.TOP | wx.BOTTOM | wx.RIGHT, 6)
         self.SetBackgroundColour(Dark.BANNER)
         dress(self, Dark.BANNER)
-        self.Show()
-        self._wrap()
-        self.GetParent().Layout()
+        self.open = True
+        self._place()
 
     def hide(self) -> None:
-        if self.IsShown():
-            self.Hide()
-            self.GetParent().Layout()
+        if self.open:
+            self.open = False
+            self._place()
+
+    def _place(self) -> None:
+        """Show or hide this banner and the one behind, in one drawing: otherwise Windows
+        would move the page below together with the pixels of a banner drawn over it."""
+        parent = self.GetParent()
+        parent.Freeze()
+        try:
+            for banner in filter(None, (self, self.behind)):
+                banner.Show(banner.open and not (banner.front and banner.front.open))
+                if banner.IsShown():
+                    banner._wrap()
+            parent.Layout()
+        finally:
+            parent.Thaw()
 
     def _answer(self, action: Optional[Callable]) -> None:
         self.hide()
