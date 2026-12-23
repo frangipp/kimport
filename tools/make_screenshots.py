@@ -101,6 +101,25 @@ def archive(folder: Path, name: str, files: dict) -> Path:
 
 
 # ------------------------------------------------------------------ the window
+def play(app, frame, steps) -> None:
+    """Run ``steps`` in the window. Each ``yield`` waits for the background tasks."""
+    import wx
+
+    def tick():
+        if frame.busy or frame.preview_worker.busy or frame.session.preparing():
+            wx.CallLater(100, tick)
+            return
+        try:
+            next(steps)
+        except StopIteration:
+            frame.Close(force=True)
+            return
+        wx.CallLater(700, tick)
+
+    wx.CallLater(700, tick)
+    app.MainLoop()
+
+
 def take() -> None:
     sys.path[:0] = [str(ROOT), str(ROOT / "plugin"), str(ROOT / "tests")]
     import wx
@@ -121,7 +140,6 @@ def take() -> None:
                         "-depth", "8", str(IMAGES / name)], check=True)
 
     def scenario():
-        """Each ``yield`` waits for the background tasks and the drawings."""
         page = frame.libraries_page
         page.project.SetPath(str(WORK))
         page.root.SetPath(str(WORK / "libs"))        # the library lives in the project
@@ -167,22 +185,7 @@ def take() -> None:
         yield
         grab("kimport_review.png")
 
-    steps = scenario()
-
-    def tick():
-        session = frame.session
-        if frame.busy or frame.preview_worker.busy or session.preparing():
-            wx.CallLater(100, tick)
-            return
-        try:
-            next(steps)
-        except StopIteration:
-            frame.Close(force=True)
-            return
-        wx.CallLater(700, tick)
-
-    wx.CallLater(700, tick)
-    app.MainLoop()
+    play(app, frame, scenario())
 
 
 def main() -> None:

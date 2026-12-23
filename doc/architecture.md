@@ -17,7 +17,7 @@ The plugin installs no dependency.
 ```
 kimport/     core: everything that reads or writes files, no user interface
 plugin/      the window opened by the KiCad button
-tools/       plugin installation, icon generation
+tools/       plugin installation, icons, pictures of the documentation
 tests/       automated tests
 ```
 

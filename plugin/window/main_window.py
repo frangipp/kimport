@@ -93,7 +93,7 @@ class MainFrame(wx.Frame):
         self.notice.SetForegroundColour(Dark.WARN)
         v.Add(self.notice, 0, wx.LEFT | wx.RIGHT, 10)
         self.restart = Banner(panel)           # KiCad must be restarted
-        self.banner = Banner(panel)            # last message or question
+        self.banner = Banner(panel, behind=self.restart)       # last message or question
         for banner in (self.restart, self.banner):
             v.Add(banner, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
