@@ -11,6 +11,8 @@ from typing import Iterable, List, Optional, Tuple
 
 from kimport.kicad.sexpr import Node, find, find_all, head
 
+MARK = 1.3                  # largest pin 1 dot, or + sign, drawn beside a component
+TOUCH = 0.05                # drawings this close are parts of the same outline
 FP_SHAPES = ("fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve")
 
 
@@ -47,6 +49,14 @@ class Box:
 
     def grown(self, margin: float) -> "Box":
         return Box(self.x1 - margin, self.y1 - margin, self.x2 + margin, self.y2 + margin)
+
+    @property
+    def longest(self) -> float:
+        return max(self.width, self.height)
+
+    def touches(self, other: "Box", gap: float = 0.0) -> bool:
+        return (self.x1 <= other.x2 + gap and other.x1 <= self.x2 + gap
+                and self.y1 <= other.y2 + gap and other.y1 <= self.y2 + gap)
 
     def farthest_side(self, other: "Box") -> float:
         """Largest distance between the same sides of two boxes."""
@@ -139,3 +149,27 @@ def pads(fp: Node) -> List[Pad]:
 
 def pads_box(fp: Node) -> Optional[Box]:
     return union(*(p.box for p in pads(fp)))
+
+
+def body_box(fp: Node, layer: str = "F.Fab") -> Optional[Box]:
+    """Outline of the component on a layer, without the marks drawn beside it (pin 1,
+    polarity): small drawings apart from the outline. The leads touch a pad, and stay."""
+    left = sorted(filter(None, (shapes_box([n]) for n in shapes(fp, layer))),
+                  key=lambda b: -b.longest)
+    groups = []
+    while left:
+        group, count = left.pop(0), -1
+        while count != len(left):              # all that touches it, one after the other
+            count, apart = len(left), []
+            for b in left:
+                if group.touches(b, TOUCH):
+                    group = union(group, b)
+                else:
+                    apart.append(b)
+            left = apart
+        groups.append(group)
+    if len(groups) < 2:
+        return groups[0] if groups else None
+    limit = min(MARK, max(g.longest for g in groups) / 2)
+    every = [p.box for p in pads(fp)]
+    return union(*(g for g in groups if g.longest > limit or any(g.touches(p) for p in every)))

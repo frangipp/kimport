@@ -206,6 +206,47 @@ def test_solder_mask_expansion():
     assert "mask" not in _fixes(_plan(footprints=[fp]))       # already right, pad by pad
 
 
+def _sop(*marks):
+    """Eight pads and a body, from a real archive, with marks beside them."""
+    pads = "".join(f'(pad "{i + 1}" smd roundrect (at {x} {y}) (size 1.56 0.4) '
+                   '(layers "F.Cu" "F.Mask" "F.Paste") (roundrect_rratio 0.125))'
+                   for i, (x, y) in enumerate((x, y) for x in (-2.88, 2.88)
+                                              for y in (-0.975, -0.325, 0.325, 0.975)))
+    body = "".join(f'(fp_line (start {a} {b}) (end {c} {d}) (stroke (width 0.1) (type solid)) '
+                   '(layer "F.Fab"))' for a, b, c, d in (
+                       (-2.25, -1.5, 2.25, -1.5), (-2.25, 1.5, 2.25, 1.5),
+                       (-2.25, -1.5, -2.25, 1.5), (2.25, -1.5, 2.25, 1.5)))
+    return parse('(footprint "FP" (version 20241229) (generator "x") (layer "F.Cu") (attr smd) '
+                 + pads + body + "".join(marks) + ")")
+
+
+def _mark(shape, layer="F.Fab"):
+    return f'({shape} (stroke (width 0.2) (type solid)) (layer "{layer}"))'
+
+
+@pytest.mark.parametrize("marks", [
+    (), (_mark("fp_circle (center -4.44 -1.375) (end -4.34 -1.375)"),),
+    (_mark("fp_line (start -5 0) (end -3.8 0)"), _mark("fp_line (start -4.4 -0.6) (end -4.4 0.6)")),
+    (_mark("fp_poly (pts (xy -4.6 -1) (xy -4.2 -1) (xy -4.4 -0.7))"),)],
+    ids=["none", "dot", "plus sign", "triangle"])
+def test_a_mark_beside_the_part_does_not_widen_its_outline(marks):
+    plan = _plan(footprints=[_sop(*marks)])
+    _fixes(plan)
+    node = plan.footprints[0].node
+    assert geo.shapes_box(geo.shapes(node, "F.CrtYd")) == geo.Box(-3.91, -1.75, 3.91, 1.75)
+    (copy_of_ref,) = [t for t in find_all(node, "fp_text") if str(t[1]) == "user"]
+    assert geo.numbers(find(copy_of_ref, "at"))[:2] == [0, 0]
+    assert len(geo.shapes(node, "F.Fab")) == 4 + len(marks)            # the mark stays
+
+
+def test_what_belongs_to_the_part_counts_in_its_outline():
+    lead = _mark("fp_rect (start -4 0.8) (end -3 1.1)")                 # on a pad
+    pin = _mark("fp_line (start 2.25 0) (end 4.2 0)")                   # tied to the body
+    assert geo.body_box(_sop(lead, pin)) == geo.Box(-4, -1.5, 4.2, 1.5)
+    second = _mark("fp_rect (start 5 -1) (end 8 1)")                    # as large as the body
+    assert geo.body_box(_sop(second)) == geo.Box(-2.25, -1.5, 8, 1.5)
+
+
 def test_connectors_have_a_wider_courtyard():
     symbol = _symbol(replace=[('"Reference" "U"', '"Reference" "J"')])
     plan = _plan([symbol], [_old_footprint()])

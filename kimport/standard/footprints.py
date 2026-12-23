@@ -108,8 +108,8 @@ def _smallest_gap(pads: List[geo.Pad]) -> float:
 
 
 def _courtyard(fp: Node, ctx: Context) -> Optional[str]:
-    body = geo.shapes_box(geo.shapes(fp, "F.Fab"))
-    around = geo.union(geo.pads_box(fp), body or geo.shapes_box(geo.shapes(fp, "F.SilkS")))
+    body = geo.body_box(fp)
+    around = geo.union(geo.pads_box(fp), body or geo.body_box(fp, "F.SilkS"))
     if around is None:
         return None
     margin = _margin(fp, ctx, body)
@@ -157,7 +157,7 @@ def _filled(shape: Node) -> bool:
 def _fp_text(fp: Node, ctx: Context) -> Optional[str]:
     height, thickness = ctx.options["fp_text_size"], ctx.options["fp_text_line"]
     before = dumps(fp)
-    pads, body = geo.pads_box(fp), geo.shapes_box(geo.shapes(fp, "F.Fab"))
+    pads, body = geo.pads_box(fp), geo.body_box(fp)
     whole = geo.union(pads, body, geo.shapes_box(geo.shapes(fp, "F.CrtYd")))
     if whole is None:
         return None
