@@ -75,7 +75,7 @@ def untouchable(node: Node, rule: str) -> List[Tuple]:
     """What a fix must leave as it is. Pads: number, position and size. Pins: which name each
     pad number has (stacking takes the number off names like VSS_1)."""
     if head(node) == "symbol":
-        return sorted((n, base_name(pin_text(pin, "name")) if rule == MERGE
+        return sorted((n, base_name(pin) if rule == MERGE
                        else pin_text(pin, "name"))
                       for _, pin in pins_of(node) for n in pad_numbers(pin))
     return [(str(p[1]), dumps(find(p, "at") or []), dumps(find(p, "size") or []))

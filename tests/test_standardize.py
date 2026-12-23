@@ -371,15 +371,26 @@ def test_similar_pins_become_one():
     assert MERGE not in _fixes(plan, {MERGE: False})
     fix = _fixes(plan, {"arrows": False})[MERGE]
     assert fix.applied and fix.part == "VSS"
-    assert fix.text == "VSS_1, VSS_2, VSS → VSS [7, A2, A10, B1, B2, B3]"
+    assert fix.text == "VSS_1, VSS_2, VSS → VSS[6] [7, A2, A10, B1, B2, B3]"
     table = _pin_table(plan.symbols[0].node)
-    assert table.pop("[7,A2,A10,B1,B2,B3]") == ("VSS", "power_in", 5)        # with room around
+    assert table.pop("[7,A2,A10,B1,B2,B3]") == ("VSS[6]", "power_in", 5)        # with room around
     assert table == {n: before[n] for n in "123"}             # not connected is not a signal
     assert not find_all(find_all(plan.symbols[0].node, "symbol")[0], "polyline")
 
     plan.standard.choices[fix.key] = False
     _fixes(plan)
     assert _pin_table(plan.symbols[0].node) == before
+
+
+def test_a_stacked_pin_can_be_stacked_again():
+    pins = [("power_in", "[1,2]", "GND[2]", 0), ("power_in", "3", "GND", 5),
+            ("input", "4", "D[1]", 10), ("input", "5", "D[2]", 15)]     # a bus, not a count
+    plan = _plan([_pins_symbol(pins)])
+    fixes = [f for f in st.standardize(plan, {}).fixes if f.rule == MERGE]
+    assert [f.text for f in fixes] == ["GND[2], GND → GND[3] [1, 2, 3]"]
+    plan = _plan([_pins_symbol(pins)])
+    _fixes(plan, BUILT_IN[KLC])                          # the convention: the name alone
+    assert _pin_table(plan.symbols[0].node)["[1,2,3]"][0] == "GND"
 
 
 def test_pins_that_may_be_two_signals_wait_for_the_user():
@@ -391,7 +402,7 @@ def test_pins_that_may_be_two_signals_wait_for_the_user():
     assert "datasheet" in fixes["OUT"].note
     plan.standard.choices[fixes["OUT"].key] = True
     st.standardize(plan, {})
-    assert _pin_table(plan.symbols[0].node)["[1,2]"][0] == "OUT"
+    assert _pin_table(plan.symbols[0].node)["[1,2]"][0] == "OUT[2]"
 
 
 def test_pin_length():

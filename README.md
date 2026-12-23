@@ -50,7 +50,7 @@ your own (line widths, rounded pads, pin length…).
 
 ## Status
 
-Version 0.9.0, under development.
+Version 0.9.1, under development.
 
 | Step | State |
 | --- | --- |

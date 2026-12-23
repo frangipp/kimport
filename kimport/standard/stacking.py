@@ -38,8 +38,8 @@ def merge_pins(state: State, options, name: str, sym: Node) -> Node:
             continue
         signal = key[1]
         names = list(dict.fromkeys(pin_text(p, "name") for p in pins))
-        numbers = _stack(trial, pins, signal)
-        fix = Fix(MERGE, "symbol", name, f"{', '.join(names)} → {signal} {numbers}",
+        stacked = _stack(trial, pins, signal, bool(options["stack_count"]))
+        fix = Fix(MERGE, "symbol", name, f"{', '.join(names)} → {stacked}",
                   *_same_signal(signal, len(names) > 1), part=signal)
         state.fixes.append(fix)
         if not state.choices.get(fix.key, fix.sure):
@@ -53,7 +53,7 @@ def merge_pins(state: State, options, name: str, sym: Node) -> Node:
 
 def _signal(suffix: str, pin: Node) -> Optional[Tuple[str, str]]:
     """Pins with the same result may be stacked: unit, and name without its number."""
-    base = base_name(pin_text(pin, "name"))
+    base = base_name(pin)
     if (pin_ends(pin) is None or base in ("", "~") or _NOT_CONNECTED.match(base)
             or str(pin[1]) == "no_connect" or not pad_numbers(pin)):
         return None
@@ -74,9 +74,10 @@ def _same_signal(name: str, numbered: bool) -> Tuple[bool, bool, str]:
         "check in the datasheet that these pads are the same signal"
 
 
-def _stack(sym: Node, pins: List[Node], name: str) -> str:
-    """Keep one of ``pins`` for all of them; returns its new number. KiCad writes a long number
-    on several lines, over the pins nearby: the pin with the most room stays, then the highest."""
+def _stack(sym: Node, pins: List[Node], name: str, count: bool) -> str:
+    """Keep one of ``pins`` for all of them; returns its new name and number. KiCad writes a
+    long number on several lines, over the pins nearby: the pin with the most room stays, then
+    the highest."""
     shown = [p for p in pins if not is_hidden(p)] or pins
     members = {id(p) for p in pins}
     units = [find_all(unit, "pin") for _, unit in units_of(sym)]
@@ -100,6 +101,7 @@ def _stack(sym: Node, pins: List[Node], name: str) -> str:
     first[1] = min(kinds, key=lambda k: {"power_in": 0, "power_out": 1, "passive": 3,
                                          "unspecified": 4}.get(k, 2))
     numbers = sorted({n for p in pins for n in pad_numbers(p)}, key=_natural)
+    name += f"[{len(numbers)}]" if count else ""
     find(first, "name")[1] = QStr(name)
     find(first, "number")[1] = QStr(f"[{','.join(numbers)}]")
-    return f"[{', '.join(numbers)}]"
+    return f"{name} [{', '.join(numbers)}]"

@@ -55,8 +55,12 @@ def over_a_pin(lines: List[Box], shape: Node) -> bool:
                and box.y2 <= line.y2 for line in lines)
 
 
-def base_name(name: str) -> str:
-    """Name without the number some providers add: VSS_1, VSS_2."""
+def base_name(pin: Node) -> str:
+    """Name without the number some providers add, VSS_1, VSS_2, nor the count of pads that
+    ``stacking`` adds, VSS[2]."""
+    name, count = pin_text(pin, "name"), len(pad_numbers(pin))
+    if count > 1 and name.endswith(f"[{count}]"):
+        return name[:name.rindex("[")] or name
     return re.sub(r"_\d+$", "", name) or name
 
 
