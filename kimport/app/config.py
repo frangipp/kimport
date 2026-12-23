@@ -44,6 +44,7 @@ class Config:
     kicad_cli: Optional[str] = None         # explicit path if not found automatically
     watch_dirs: List[str] = field(default_factory=lambda: [str(downloads_dir())])
     watch_pattern: str = "*.zip"
+    online_search: bool = True              # EasyEDA / LCSC, in the search by part number
     # Configurations of the Standardize step made by the user (see ``standard/rules.py``).
     standards: Dict[str, Values] = field(default_factory=dict)
     # What went wrong when the settings were read (to show to the user, not saved).

@@ -7,6 +7,7 @@ should complement these tests: see test_corpus.py.
 
 from __future__ import annotations
 
+import io
 import zipfile
 from pathlib import Path
 
@@ -185,3 +186,96 @@ def two_variants(dir_: Path) -> Path:
         "A.kicad_mod": fp("A"),
         "B.kicad_mod": fp("B"),
     })
+
+
+# ------------------------------------------------------------------ search by part number
+KICAD_SYMBOLS = """(kicad_symbol_lib
+	(version 20251024)
+	(generator "kicad_symbol_editor")
+	(symbol "BASE"
+		(property "Reference" "U"
+			(at 0 0 0)
+		)
+		(property "Value" "BASE"
+			(at 0 0 0)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+		)
+		(symbol "BASE_1_1"
+			(pin input line
+				(at -5.08 0 0)
+				(length 2.54)
+				(name "IN")
+				(number "1")
+			)
+		)
+	)
+	(symbol "NE-555/P"
+		(extends "BASE")
+		(property "Reference" "U"
+			(at 0 0 0)
+		)
+		(property "Value" "NE-555/P"
+			(at 0 0 0)
+		)
+		(property "Footprint" "Package:SOIC-8"
+			(at 0 0 0)
+		)
+		(property "Datasheet" "https://example.com/555.pdf"
+			(at 0 0 0)
+		)
+		(property "Description" "Timer, \\"classic\\" one"
+			(at 0 0 0)
+		)
+	)
+)
+"""
+
+
+def kicad_libraries(share: Path) -> Path:
+    """Folders of the libraries installed with KiCad. Returns the path of its kicad-cli."""
+    for name in ("symbols", "footprints/Package.pretty", "3dmodels/Package.3dshapes"):
+        (share / name).mkdir(parents=True)
+    (share / "symbols" / "Timer.kicad_sym").write_text(KICAD_SYMBOLS, encoding="utf-8")
+    model = "${KICAD10_3DMODEL_DIR}/Package.3dshapes/SOIC-8.step"
+    (share / "footprints" / "Package.pretty" / "SOIC-8.kicad_mod").write_text(
+        fp("SOIC-8", model), encoding="utf-8")
+    (share / "3dmodels" / "Package.3dshapes" / "SOIC-8.step").write_text(step("SOIC-8"))
+    return share.parents[1] / "bin" / "kicad-cli"
+
+
+def easyeda_part(number="C7593", part="NE555P", **fields) -> dict:
+    """A part as the search of EasyEDA describes it."""
+    return {"title": part, "description": "Timer", "lcsc": {"number": number},
+            "dataStr": {"head": {"c_para": {"Manufacturer": "TI", "Manufacturer Part": part,
+                                            "package": "DIP-8", **fields}}}}
+
+
+def easyeda_answer(*parts) -> dict:
+    return {"success": True, "result": {"lists": {"lcsc": list(parts)}}}
+
+
+def fake_converter() -> bytes:
+    """Wheel of a program with the command line of easyeda2kicad, that never goes online."""
+    code = f'''
+import pathlib, sys
+SYM, FP, STEP = {sym("NE555P", "part:DIP-8")!r}, {fp("DIP-8", "x/DIP-8.wrl")!r}, {step("DIP-8")!r}
+def main(argv):
+    options = dict(a.split("=", 1) for a in argv if "=" in a)
+    if options["--lcsc_id"] == "C404":
+        print("[ERROR] Failed to fetch data", file=sys.stderr)
+        return 1
+    out = pathlib.Path(options["--output"])
+    out.with_suffix(".kicad_sym").write_text(SYM)
+    for folder, name, text in (("pretty", "DIP-8.kicad_mod", FP),
+                               ("3dshapes", "DIP-8.step", STEP)):
+        out.with_suffix("." + folder).mkdir()
+        (out.with_suffix("." + folder) / name).write_text(text)
+    return 0
+'''
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as z:
+        z.writestr("easyeda2kicad/__init__.py", "")
+        z.writestr("easyeda2kicad/__main__.py", code)
+    return buffer.getvalue()

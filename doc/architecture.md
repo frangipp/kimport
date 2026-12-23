@@ -65,6 +65,16 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
 
+`search/`, from a part number to an archive:
+
+| Module | Role | Must not |
+| --- | --- | --- |
+| `found.py` | `Found`: a result; order of the results; `write_archive` | Write to a library |
+| `own.py`, `kicad_libs.py`, `easyeda.py` | One source each: `search`, then `fetch` | Know the other sources |
+| `converter.py` | Downloads `easyeda2kicad` when the user agrees, and runs it as another process | Import its code (AGPL-3.0); run a file whose checksum is not the expected one |
+| `sites.py` | Search pages of the sites that need an account | Download from them |
+| `web.py` | HTTPS requests, limited in time and size | Be called from the UI thread |
+
 `standard/`, the Standardize step:
 
 | Module | Role | Must not |
@@ -85,6 +95,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `config.py` | `Config`: the settings file, its backup and its repair | Lose a damaged file (it is set aside) |
 | `settings.py` | `SettingsEdit`: a set of changes to the libraries, checked then applied | Write or move anything before every check has passed |
 | `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
+| `finder.py` | `Finder`: the search by part number, its results and its jobs | Import `wx`, ask questions |
 | `preview.py` | Cached drawings of symbols and footprints | Write in a library |
 
 ### Window (`plugin/`)
@@ -106,6 +117,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role |
 | --- | --- |
 | `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
+| `search_panel.py` | Results of the search by part number, shown in the Import page |
 | `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
 
 `window/controls/`:
@@ -119,6 +131,17 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 
 A page receives the session and the window. It reads the session, calls the window to
 act, and is redrawn by it. Pages do not know each other.
+
+## How a search works
+
+`app/finder.py` asks every source at the same time, and shows each answer when it comes. The
+result chosen by the user is made into a zip archive, with a small file (`kimport-origin.json`)
+that gives its source and its part number. From there it is imported like an archive of the
+user: no other code writes to a library. A result from another library of the user is copied as
+in the Import step.
+
+Everything that depends on the undocumented API of EasyEDA is in `easyeda.py`. To remove this
+source, delete that module and `converter.py`, and their uses in `finder.py`.
 
 ## How an import works
 

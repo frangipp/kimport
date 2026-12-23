@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import List
+from typing import List, Set
 
 import wx
 
@@ -33,6 +33,8 @@ from kimport.kicad import geometry as geo
 from kimport.kicad.env import kicad_pid, process_alive
 from kimport.libraries import registration
 from kimport.libraries.library import Library
+from kimport.search.found import EASYEDA, LIBRARY, Found
+from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
 from kimport.standard import model, placement
 from window.controls.dialogs import ask
@@ -67,6 +69,8 @@ class MainFrame(wx.Frame):
         self.worker = Worker(on_change=self.update_buttons)
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
         self.preview_worker = Worker(threads=2)    # drawings: never wait behind an import
+        self.search_worker = Worker(threads=4)     # searches and downloads
+        self._fetching: Set[Found] = set()         # results being downloaded
         self.previewer = Previewer(self.session.kicad_cli())
         self.session.on_plan_dropped = self.previewer.forget
         self.watcher = None
@@ -258,23 +262,29 @@ class MainFrame(wx.Frame):
             self.import_page.refresh(select=[row for row, _ in jobs])
             self._update_steps()
 
-    def _analyzed(self, row: ArchiveRow, ok: bool, res) -> None:
+    def _analyzed(self, row: ArchiveRow, ok: bool, res, import_it: bool = False) -> None:
         row = self.session.analyzed(row, ok, res)
         if row is None:
+            return
+        if import_it:
+            self._import_row(row)
             return
         self.import_page.refresh()
         if self.import_page.selected() == [row]:
             self.import_page.show_detail()
         self._update_steps()
 
-    def stage(self, rows: List[ArchiveRow]) -> None:
+    def stage(self, rows: List[ArchiveRow], show: bool = True) -> None:
         """Prepare the import of ``rows`` into the active library, then open the
-        Standardize step. Nothing is written."""
+        Standardize step (if ``show``). Nothing is written."""
         jobs, notes = self.session.prepare(rows)
         for row, library, job in jobs:
             self.worker.submit(job, lambda ok, res, r=row, n=library: self._prepared(r, n, ok, res))
         self.standardize_page.say("\n".join(notes))
-        self.go(STANDARDIZE)
+        if show:
+            self.go(STANDARDIZE)
+        else:
+            self.refresh()
 
     def _prepared(self, row: ArchiveRow, library: str, ok: bool, res) -> None:
         error = self.session.prepared(row, library, ok, res)
@@ -293,6 +303,86 @@ class MainFrame(wx.Frame):
         self.import_page.say("")
         self.reload()
 
+    # ---------------------------------------------------------------- search
+    def search(self, text: str) -> None:
+        for request, source, job in self.session.finder.start(text):
+            self.search_worker.submit(job, lambda ok, res, r=request, s=source:
+                                      self._searched(r, s, ok, res))
+        self._show_search()
+
+    def _searched(self, request: int, source: str, ok: bool, res) -> None:
+        if self.session.finder.received(request, source, ok, res):
+            self._show_search()
+
+    def _show_search(self) -> None:
+        if self.import_page.results.IsShown():
+            self.import_page.results.refresh()
+            self.import_page.say(self.session.finder.summary())
+
+    def set_online_search(self, on: bool) -> None:
+        self.session.set_online_search(on)
+        self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
+        self.search(self.session.finder.text)
+
+    def fetching(self, found: Found) -> bool:
+        return found in self._fetching
+
+    def import_found(self, found: Found) -> None:
+        """Import a result of the search into the active library, up to the Standardize step."""
+        if found.source == LIBRARY:
+            self.stage([self.session.library_row(found)])
+        elif self.session.finder.needs_converter(found):
+            self.ask("EasyEDA parts are converted for KiCad by easyeda2kicad, a separate free "
+                     "program (AGPL-3.0 licence). kimport can download it once from PyPI, the "
+                     "Python package site (70 kB).", (
+                         ("Download and import", lambda: self._fetch(found, install=True)),
+                         ("Cancel", None)))
+        else:
+            self._fetch(found)
+
+    def _fetch(self, found: Found, install: bool = False) -> None:
+        self._fetching.add(found)
+        where = "EasyEDA" if found.source == EASYEDA else "the libraries of KiCad"
+        self.import_page.say(f"Getting {found.reference} from {where}…")
+        self.search_worker.submit(self.session.finder.fetch_job(found, install),
+                                  lambda ok, res: self._fetched(found, ok, res))
+        self.update_buttons()
+
+    def _fetched(self, found: Found, ok: bool, res) -> None:
+        self._fetching.discard(found)
+        if not ok:
+            self.import_page.say(f"{ERROR_MARK}{found.reference}: {res}")
+        elif self.configured:
+            for row, job in self.session.add_archives([res]):
+                self.worker.submit(job, lambda ok, res, r=row: self._analyzed(r, ok, res, True))
+        self.refresh()
+
+    def _import_row(self, row: ArchiveRow) -> None:
+        """A result of the search was analysed. The user may be busy in another step."""
+        if row.error:
+            self.import_page.say(row.error)
+            self.refresh()
+        else:
+            self.stage([row], show=self.page == IMPORT)
+
+    def open_page(self, address: str) -> None:
+        self.search_worker.submit(lambda: open_page(address), self._opened)
+
+    def _opened(self, ok: bool, res) -> None:
+        if not ok or not res:
+            self.import_page.say(f"{ERROR_MARK}Cannot open the browser")
+
+    def open_site(self, site: Site, text: str) -> None:
+        """The user downloads the archive in the browser, kimport waits for it."""
+        if self.watcher is None:
+            self.import_page.watch.SetValue(True)
+            self.set_watching(True)
+        self.import_page.say(
+            f"{site.name} opens in the browser, for {text}. Download the KiCad files there: the "
+            "archive will be added to the list by itself.\nWatching: "
+            + ", ".join(self.session.cfg.watch_dirs))
+        self.open_page(site.url(text))
+
     def set_watching(self, on: bool) -> None:
         if on:
             dirs = [Path(d) for d in self.session.cfg.watch_dirs]
@@ -307,6 +397,7 @@ class MainFrame(wx.Frame):
         if self.watcher:
             new = self.watcher.poll()
             if new:
+                self.import_page.show_archives()
                 self.add_archives(new)
                 self.RequestUserAttention()
 
@@ -461,6 +552,7 @@ class MainFrame(wx.Frame):
         self.kicad_timer.Stop()
         self.Hide()
         with wx.BusyCursor():
+            self.search_worker.shutdown(timeout=1)     # it writes nothing in a library
             self.preview_worker.shutdown(timeout=5)
             self.fix_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)

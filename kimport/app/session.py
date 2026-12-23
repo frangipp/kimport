@@ -16,13 +16,15 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from kimport.app.config import Config
+from kimport.app.finder import Finder
 from kimport.importing import catalog, review
-from kimport.importing.catalog import ERROR_MARK, ArchiveRow
+from kimport.importing.catalog import ERROR_MARK, ArchiveRow, Entry
 from kimport.importing.importer import Importer
 from kimport.importing.plan import ImportPlan
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
 from kimport.libraries.library import Library
+from kimport.search.found import LIBRARY, Found
 from kimport.standard import engine as standardize
 from kimport.standard.rules import BUILT_IN, KIMPORT, Value, Values, clean, free_name
 
@@ -36,6 +38,7 @@ class Session:
         self.entries: List[catalog.Entry] = []     # history of every library
         self.rows: List[ArchiveRow] = []           # one per archive
         self.changes = review.ChangeSet()
+        self.finder = Finder(cfg)                  # search by part number
         self.history_error = ""
         # Called with each plan that leaves the change set (its drawings can be dropped).
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
@@ -105,6 +108,7 @@ class Session:
     def settings_saved(self, cfg: Config) -> None:
         """New settings: the changes waiting for a library that is gone are dropped."""
         self.cfg = cfg
+        self.finder.set_config(cfg)
         for name in self.changes.libraries():
             if name not in cfg.names():
                 self.discard(name)
@@ -147,6 +151,26 @@ class Session:
         twin.archive_path = row.archive_path
         self.rows = [r for r in self.rows if r is not row]
         return twin
+
+    def can_import(self, found: Found) -> bool:
+        """A result of the search is not in the active library already."""
+        return self.cfg.configured and not (found.source == LIBRARY
+                                            and found.origin == self.active_name())
+
+    def library_row(self, found: Found) -> ArchiveRow:
+        """Row for a result that is in another library, to copy it from there."""
+        old = catalog.find(self.entries, found.reference, found.origin)
+        row = next((r for r in self.rows if old is not None and old in r.entries), None)
+        if row is None:
+            row = ArchiveRow(archive=found.reference, reference=found.reference, entries=[
+                Entry(archive=found.reference, reference=found.reference, library=found.origin,
+                      component=self.finder.component(found))])
+            self.rows.append(row)
+        return row
+
+    def set_online_search(self, on: bool) -> None:
+        self.cfg.online_search = on
+        self.cfg.save()
 
     def _current(self, row: ArchiveRow) -> Optional[ArchiveRow]:
         """The row now standing for ``row``: ``reload`` builds new ones."""

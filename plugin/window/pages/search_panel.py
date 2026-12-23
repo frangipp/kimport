@@ -1,0 +1,125 @@
+"""Results of the search by part number, shown in the Import step in place of the archives.
+
+"Import" makes an archive of the selected result and prepares it: the Standardize step opens.
+The buttons of the web sites open the page of the component in the browser, for the sources
+that need an account; the archive is then found in the Downloads folder.
+
+The panel reads the session and calls the window (import_found, open_site, open_page,
+set_online_search).
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Callable, List, Optional
+
+import wx
+
+from kimport.app.session import Session
+from kimport.search.found import Found
+from kimport.search.sites import SITES
+from window.controls.theme import set_enabled
+
+if TYPE_CHECKING:
+    from window.main_window import MainFrame
+
+
+class SearchPanel(wx.Panel):
+    COLS = (("Part number", 170), ("Found in", 190), ("Manufacturer", 130), ("Package", 170),
+            ("Contents", 185), ("Description", 330))
+
+    def __init__(self, parent, session: Session, window: "MainFrame",
+                 on_close: Callable[[], None]):
+        super().__init__(parent)
+        self.session, self.window = session, window
+        self.results: List[Found] = []
+        v = wx.BoxSizer(wx.VERTICAL)
+        self.list = wx.ListCtrl(self, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
+        for i, (name, width) in enumerate(self.COLS):
+            self.list.InsertColumn(i, name, width=self.FromDIP(width))
+        self.list.SetMinSize(self.FromDIP(wx.Size(300, 120)))
+        self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, lambda e: self.update_buttons())
+        self.list.Bind(wx.EVT_LIST_ITEM_DESELECTED, lambda e: self.update_buttons())
+        self.list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda e: self.on_import(None))
+        v.Add(self.list, 1, wx.EXPAND)
+
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        self.import_btn = wx.Button(self, label="Import  →")
+        self.import_btn.Bind(wx.EVT_BUTTON, self.on_import)
+        self.sheet_btn = wx.Button(self, label="Datasheet")
+        self.sheet_btn.SetToolTip("Open the datasheet in the browser")
+        self.sheet_btn.Bind(wx.EVT_BUTTON,
+                            lambda e: window.open_page(self.selected().datasheet))
+        self.online = wx.CheckBox(self, label="Search EasyEDA / LCSC too")
+        self.online.SetToolTip("The part number is sent to easyeda.com. When off, only your "
+                               "libraries and those of KiCad are searched.")
+        self.online.Bind(wx.EVT_CHECKBOX,
+                         lambda e: window.set_online_search(self.online.GetValue()))
+        close = wx.Button(self, label="Back to the archives")
+        close.Bind(wx.EVT_BUTTON, lambda e: on_close())
+        row.Add(self.import_btn, 0, wx.RIGHT, 6)
+        row.Add(self.sheet_btn, 0, wx.RIGHT, 12)
+        row.Add(self.online, 0, wx.ALIGN_CENTER_VERTICAL)
+        row.AddStretchSpacer()
+        row.Add(close, 0)
+        v.Add(row, 0, wx.EXPAND | wx.TOP, 8)
+
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.Add(wx.StaticText(self, label="Download it yourself from:"), 0,
+                wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        self.site_btns = []
+        for site in SITES:
+            button = wx.Button(self, label=site.name)
+            button.SetToolTip(f"Search on {site.name} in the browser. Download the KiCad files "
+                              "there: kimport takes the archive from the Downloads folder.")
+            button.Bind(wx.EVT_BUTTON, lambda e, s=site: window.open_site(s, self.wanted()))
+            self.site_btns.append(button)
+            row.Add(button, 0, wx.RIGHT, 6)
+        v.Add(row, 0, wx.EXPAND | wx.TOP, 8)
+        self.SetSizer(v)
+
+    def refresh(self) -> None:
+        """Redraw the results; keeps the selection."""
+        keep = self.selected()
+        self.results = list(self.session.finder.results)
+        self.list.Freeze()
+        try:
+            self.list.DeleteAllItems()
+            for i, f in enumerate(self.results):
+                self.list.InsertItem(i, f.reference)
+                for col, text in enumerate((f.origin, f.manufacturer, f.package, f.contents,
+                                            f.description), 1):
+                    self.list.SetItem(i, col, text)
+                if f == keep:
+                    self.list.Select(i)
+        finally:
+            self.list.Thaw()
+        self.online.SetValue(self.session.cfg.online_search)
+        self.update_buttons()
+
+    def selected(self) -> Optional[Found]:
+        i = self.list.GetFirstSelected()
+        return self.results[i] if 0 <= i < len(self.results) else None
+
+    def wanted(self) -> str:
+        """Part number to look for on a web site."""
+        found = self.selected()
+        return found.reference if found else self.session.finder.text
+
+    def update_buttons(self) -> None:
+        found = self.selected()
+        name = self.session.active_name()
+        set_enabled(self.import_btn, found is not None and self.session.can_import(found)
+                    and not self.window.fetching(found))
+        self.import_btn.SetLabel(f"Import into {name}  →" if name else "Import  →")
+        set_enabled(self.sheet_btn, bool(found and _is_page(found.datasheet)))
+        for button in self.site_btns:
+            set_enabled(button, bool(self.wanted()))
+        self.Layout()
+
+    def on_import(self, _):
+        if self.import_btn.IsEnabled():
+            self.window.import_found(self.selected())
+
+
+def _is_page(address: str) -> bool:
+    return address.lower().startswith(("https://", "http://"))

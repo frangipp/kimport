@@ -13,6 +13,9 @@ library in KiCad.
 
 - **Archive import**: finds the symbols, footprints and STEP models in the archive
   and detects the provider. Unknown sources are imported too.
+- **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an
+  import in one click. For SnapMagic, Ultra Librarian and SamacSys, kimport opens the right
+  page and picks up the archive you download.
 - **Automatic linking**: symbol → footprint → 3D model, with 3D paths relative to
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project
@@ -50,14 +53,14 @@ your own (line widths, rounded pads, pin length…).
 
 ## Status
 
-Version 0.9.5, under development.
+Version 0.10.0, under development.
 
 | Step | State |
 | --- | --- |
 | Archive import, library management, KiCad integration | Working |
 | Standardize: fields, texts, line widths, courtyard, 3D model position | Working |
 | Standardize: silkscreen, pin 1 mark, pins on the grid, KiCad symbols for simple parts | Planned |
-| Component search by part number | Planned |
+| Component search by part number | New, to be tested more |
 | Packaging for the KiCad Plugin and Content Manager | Planned |
 
 Current limits:
@@ -68,6 +71,8 @@ Current limits:
 - The position of a 3D model is only checked for surface-mount parts.
 - A VRML (`.wrl`) model is only imported when the archive has no STEP model for the footprint.
   KiCad shows it in 3D but leaves it out of STEP exports, and its position is not checked.
+- EasyEDA has no official API: its search may stop working without notice. Its models are not
+  verified by the manufacturers: compare them with the datasheet.
 - Provider detection still has to be confirmed on a larger set of real archives.
 
 ## Installation (Windows)
@@ -98,4 +103,6 @@ keep it documented well enough to be easy to understand and pick up.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). EasyEDA parts are converted by
+[easyeda2kicad](https://github.com/uPesy/easyeda2kicad.py), a separate program (AGPL-3.0) that
+is not part of kimport: it is downloaded from PyPI only if you agree.

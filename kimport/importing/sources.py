@@ -10,12 +10,16 @@ have to be confirmed on real archives (see tests/test_corpus.py).
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from kimport.importing.archive import Inventory
+
+# Written by kimport in the archives it makes itself (see ``kimport/search``).
+ORIGIN_FILE = "kimport-origin.json"
 
 Check = Callable[["Context"], bool]
 
@@ -108,6 +112,7 @@ DETECTORS: List[Tuple[str, str, List[Tuple[float, str, Check]]]] = [
 ]
 
 THRESHOLD = 0.45
+KICAD_LABEL = "KiCad libraries"
 
 # Distributor deduced from the symbol properties (SamacSys adds the part number
 # of the distributor used for the download).
@@ -146,8 +151,37 @@ def detect(archive_name: str, inv: Inventory) -> SourceInfo:
     return best
 
 
+@dataclass
+class Origin:
+    """What an archive made by kimport says of itself."""
+    source: SourceInfo
+    reference: str
+    note: str = ""                    # for the user
+
+
+def declared(inv: Inventory) -> Optional[Origin]:
+    """None for an archive that was not made by kimport. Its content is only shown: an
+    archive that lies about it gains nothing."""
+    path = inv.root / ORIGIN_FILE
+    if path not in inv.all_files:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        ident, reference, note = (data.get(k) for k in ("source", "reference", "note"))
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(ident, str) or not isinstance(reference, str) or not reference.strip() \
+            or label_for(ident) == SourceInfo().label:
+        return None
+    distributor = "lcsc" if ident == "easyeda" else None
+    return Origin(SourceInfo(ident, label_for(ident), distributor, 1.0, ["found by kimport"]),
+                  reference.strip()[:100], note[:300] if isinstance(note, str) else "")
+
+
 def label_for(ident: str) -> str:
     """Label of a source from its identifier (old histories)."""
+    if ident == "kicad":
+        return KICAD_LABEL
     for i, label, _ in DETECTORS:
         if i == ident:
             return label
