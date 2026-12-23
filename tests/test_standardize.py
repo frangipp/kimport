@@ -240,13 +240,20 @@ def test_a_rule_that_touches_a_pin_or_a_pad_is_dropped(monkeypatch):
         find(find(fp, "pad"), "size")[1] = "0.1"
         return "shrunk"
 
+    def move_a_pad(fp, ctx):
+        find(find(fp, "pad"), "at")[1] = "9"
+        return "moved"
+
     monkeypatch.setitem(st.SYMBOL_RULES, "body", rename_a_pin)
     monkeypatch.setitem(st.FOOTPRINT_RULES, "lines", shrink_a_pad)
+    monkeypatch.setitem(st.FOOTPRINT_RULES, "courtyard", move_a_pad)
     plan = _plan([_symbol()], [_old_footprint()])
     fixes = _fixes(plan)
     assert "dropped" in fixes["body"].note and "dropped" in fixes["lines"].note
+    assert "dropped" in fixes["courtyard"].note
     assert "OTHER" not in dumps(plan.symbols[0].node)
     assert find(find(plan.footprints[0].node, "pad"), "size")[1] == "0.6"
+    assert find(find(plan.footprints[0].node, "pad"), "at")[1] != "9"
 
 
 # --------------------------------------------------------------- 3D model

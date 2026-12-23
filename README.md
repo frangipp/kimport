@@ -6,6 +6,7 @@
 
 **From the downloaded `.zip` to your KiCad library, in a few clicks.**
 
+[![tests](https://github.com/frangipp/kimport/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/frangipp/kimport/actions/workflows/tests.yml?query=branch%3Amain)
 [![KiCad 10](https://img.shields.io/badge/KiCad-10-314CB0?logo=kicad&logoColor=white)](https://www.kicad.org/)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
 ![No dependency](https://img.shields.io/badge/dependencies-none-2ea44f)
@@ -122,10 +123,11 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
 
 **On your computer**
 
-- **You see everything before it happens.** Nothing is written to a library before you click
-  **Apply**, and every change is listed first.
-- **There is a way back.** Each library file is backed up before it is changed or removed, in
-  the `.kimport/backups` folder of the library.
+- **You see everything before it happens.** In the window, nothing is written to a library
+  before you click **Apply**, and every change is listed first.
+- **There is a way back.** Each library file is copied to the `.kimport/backups` folder of the
+  library before it is changed or removed: to undo, copy it back. If a write fails (disk full,
+  for example), the file keeps its previous content.
 - **Pads and pins are protected.** After every fix, kimport compares the pads and the pins
   with the original. A fix that moved a pad, or changed the pad a pin goes to, is dropped.
 - **It stays in its place.** kimport writes in the folders of your libraries, in the library
@@ -140,9 +142,10 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
 
 **In the code**
 
-- **It is tested regularly.** More than 160 automated tests are run as the project moves
-  forward. They cover the import, the backups, damaged files and the window itself. Every bug fix
-  comes with its own test, so that the bug does not come back.
+- **It is tested at every change.** GitHub runs more than 160 automated tests, on Windows and
+  on Linux with KiCad 10, and [the results are public](https://github.com/frangipp/kimport/actions/workflows/tests.yml).
+  Some check the promises above, one by one: see [test_safety.py](tests/test_safety.py). A bug
+  fix has to come with its own test.
 - **It has met real files.** kimport was tried on 371 archives downloaded from the usual
   providers, and corrected where they surprised it.
 - **You can read it.** Plain Python, no dependency, and an

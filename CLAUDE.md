@@ -60,4 +60,5 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Conversions and drawings by KiCad | `kimport/kicad/kicadcli.py`, `kimport/app/preview.py`, `plugin/window/controls/drawings.py` | `test_kicadcli.py` |
 | Button, start from KiCad, open project | `tools/install_plugin.py`, `plugin/plugin.json`, `plugin/kimport_action.py`, `kimport/kicad/api.py`, `env.py` | `test_kicad_plugin.py` |
 | Look of the window | `plugin/window/controls/` | `test_controls.py`, `test_window.py` |
+| Promises of the README on the files of the user | "Why an LLM?" in `README.md` | `test_safety.py` |
 | Command line | `kimport/cli.py` | `test_config.py` |

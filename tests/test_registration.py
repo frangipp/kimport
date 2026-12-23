@@ -13,9 +13,10 @@ from kimport.libraries.profile import LibraryProfile
 def test_register_in_global_lib_tables(lib, tmp_path):
     cfg = tmp_path / "kicadcfg" / "10.0"
     cfg.mkdir(parents=True)
-    (cfg / "sym-lib-table").write_text(
+    original = (
         '(sym_lib_table\n  (version 7)\n  (lib (name "Device")(type "KiCad")'
         '(uri "${KICAD10_SYMBOL_DIR}/Device.kicad_sym")(options "")(descr ""))\n)\n')
+    (cfg / "sym-lib-table").write_text(original)
     (cfg / "fp-lib-table").write_text("(fp_lib_table\n  (version 7)\n)\n")
     assert registration.register(lib, "global") == {
         "sym-lib-table": "added", "fp-lib-table": "added"}
@@ -25,7 +26,7 @@ def test_register_in_global_lib_tables(lib, tmp_path):
     assert t.names() == ["Device", "MyLib"]
     text = (cfg / "sym-lib-table").read_text()
     assert f'(uri "{(lib.root / "MyLib.kicad_sym").as_posix()}")' in text
-    assert (cfg / "sym-lib-table.kimport-bak").exists()
+    assert (cfg / "sym-lib-table.kimport-bak").read_text() == original
 
 
 def test_register_requires_existing_tables(lib, tmp_path):
