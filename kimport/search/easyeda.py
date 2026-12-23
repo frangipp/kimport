@@ -19,8 +19,10 @@ from kimport.search.found import (EASYEDA, Found, SearchError, best, key, write_
 SEARCH_URL = "https://easyeda.com/api/components/search"
 PRODUCT_URL = "https://www.lcsc.com/product-detail/{}.html"
 # EasyEDA asks to name its library as the source, with these two addresses.
+TERMS = "https://easyeda.com/page/legal"
 NOTE = ("source: JLCEDA/EasyEDA Official Library, https://lceda.cn/ and https://easyeda.com. Not "
-        "verified by the manufacturer: compare the pins and pads with the datasheet")
+        "verified by the manufacturer: compare the pins and pads with the datasheet. For a "
+        f"commercial product, read the terms of EasyEDA first: {TERMS}")
 _CHINESE = re.compile(r"\s*\([^()]*[\u4e00-\u9fff][^()]*\)$")     # "TI(德州仪器)"
 _LCSC = re.compile(r"C\d{1,12}")
 

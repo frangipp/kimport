@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Callable, List, Optional
 import wx
 
 from kimport.app.session import Session
+from kimport.search.easyeda import TERMS
 from kimport.search.found import LIBRARY, Found
 from kimport.search.sites import SITES, is_web
 from window.controls import drawings
@@ -53,7 +54,8 @@ class SearchPanel(wx.Panel):
                             lambda e: window.open_page(self.selected().datasheet))
         self.online = wx.CheckBox(self, label="Search EasyEDA / LCSC too")
         self.online.SetToolTip("The part number is sent to easyeda.com. When off, only your "
-                               "libraries and those of KiCad are searched.")
+                               "libraries and those of KiCad are searched.\nThe models keep the terms "
+                               f"of EasyEDA: {TERMS}")
         self.online.Bind(wx.EVT_CHECKBOX,
                          lambda e: window.set_online_search(self.online.GetValue()))
         close = wx.Button(self, label="Back to the archives")

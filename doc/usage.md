@@ -18,6 +18,20 @@ has nothing to do for now.
    each one is added to KiCad. Changes are written by **Save**; leaving the step with
    unsaved changes asks whether to save them. A message at the top tells when KiCad must be
    restarted to see the change.
+   - **New**, **Duplicate** and **Delete** manage the libraries, chosen in the list next
+     to them. Only one KiCad project is set at a time, and it is the only absolute path
+     shown: the others are written from it, `${KIPRJMOD}/...`.
+   - The layout (symbol file, footprint folder, 3D folder, `{name}` standing for the
+     library name) is shown as the tree it will make, folders first. **Default layout**
+     puts it back.
+   - **Add to KiCad** (on by default) registers the library in the **Local (project)**
+     tables (the default) or the **Global** ones. **Favorite** (on by default) pins it at
+     the top of KiCad's library lists.
+   - **Delete** asks whether to remove the library from the settings only, or to move its
+     files to `.kimport/trash/` too, when you click **Save**. A folder used by another
+     library is kept.
+
+   ![The Libraries step](images/kimport_libraries.png)
 2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
@@ -53,6 +67,10 @@ has nothing to do for now.
      without writing anything. Changes waiting for another library are named at the
      top: choose that library in the band to review them.
 
+The window closes by itself when KiCad closes. Closing it while a task is running, or
+with changes not applied, asks first. The task in progress always finishes before the
+window closes, so no library is left half-written; the tasks still waiting are cancelled.
+
 ## Search by part number
 
 Type a part number (or a part of it) in the Import step. Dashes and capital letters do not
@@ -71,15 +89,38 @@ Each row starts with two small buttons:
   several components. A green tick shows the ones that are there already.
 - **↗** opens the source: the page of the part at LCSC, or the folder of the library.
 
-The log says where kimport is still searching, and how many results each source gave.
+A button that can do nothing is grey: **+** for a component that is in one of your libraries
+already, for example.
 
-**Import** opens the Standardize step, then nothing is written before "Apply", as for any
-archive. The models of EasyEDA are not verified by the manufacturers: compare the pins and the
-pads with the datasheet.
+![Results of a search](images/kimport_search.png)
 
-The part number is sent to easyeda.com. Untick **Search EasyEDA / LCSC too** to search only on
-your computer. The archives made from the results, and `easyeda2kicad`, are next to the settings
+The exact part number comes first, then the ones that start like it, with at most 50 results for
+each source. The log says where kimport is still searching, and how many results each source
+gave.
+
+**Import** (or a double-click) opens the Standardize step, then nothing is written before
+"Apply", as for any archive. **Datasheet** opens the datasheet, when the source gives its
+address. The buttons of the web sites look for the selected result, or for the text you typed if
+none is selected. They also turn on **Watch the Downloads folder**.
+
+The archives made from the results, and `easyeda2kicad`, are next to the settings
 (`%APPDATA%\kimport\archives` and `tools`).
+
+### Conditions of EasyEDA
+
+- **What is sent.** A search sends the part number to easyeda.com, and an import asks it for the
+  files of that part. Untick **Search EasyEDA / LCSC too** to search only on your computer:
+  kimport remembers it.
+- **The converter.** `easyeda2kicad` is a separate program, under the AGPL-3.0 licence. kimport
+  downloads it once from PyPI, when you agree, and checks that it is the expected file.
+- **The right to use the models.** EasyEDA asks to be named as the source of its library; kimport
+  writes it in the notes of the import. Its [terms](https://easyeda.com/page/legal) allow the
+  documents of its services for personal and noncommercial purposes, unless something else is
+  written in them. They do not name the symbols, footprints and 3D models. For a product that
+  you sell, ask EasyEDA first.
+- **No guarantee.** The models are not verified by the manufacturers: compare the pins and the
+  pads with the datasheet. The search uses an address that EasyEDA does not document, so it may
+  stop working without notice.
 
 ## Standardization
 
@@ -143,6 +184,8 @@ repository folder:
 ```
 python -m kimport setup --project "C:\path\MyProject" --root "C:\path\Libraries" --name MyLib
 python -m kimport import LIB_TPS62130RGTR.zip
+python -m kimport search TPS62130
+python -m kimport search TPS62130 --get C43590 --converter
 ```
 
 | Command | Purpose |
@@ -151,7 +194,7 @@ python -m kimport import LIB_TPS62130RGTR.zip
 | `libs` / `use NAME` | List the libraries / choose the active one |
 | `detect ZIP...` | Analyse archives without writing anything |
 | `import ZIP...` | Import archives into the active library (`--lib` for another one) |
-| `search REF` | Find a component by its part number. `--get ID` imports a result, `--offline` leaves EasyEDA out |
+| `search REF` | Find a component by its part number. `--get ID` imports the result with this identifier (first column), `--converter` agrees to download `easyeda2kicad`, `--offline` leaves EasyEDA out |
 | `list` / `history` | Imported components / history of a library |
 | `copy REF --to LIB` | Add an imported component to another library |
 | `remove REF` | Remove a component from a library |
@@ -187,8 +230,9 @@ name:
   .kimport/           history, backups/ and trash/
 ```
 
-Deleting a library together with its files moves them to `.kimport/trash/`. Empty
-that folder by hand when you no longer need them.
+Deleting a library together with its files moves them to `.kimport/trash/`. kimport never
+empties `trash/` nor `backups/`, which gets a copy of the changed files at every "Apply": do
+it by hand when you no longer need them.
 
 The settings are stored in `%APPDATA%\kimport\config.json`, with a copy of the previous
 version in `config.json.bak`. If the file is damaged, it is set aside as
@@ -232,3 +276,17 @@ old list back.
 **An imported component does not appear**
 
 Reopen the symbol or footprint editor, or restart KiCad.
+
+**The search finds nothing in EasyEDA / LCSC, or shows `⚠`**
+
+- The log gives the reason after `⚠`. *Cannot be reached*: check the internet connection, or the
+  firewall and the proxy of your company. *Its API may have changed*: look for a new version of
+  kimport. The other sources still work.
+- Only part numbers are searched, not descriptions. Try the start of the part number, without
+  the letters for the packaging, or the LCSC number (`C43590`).
+
+**The search does not show the KiCad libraries**
+
+kimport finds them next to `kicad-cli`. If they are in another folder, give it in the
+`KICAD10_SYMBOL_DIR`, `KICAD10_FOOTPRINT_DIR` and `KICAD10_3DMODEL_DIR` environment variables.
+A component without its 3D model means that the 3D models were not installed with KiCad.

@@ -168,7 +168,12 @@ user: no other code writes to a library. A result from another library of the us
 in the Import step.
 
 Everything that depends on the undocumented API of EasyEDA is in `easyeda.py`. To remove this
-source, delete that module and `converter.py`, and their uses in `finder.py`.
+source, delete that module and `converter.py`, then what uses them: `finder.py`, the check box in
+`search_panel.py`, the question in `main_window.py` and the `--converter` option in `cli.py`.
+
+The libraries of KiCad hold more than 20 000 symbols, too many to be parsed. `kicad_libs.py` cuts
+the files with regular expressions once, keeps the list until the window closes, and parses only
+the symbols that are imported.
 
 ## How an import works
 
@@ -213,6 +218,13 @@ the same kind of plan from an existing library.
   unusable value is replaced by the one of kimport.
 - **Untrusted archives.** Paths leaving the target folder, oversized archives and
   suspicious compression ratios are refused. Nothing in an archive is executed.
+- **The converter stays outside.** `easyeda2kicad` is under the AGPL-3.0 licence and kimport under
+  the MIT one. So it is never shipped, imported or copied: it runs as another process, and only
+  the version whose checksum is written in `converter.py`.
+- **The internet only when asked.** Only a search, or an import of its results, goes online, and
+  every request of kimport goes through `search/web.py`. The converter makes its own, to
+  EasyEDA. The sites that need an account are opened in the browser: kimport never signs in, nor
+  reads their pages.
 - **Safe writes.** Files are written to a temporary file, then renamed, after a backup.
   Deleting a library never touches its root folder, the project or `.kimport`.
 - **No broken library.** KiCad refuses a whole symbol library if the parent of a derived

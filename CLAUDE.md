@@ -28,6 +28,8 @@ the user's libraries. Core in `kimport/`, window in `plugin/`. Overview:
   (`from kimport.kicad import items`).
 - A new, moved or deleted module: update `doc/architecture.md` and the table below in the same
   commit.
+- `easyeda2kicad` (AGPL-3.0) is never imported, copied or shipped: `converter.py` runs it as
+  another process. kimport goes online only when the user asks, through `kimport/search/web.py`.
 - Every bug fix comes with a test. Code, comments, texts and docs are in simple English.
 
 ## Commands
@@ -55,7 +57,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Review page | `plugin/window/pages/review_page.py`, `kimport/importing/review.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
 | Import page, history | `plugin/window/pages/import_page.py`, `kimport/importing/catalog.py`, `kimport/app/session.py` | `test_catalog.py`, `test_session.py` |
 | Libraries page, moving or deleting a library | `plugin/window/pages/libraries_page.py`, `kimport/app/settings.py`, `kimport/libraries/` | `test_library.py`, `test_settings.py` |
-| Search by part number | `kimport/search/`, `kimport/app/finder.py`, `session.py`, `plugin/window/pages/search_panel.py` | `test_search.py`, `test_window.py` |
+| Search by part number | `kimport/search/`, `kimport/app/finder.py`, `session.py`, `plugin/window/pages/search_panel.py`, `plugin/window/controls/button_list.py` | `test_search.py`, `test_window.py` |
 | Settings file | `kimport/app/config.py` | `test_config.py` |
 | Library tables, favourites | `kimport/kicad/tables.py`, `kimport/libraries/registration.py` | `test_registration.py` |
 | Standardize: configurations, values of the rules | `kimport/standard/rules.py`, `kimport/app/config.py`, `session.py`, `plugin/window/pages/standard_panel.py` | `test_standardize.py`, `test_session.py`, `test_window.py` |

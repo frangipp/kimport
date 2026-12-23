@@ -18,8 +18,9 @@ and work in temporary folders, so your KiCad settings are not touched. Tests tha
 wxPython or `kicad-cli` are skipped if they are not installed.
 
 To test real archives, put them in `tests/corpus/<source>/`, where `<source>` is a
-provider identifier from `importing/sources.py`. This folder is ignored by git, because the models
-usually cannot be redistributed.
+provider identifier from `importing/sources.py`. This folder is ignored by git, because the
+models usually cannot be redistributed. An archive only in the old KiCad format, or with no KiCad file
+at all, fails there: these tests do not use `kicad-cli`.
 
 `tests/test_safety.py` checks what the README promises about the files of the user ("Why an
 LLM?"): nothing written before "Apply", backups identical to the originals, a failed write that
@@ -94,6 +95,22 @@ as explained at the top of `found.py`. Then give it an identifier and a place in
 `DETECTORS`; and add it to `kimport/app/finder.py`. A site that needs an account only gets an
 address, in `sites.py`.
 
+The tests never go on the internet: `conftest.py` refuses every request, and `fixtures.py` has a
+made-up answer of EasyEDA and a small program in place of the converter. So also try a change
+with the real site (the second command needs a library, see `setup`):
+
+```
+python -m kimport search NE555P
+python -m kimport search NE555P --get C46749 --converter --dry-run
+```
+
+## Updating easyeda2kicad
+
+Read what changed in the new version, its licence included. Then change `VERSION`, `URL` and
+`SHA256` together in `kimport/search/converter.py`, with the values of the `.whl` file on
+[PyPI](https://pypi.org/project/easyeda2kicad/#files), and import a few real parts as above. Each
+version has its own folder: kimport asks the user again before it downloads the new one.
+
 ## Adding a provider
 
 Add an entry to `DETECTORS` in `kimport/importing/sources.py`: an identifier, a label and a list of
@@ -116,4 +133,14 @@ A fix that changes a pad, or the pad a pin goes to, is dropped by the engine.
 
 ## Releasing a version
 
-The version number is in `pyproject.toml`, `kimport/__init__.py` and the README (Status).
+The version number is in `pyproject.toml`, `kimport/__init__.py` and the README (Status); a test
+checks that they are the same. When the tests are green on `main`, make the file of the release
+from the tag, so that it holds nothing else than the repository:
+
+```
+git archive --prefix=kimport-X.Y.Z/ -o kimport-X.Y.Z.zip vX.Y.Z \
+    kimport plugin tools/install_plugin.py doc README.md LICENSE
+```
+
+Try it: extract it, run `tools/install_plugin.py` from it. Then publish the release on GitHub
+with this file, and what changed for the user.
