@@ -14,7 +14,7 @@ from kimport.kicad.sexpr import Node, QStr, dumps, find, find_all, head
 from kimport.standard.drawing import (add_shape, footprint_text, line_style, new_format, set_width,
                                       write_text)
 from kimport.standard.fixes import Context, RuleFunction, noted, original_symbols, unsure
-from kimport.standard.silkscreen import silkscreen
+from kimport.standard.silkscreen import is_mark, silkscreen
 
 DOT = 0.5                   # footprints: smaller drawings are marks, left as they are
 MASK_USUAL = 0.2            # beyond this (or below 0), a pad has its own value for a reason
@@ -142,7 +142,8 @@ def _lines(fp: Node, ctx: Context) -> Optional[str]:
         n = 0
         for shape in geo.shapes(fp, layer):
             box = geo.shapes_box([shape])
-            if box is None or max(box.width, box.height) < DOT or _filled(shape):
+            if box is None or max(box.width, box.height) < DOT or _filled(shape) or (
+                    layer == "F.SilkS" and is_mark(shape)):
                 continue
             n += set_width(shape, width)
         if n:

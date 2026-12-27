@@ -16,6 +16,7 @@ from kimport.standard import engine as st
 from kimport.standard import outline
 from kimport.standard.pins import pin_ends, pin_text, pins_of
 from kimport.standard.placement import Placement, check
+from kimport.standard.silkscreen import is_mark
 from kimport.standard.rules import (BUILT_IN, DOT, KEEP_REFERENCES, KIMPORT, KLC, MERGE, NO_MARK,
                                     RULES, TRIANGLE, UNEVEN, clean)
 from kimport.standard.step_model import StepError, apply, read_solids
@@ -163,6 +164,9 @@ SOIC = [PAD.format(n, x, y, 1.95, 0.6) for n, x, y in (
     (5, 2.475, 1.905), (6, 2.475, 0.635), (7, 2.475, -0.635), (8, 2.475, -1.905))]
 
 
+LONG = (1.95, 3.2)                             # a case with room for a mark above pad 1
+
+
 def _drawn(pads, case=(1.95, 2.45), silk="", fab="", name="FP"):
     """A footprint with a rectangular case. ``silk``: what the provider drew."""
     line = '(stroke (width 0.1) (type solid))'
@@ -181,7 +185,7 @@ def _silk(plan, options=None):
     """The fix of the silkscreen, the lines and the mark."""
     fix = _fixes(plan, {**(options or {}), "round_pads": False}).get("silkscreen")
     drawings = geo.shapes(plan.footprints[0].node, "F.SilkS")
-    marks = [n for n in drawings if str((find(n, "fill") or [0, "no"])[1]) == "yes"]
+    marks = [n for n in drawings if is_mark(n) or str(n[0]) == "fp_circle"]
     return fix, [n for n in drawings if n not in marks], marks
 
 
@@ -193,18 +197,20 @@ def _away(node, pads):
 
 
 def test_the_silkscreen_follows_the_case_and_shows_pin_1():
-    plan = _plan(footprints=[_drawn(SOIC, silk="(fp_line (start -9 -9) (end 9 9) LINE)")])
+    plan = _plan(footprints=[_drawn(SOIC, LONG, "(fp_line (start -9 -9) (end 9 9) LINE)")])
     fix, lines, (mark,) = _silk(plan)
     assert fix.applied and fix.sure and not fix.note
     node = plan.footprints[0].node
     pads = geo.pads(node)
-    assert geo.shapes_box(lines).farthest_side(geo.Box(-2.06, -2.56, 2.06, 2.56)) < 1e-6
-    assert all(_away(n, pads) > 0.2 for n in lines) and _away(mark, pads) >= 0.119
-    corners = geo.points_of(mark)
-    assert [round(math.dist(a, b), 2) for a, b in zip(corners, corners[1:] + corners[:1])] == [
-        0.4, 0.4, 0.4]
+    assert geo.shapes_box(lines).farthest_side(geo.Box(-2.06, -3.31, 2.06, 3.31)) < 1e-6
+    assert all(_away(n, pads) > 0.2 for n in lines) and _away(mark, pads) >= 0.249
+    corner, a, b = geo.points_of(mark)             # its right angle points to the centre
+    assert corner == pytest.approx((a[0] + 0.4, a[1]))
+    assert corner == pytest.approx((b[0], b[1] + 0.4))
+    assert str(find(mark, "fill")[1]) == "no"
+    assert geo.numbers(find(find(mark, "stroke"), "width")) == [0.1]
     box, courtyard = geo.shapes_box([mark]), geo.shapes_box(geo.shapes(node, "F.CrtYd"))
-    assert geo.union(box, courtyard) == courtyard
+    assert geo.union(box.grown(0.05), courtyard) == courtyard
     assert box.y2 < pads[0].box.y1 and pads[0].box.x1 < box.center[0] < pads[0].box.x2
     assert box.x2 < -1.95                          # beside the case, not under it
     again = _plan(footprints=[node])
@@ -214,7 +220,7 @@ def test_the_silkscreen_follows_the_case_and_shows_pin_1():
 def test_the_mark_can_be_chosen():
     made = {}
     for kind in (TRIANGLE, DOT, UNEVEN, NO_MARK):
-        plan = _plan(footprints=[_drawn(SOIC)])
+        plan = _plan(footprints=[_drawn(SOIC, LONG if kind in (TRIANGLE, DOT) else (1.95, 2.45))])
         made[kind] = _silk(plan, {"silk_mark": kind, "silk_mark_size": 0.3})
     assert str(made[TRIANGLE][2][0][0]) == "fp_poly" and str(made[DOT][2][0][0]) == "fp_circle"
     assert geo.shapes_box(made[DOT][2]).width == pytest.approx(0.3)
@@ -223,6 +229,33 @@ def test_the_mark_can_be_chosen():
     box = geo.shapes_box(lines)
     assert box.x1 < -3 and box.x2 == pytest.approx(2.06)          # over pad 1 only
     assert not made[NO_MARK][2] and geo.shapes_box(made[NO_MARK][1]).x1 == pytest.approx(-2.06)
+
+
+@pytest.mark.parametrize("turn", range(4))
+def test_the_triangle_points_to_the_centre(turn):
+    """Pin 1 at each corner."""
+    def turned(x, y):
+        return [(x, y), (-y, x), (-x, -y), (y, -x)][turn]
+
+    pads = [PAD.format(n, *turned(x, y), *((1.95, 0.6) if turn % 2 == 0 else (0.6, 1.95)))
+            for n, x, y in ((1, -2.475, -1.27), (2, -2.475, 0), (3, -2.475, 1.27),
+                            (4, 2.475, 1.27), (5, 2.475, 0), (6, 2.475, -1.27))]
+    plan = _plan(footprints=[_drawn(pads, LONG if turn % 2 == 0 else LONG[::-1])])
+    _, _, (mark,) = _silk(plan)
+    corner, a, b = geo.points_of(mark)
+    assert corner[1] == a[1] and corner[0] == b[0]                # sides parallel to the pads
+    assert math.hypot(*corner) < min(math.hypot(*a), math.hypot(*b))
+
+
+def test_the_mark_keeps_the_width_of_its_line():
+    """Also when only the line widths are changed."""
+    plan = _plan(footprints=[_drawn(SOIC, LONG)])
+    _silk(plan)
+    again = _plan(footprints=[plan.footprints[0].node])
+    fixes = _fixes(again, {"silkscreen": False, "silk_line": 0.2})
+    assert "silkscreen 0.2 mm" in fixes["lines"].text
+    (mark,) = [n for n in geo.shapes(again.footprints[0].node, "F.SilkS") if is_mark(n)]
+    assert geo.numbers(find(find(mark, "stroke"), "width")) == [0.1]
 
 
 def test_without_room_in_the_courtyard_the_line_shows_pin_1():

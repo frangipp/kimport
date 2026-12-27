@@ -36,6 +36,7 @@ OUTSIDE = 1.0               # how far out of the courtyard the mark may go, as a
 STUB = 0.5                  # shorter ends of the line may give way to a longer line
 REACH = 2.0                 # the mark is at most this far from its pad
 BETWEEN = 1.0               # a place this much farther is better than one between two pads
+CLEARLY = 1.6               # there, the other pads are at least this many times farther
 CELL = 0.5
 GRID = 0.05                 # step of the places tried for the mark
 FIRST = ("1", "A1", "K", "+")                   # names of the first pad
@@ -268,12 +269,21 @@ class _Room:
     pads: Sequence[_Pad]
     lines: Sequence[Segment]                   # around the case, unless it is round
     line: float                                # half the width of the lines
+    center: Point                              # of the footprint
 
 
-def _place(kind: str, size: float, pad: _Pad, room: _Room, clear: float) -> Optional[List[Point]]:
-    """Corners of the triangle, or the centre of the dot, at the best place near a pad."""
-    area = Box(max(room.limits.x1, pad.box.x1 - REACH), max(room.limits.y1, pad.box.y1 - REACH),
-               min(room.limits.x2, pad.box.x2 + REACH), min(room.limits.y2, pad.box.y2 + REACH))
+def _place(kind: str, size: float, line: float, pad: _Pad, room: _Room, clear: float
+           ) -> Optional[List[Point]]:
+    """Corners of the triangle, or the centre of the dot, at the best place near a pad.
+
+    ``line``: half the width of the line of the triangle.
+    """
+    half = line if kind == TRIANGLE else 0.0
+    area = Box(max(room.limits.x1 + half, pad.box.x1 - REACH),
+               max(room.limits.y1 + half, pad.box.y1 - REACH),
+               min(room.limits.x2 - half, pad.box.x2 + REACH),
+               min(room.limits.y2 - half, pad.box.y2 + REACH))
+    clear += half
     near = [p for p in room.pads if between(p.box, area) < clear]
     lines = [s for s in room.lines if between(Box.around(s), area) < 1]
     blocked: Dict[Tuple[int, int], bool] = {}  # cells where nothing can be: most of them
@@ -289,50 +299,53 @@ def _place(kind: str, size: float, pad: _Pad, room: _Room, clear: float) -> Opti
         return blocked[cell]
 
     places = []
-    for way in ((0, 1), (0, -1), (1, 0), (-1, 0)) if kind == TRIANGLE else ((0, 0),):
-        box = Box.around(_shape(size, way))
-        for i in range(int((area.width - box.width) / GRID + 1e-6) + 1):
-            for j in range(int((area.height - box.height) / GRID + 1e-6) + 1):
-                at = area.x1 - box.x1 + i * GRID, area.y1 - box.y1 + j * GRID
-                if not is_blocked(*at):
-                    places.append((_score(at, way, pad), at, way))
-    behind = None
-    for score, at, way in sorted(places):
-        if behind is not None and score > behind[0] + BETWEEN:
-            break
-        points = [(at[0] + x, at[1] + y) for x, y in _shape(size, way)]
-        if not (_fits(points, near, lines, room, clear) and _shows(at, way, pad, near)):
+    for i in range(int((area.width - size) / GRID + 1e-6) + 1):
+        for j in range(int((area.height - size) / GRID + 1e-6) + 1):
+            at = area.x1 + size / 2 + i * GRID, area.y1 + size / 2 + j * GRID
+            if not is_blocked(*at):
+                before = _is_before(at, pad, room.center)
+                places.append((_score(at, pad) + BETWEEN * (not before), at, before))
+    for _, at, before in sorted(places):
+        if not _shows(at, pad, near, 1 if before else CLEARLY):
             continue
-        found = points if kind == TRIANGLE else [at]
-        back = at[0] - way[0] * size, at[1] - way[1] * size
-        if way == (0, 0) or not any(p.number != pad.number and to_box(back, p.box) < size
-                                    for p in near):
-            return found
-        behind = behind or (score, found)      # between two pads: it may be the one of either
-    return behind and behind[1]
+        for way in _ways(at, room.center) if kind == TRIANGLE else ((0, 0),):
+            points = [(at[0] + x, at[1] + y) for x, y in _shape(size, way)]
+            if _fits(points, near, lines, room, clear, half):
+                return points if kind == TRIANGLE else [at]
+    return None
+
+
+def _is_before(at: Point, pad: _Pad, center: Point) -> bool:
+    """Seen from the centre, the mark is behind the pad: not between two pads."""
+    return math.dist(at, center) >= math.dist(pad.box.center, center) - 1e-6
+
+
+def _ways(at: Point, center: Point) -> List[Tuple[int, int]]:
+    """Where the right angle of the triangle can point to, for the centre to be ahead of it.
+
+    Its two equal sides are parallel to the sides of the pads.
+    """
+    x, y = center[0] - at[0], center[1] - at[1]
+    return [(dx, dy) for dx in (1, -1) for dy in (1, -1)
+            if dx * x + dy * y >= max(abs(x), abs(y)) - 1e-6]
 
 
 def _shape(size: float, way: Tuple[int, int]) -> List[Point]:
-    """A triangle that points to ``way``, or the points around a dot."""
+    """A triangle with its right angle on the side of ``way``, or the points around a dot."""
     if way == (0, 0):
         return Circle((0.0, 0.0), size / 2).points(30)
-    high, (dx, dy) = size * math.sqrt(3) / 2, way
-    return [(dx * high / 2, dy * high / 2),
-            (-dx * high / 2 - dy * size / 2, -dy * high / 2 + dx * size / 2),
-            (-dx * high / 2 + dy * size / 2, -dy * high / 2 - dx * size / 2)]
+    x, y = way[0] * size / 2, way[1] * size / 2
+    return [(x, y), (-x, y), (x, -y)]
 
 
-def _score(at: Point, way: Tuple[int, int], pad: _Pad) -> float:
+def _score(at: Point, pad: _Pad) -> float:
     """Low when the mark is close to the pad, and in line with it."""
     x, y = pad.box.center
-    beside = [abs(at[1] - y), abs(at[0] - x)]
-    if way != (0, 0):
-        beside = [beside[0] if way[0] else beside[1]]
-    return round(to_box(at, pad.box) + 0.5 * min(beside), 4)
+    return round(to_box(at, pad.box) + 0.5 * min(abs(at[1] - y), abs(at[0] - x)), 4)
 
 
 def _fits(points: Sequence[Point], pads: Sequence[_Pad], lines: Sequence[Segment], room: _Room,
-          clear: float) -> bool:
+          clear: float, half: float) -> bool:
     middle = (sum(p[0] for p in points) / len(points), sum(p[1] for p in points) / len(points))
     corners = [*points, middle]
     sides = list(zip(points, [*points[1:], *points[:1]]))
@@ -343,33 +356,20 @@ def _fits(points: Sequence[Point], pads: Sequence[_Pad], lines: Sequence[Segment
     if any(any(to_segment(c, s) < clear for s in sides) for pad in pads
            if between(pad.box, box) < clear for c in pad.box.corners):
         return False
-    gap = room.line + BESIDE
+    gap = room.line + half + BESIDE
     if isinstance(room.case, Circle):          # the line is around the whole case
         return all(depth(p, room.case) < -gap - room.line - BESIDE for p in corners)
     if any(inside(p, room.case) for p in corners) or any(
-            any(to_segment(c, s) < BESIDE for s in sides) for c in room.case):
+            any(to_segment(c, s) < half + BESIDE for s in sides) for c in room.case):
         return False
     return not any(to_segment(p, s) < gap for s in lines for p in corners) and not any(
         to_segment(end, s) < gap for line in lines for end in line for s in sides)
 
 
-def _shows(at: Point, way: Tuple[int, int], pad: _Pad, pads: Sequence[_Pad]) -> bool:
+def _shows(at: Point, pad: _Pad, pads: Sequence[_Pad], times: float) -> bool:
     """The mark can only be read as the one of this pad."""
     mine = to_box(at, pad.box)
-    if way != (0, 0):                          # the first pad that the triangle points to
-        def ahead(p: _Pad) -> Optional[float]:
-            b = p.box
-            if way[0]:
-                aligned, gap = b.y1 <= at[1] <= b.y2, (b.center[0] - at[0]) * way[0]
-            else:
-                aligned, gap = b.x1 <= at[0] <= b.x2, (b.center[1] - at[1]) * way[1]
-            return gap if aligned and gap > 0 else None
-
-        gaps = {p.number: g for p in pads for g in [ahead(p)] if g is not None}
-        if pad.number not in gaps or min(gaps, key=gaps.get) != pad.number:
-            return False
-        return all(mine <= to_box(at, p.box) + 0.05 for p in pads if p.number != pad.number)
-    return all(mine + 0.1 < to_box(at, p.box) for p in pads if p.number != pad.number)
+    return all(times * mine + 0.1 < to_box(at, p.box) for p in pads if p.number != pad.number)
 
 
 # ------------------------------------------------------------ a line that shows pin 1
@@ -492,6 +492,7 @@ class _Design:
                  pad: Optional[_Pad]):
         self.how, self.outside = "", False
         kind, size = str(ctx.options["silk_mark"]), ctx.options["silk_mark_size"]
+        thin = ctx.options["silk_mark_line"]
         width, clear = ctx.options["silk_line"], ctx.options["silk_clear"]
         line, mark = grown(case, BESIDE + width / 2), None
         # The convention recommends a distance to the pads, and allows the width of the line.
@@ -503,9 +504,11 @@ class _Design:
             limits = geo.shapes_box(geo.shapes(fp, "F.CrtYd")) or geo.union(
                 _box(case), *(p.box for p in pads)).grown(ctx.options["courtyard_margin"])
             lines = [] if isinstance(case, Circle) else _segments(self.pieces)
-            room = _Room(limits, case, pads, lines, width / 2)
+            room = _Room(limits, case, pads, lines, width / 2,
+                         geo.union(*(p.box for p in pads)).center)
             if kind in HOW:
-                mark = next((m for g in distances for m in [_place(kind, size, pad, room, g)]
+                mark = next((m for g in distances for m in [
+                    _place(kind, size, thin / 2, pad, room, g)]
                              if m), None)
                 self.how = HOW[kind]
             if mark is None:
@@ -513,12 +516,12 @@ class _Design:
                     _uneven(self.pieces, line, pad, room, g + width / 2)] if u),
                     (self.pieces, ""))
             if not self.how:                   # better than no mark at all
-                mark = _place(TRIANGLE, size, pad,
+                mark = _place(TRIANGLE, size, thin / 2, pad,
                               replace(room, limits=limits.grown(OUTSIDE)), distances[-1])
                 self.how, self.outside = HOW[TRIANGLE] if mark else "", True
         self.shapes = _draw(fp, self.pieces, line, width)
         if mark is not None:
-            self.shapes.append(_drawn_mark(fp, mark, size))
+            self.shapes.append(_drawn_mark(fp, mark, size, thin))
 
     def same(self, shapes: Sequence[Node]) -> bool:
         return sorted(map(_key, shapes)) == sorted(map(_key, self.shapes))
@@ -586,10 +589,18 @@ def _draw(fp: Node, pieces: Sequence[Piece], outline: Outline, width: float) -> 
     return out
 
 
-def _drawn_mark(fp: Node, mark: Sequence[Point], size: float) -> Node:
-    end = [*line_style(fp, 0), ["fill", "yes" if new_format(fp) else "solid"],
-           ["layer", QStr(LAYER)]]
+def is_mark(shape: Node) -> bool:
+    """A small triangle: it keeps the width of its line."""
+    box = geo.shapes_box([shape])
+    return str(shape[0]) == "fp_poly" and box is not None and box.longest <= geo.MARK and len(
+        set(geo.points_of(shape))) == 3
+
+
+def _drawn_mark(fp: Node, mark: Sequence[Point], size: float, line: float) -> Node:
+    new, layer = new_format(fp), ["layer", QStr(LAYER)]
     if len(mark) > 1:
-        return ["fp_poly", ["pts", *(_xy("xy", p) for p in mark)], *end]
+        return ["fp_poly", ["pts", *(_xy("xy", p) for p in mark)], *line_style(fp, line),
+                ["fill", "no" if new else "none"], layer]
     (x, y), = mark
-    return ["fp_circle", _xy("center", (x, y)), _xy("end", (x + size / 2, y)), *end]
+    return ["fp_circle", _xy("center", (x, y)), _xy("end", (x + size / 2, y)),
+            *line_style(fp, 0), ["fill", "yes" if new else "solid"], layer]

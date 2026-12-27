@@ -152,7 +152,7 @@ once. Several libraries can follow the same configuration.
 | Rounded pads | Rectangular pads become rounded rectangles of the same size. Other shapes stay as they are | 12.5 % of the short side, 0.25 mm at most | 25 %, 0.25 mm at most |
 | Solder mask expansion | The opening is larger than the pad on each side. A pad with a negative value, or more than 0.2 mm, keeps its own. A warning tells when less than 0.1 mm of solder mask is left between two pads | 0.05 mm | value of the board |
 | Courtyard | Rectangle around the pads and the body. A mark drawn beside the part (pin 1 dot, `+` sign) does not count. Margin: normal, connector or crystal, BGA, very small part | 0.25, 0.5, 1, 0.15 mm | same |
-| Silkscreen | Draws the line around the case again, from the fabrication layer, away from the pads, and marks pin 1, see below | triangle of 0.4 mm, 0.2 mm from the pads | same |
+| Silkscreen | Draws the line around the case again, from the fabrication layer, away from the pads, and marks pin 1, see below | triangle of 0.4 mm, line of 0.1 mm, 0.2 mm from the pads | same |
 | Line widths | Silkscreen, fabrication layer, courtyard. Filled drawings and dots stay as they are | 0.12, 0.1, 0.05 mm | same |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer | 1 mm, 0.15 mm thick | same |
 | 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong | | |
@@ -174,7 +174,7 @@ other drawings of the silkscreen are removed, a `+` sign for example; the texts 
 
 | Pin 1 mark | What is drawn |
 | --- | --- |
-| Triangle | A filled triangle that points at the pad. The size is the length of a side |
+| Triangle | The outline of a triangle beside the pad. It has a right angle, which points to the centre of the footprint, and two equal sides, parallel to the sides of the pad. The size is the length of these two sides |
 | Dot | A filled dot. The size is its diameter |
 | Uneven line | No mark: the line itself is longer, or open, on the side of pin 1 |
 | None | Only the line around the case |
