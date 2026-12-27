@@ -21,10 +21,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from kimport.importing import pinout
 from kimport.importing.catalog import IMPORTED, Entry
 from kimport.importing.importer import Importer, free_item_name
 from kimport.importing.plan import ImportPlan, ImportResult
 from kimport.kicad import items as ki
+from kimport.kicad.geometry import Pad, pads
 from kimport.kicad.sexpr import SExprError, parse_file
 from kimport.libraries.library import Component, Library
 
@@ -91,6 +93,7 @@ class Group:
     subtitle: str = ""        # archive and source
     entry: Optional[Entry] = None
     staged: Optional[StagedImport] = None
+    alerts: List[str] = field(default_factory=list)   # pins without a pad, pads without a pin
 
     @property
     def conflicts(self) -> List[Part]:
@@ -189,12 +192,16 @@ class LibraryContent:
     footprints: Dict[str, List[str]] = field(default_factory=dict)    # footprint -> 3D file names
     models: List[str] = field(default_factory=list)
     extends: Dict[str, Optional[str]] = field(default_factory=dict)   # symbol -> parent symbol
+    pins: Dict[str, pinout.Contacts] = field(default_factory=dict)    # symbol -> its pins
+    pads: Dict[str, List[Pad]] = field(default_factory=dict)          # footprint -> its pads
 
     @classmethod
     def read(cls, lib: Library) -> "LibraryContent":
         out = cls()
         if lib.sym_file.exists():
-            for s in ki.top_symbols(lib.load_symbols()):
+            symbols = ki.top_symbols(lib.load_symbols())
+            out.pins = pinout.pins_by_number(symbols)
+            for s in symbols:
                 link = ki.get_property(s, "Footprint") or ""
                 nick, _, fp = link.rpartition(":")
                 out.symbols[ki.symbol_name(s)] = fp if fp and nick in ("", lib.name) else None
@@ -202,7 +209,9 @@ class LibraryContent:
         if lib.fp_dir.is_dir():
             for p in sorted(lib.fp_dir.glob("*.kicad_mod")):
                 try:
-                    models = [ki.model_basename(m) for m in ki.footprint_models(parse_file(p))]
+                    node = parse_file(p)
+                    models = [ki.model_basename(m) for m in ki.footprint_models(node)]
+                    out.pads[p.stem] = pads(node)
                 except (OSError, ValueError, SExprError, UnicodeDecodeError):
                     models = []
                 out.footprints[p.stem] = models
@@ -325,6 +334,7 @@ def _staged_group(lib: Library, staged: StagedImport, content: LibraryContent) -
     origin = f"copied from {plan.from_library}" if plan.from_library else staged.archive
     g = Group(staged.key, plan.reference or staged.archive, STAGED,
               subtitle=" · ".join(x for x in (origin, src) if x), staged=staged)
+    g.alerts = [text for m in pinout.check(plan, content) for text in m.texts]
     models = {m.lower(): m for m in content.models}
     for s in plan.symbols:
         change, note = _conflict_change(s, set(content.symbols))
@@ -400,6 +410,11 @@ def filter_groups(groups: List[Group], text: str = "", mode: str = "all") -> Lis
 def totals(groups: List[Group]) -> Counter:
     """Number of parts by (change, kind)."""
     return Counter((p.change, p.kind) for g in groups for p in g.parts)
+
+
+def to_check(groups: List[Group]) -> int:
+    """Imports whose symbol and footprint do not go together."""
+    return sum(bool(g.alerts) for g in groups)
 
 
 def unresolved(groups: List[Group]) -> int:

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Callable, List, Optional
 import wx
 
 from kimport.app.session import Session
+from kimport.importing import pinout
 from kimport.importing.review import StagedImport
 from kimport.standard import engine as standardize
 from kimport.standard.rules import BY_ID
@@ -189,10 +190,11 @@ class StandardizePage(wx.Panel):
             for i, s in enumerate(self.staged):
                 fixes = s.plan.standard.fixes
                 done = sum(f.applied for f in fixes)
-                doubts = sum(not f.applied and not f.sure for f in fixes)
+                doubts = sum(not f.applied and not f.sure for f in fixes) + len(
+                    pinout.check(s.plan))
                 self.list.InsertItem(i, s.reference or s.archive)
                 self.list.SetItem(i, 1, f"{done} applied" + (f", {doubts} ?" if doubts else "")
-                                  if fixes else "nothing to fix")
+                                  if fixes or doubts else "nothing to fix")
                 if s.id == self.shown:
                     self.list.Select(i)
             for row in self.session.preparing():           # shown here as soon as it is ready
@@ -266,7 +268,8 @@ class StandardizePage(wx.Panel):
         main = [f for f in state.fixes if f not in check and BY_ID[f.rule].major]
         others = [f for f in state.fixes if f not in check and f not in main]
         good = [n for n in state.notes if "well placed" in n]
-        warnings = [n for n in state.notes if n not in good]
+        warnings = [t for m in pinout.check(s.plan) for t in m.texts]
+        warnings += [n for n in state.notes if n not in good]
         if check or warnings:
             self._head("To check", Dark.WARN)
             for fix in check:

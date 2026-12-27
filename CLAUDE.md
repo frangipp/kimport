@@ -55,6 +55,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Recognise a provider | `kimport/importing/sources.py`, `tests/fixtures.py` | `test_import.py` |
 | What is read from an archive, how it is linked | `kimport/importing/archive.py`, `reader.py`, `plan.py` | `test_import.py`, `test_kicadcli.py` |
 | 3D models: which one goes with a footprint, `.wrl` | `kimport/importing/reader.py`, `vrml.py` | `test_import.py` |
+| Pins without a pad, pads without a pin | `kimport/importing/pinout.py`, `kimport/kicad/pins.py` | `test_pinout.py`, `test_window.py` |
 | Conflicts, removals, Apply | `kimport/importing/review.py`, `importer.py` | `test_review.py`, `test_import.py` |
 | Review page | `plugin/window/pages/review_page.py`, `kimport/importing/review.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
 | Import page, history | `plugin/window/pages/import_page.py`, `kimport/importing/catalog.py`, `kimport/app/session.py` | `test_catalog.py`, `test_session.py` |

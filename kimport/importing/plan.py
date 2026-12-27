@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, List, Optional
 
+from kimport.importing import pinout
 from kimport.importing.sources import SourceInfo
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import Node
@@ -81,7 +82,7 @@ class ImportPlan:
         for f in self.footprints:
             c = f"  [{f.conflict}]" if f.conflict else ""
             lines.append(f"  Footprint {f.name} -> 3D {f.model.name if f.model else '(none)'}{c}")
-        for w in self.warnings:
+        for w in self.warnings + [t for m in pinout.check(self) for t in m.texts]:
             lines.append(f"  ! {w}")
         return "\n".join(lines)
 

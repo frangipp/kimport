@@ -6,9 +6,9 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
 from kimport.importing.plan import ImportPlan
+from kimport.kicad.pins import base_name, pad_numbers, pin_text, pins_of
 from kimport.kicad.sexpr import Node, dumps, find, find_all, head
 from kimport.standard import placement
-from kimport.standard.pins import base_name, pad_numbers, pin_text, pins_of
 from kimport.standard.rules import MERGE, Values
 
 

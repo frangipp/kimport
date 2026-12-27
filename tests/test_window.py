@@ -5,6 +5,7 @@ import json
 import threading
 import time
 import webbrowser
+import zipfile
 
 import pytest
 
@@ -128,6 +129,34 @@ def test_first_start_to_applied_import(window, tmp_path):
     window.apply_changes()
     _wait(window)
     assert window.session.active_library().symbol_names() == []
+
+
+def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
+    _configure(window, tmp_path, "Lib")
+    path = tmp_path / "X.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("X.kicad_sym", fx.sym("X", "L:F"))
+        z.writestr("F.kicad_mod", fx.fp("F").replace('(pad "3"', '(pad "4"'))
+    window.add_archives([path])
+    _wait(window)
+    assert "pin 3 (OUT) has no pad" in window.session.rows[0].detail
+    window.import_page.on_import(None)
+    _wait(window)
+
+    def labels(panel):
+        return " ".join(" ".join(c.GetLabel().split()) for c in panel.GetChildren())
+
+    page = window.standardize_page
+    assert "pin 3 (OUT) has no pad" in labels(page.fixes) and "pad 4 of the" in labels(page.fixes)
+    assert "?" in page.list.GetItemText(0, 1)
+    window.go(mw.REVIEW)
+    page = window.review_page
+    page.shown_key = page.groups[0].key
+    page.refresh()
+    assert "1 component with pins to check" in labels(page)
+    assert "check the pins" in page.rows[0][1]
+    assert "pin 3 (OUT) has no pad" in labels(page.inspector)
+    assert page.apply_btn.IsEnabled()                     # the user decides
 
 
 def test_saving_keeps_the_library_chosen_in_the_band(window, tmp_path):

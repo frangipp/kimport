@@ -177,6 +177,23 @@ line says why, when:
 
 A component already in the library is not changed, unless you import it again.
 
+## Pins and pads
+
+KiCad links a pin to a pad by its number alone. kimport compares them as soon as an archive is
+added, and tells what does not match in the log of the Import step, under **To check** in the
+Standardize step, and in the Review step, where the component is marked `⚠ check the pins`:
+
+- **a pin without a pad**, or whose pad is a hole without copper: the signal would go nowhere on
+  the board. It is almost always an error in the archive, or the wrong footprint;
+- **a pad without a pin**: a contact that the symbol forgot, but also one that is not used (NC),
+  or a tab that only holds the part. Check in the datasheet.
+
+It is a warning: the import stays possible. If you keep the existing footprint or symbol in a
+conflict, that one is compared. Nothing is said about what is normal: several pads with the same
+number, pads without a number, holes without copper, vias under a thermal pad, pins of the type
+"no connect", and mounting tabs with a name such as `MP` or `SH1` when the pins only have
+numbers. A symbol whose footprint is not in the archive cannot be checked.
+
 ## Command line
 
 The core runs without KiCad (Python 3.9 or later, no dependency). Run it from the

@@ -183,7 +183,8 @@ class ReviewPage(wx.Panel):
         """Lines of the tree: key, text, icon, colour, bold, and the same for the parts."""
         rows = []
         for g in self._filtered():
-            tag = GROUP_LABEL.get(g.change, "")
+            tag = "  ".join(filter(None, (GROUP_LABEL.get(g.change, ""),
+                                          "⚠ check the pins" if g.alerts else "")))
             label = g.title + (f"    {tag}" if tag else "") + (
                 f"    · {g.subtitle}" if g.subtitle else "")
             change = g.change if g.change != review.IDENTICAL else review.UNCHANGED
@@ -254,6 +255,10 @@ class ReviewPage(wx.Panel):
         if conflicts:
             chips.append((f"⚠ {conflicts} conflict{'s' if conflicts > 1 else ''} to resolve",
                           Dark.CHANGES[review.CONFLICT]))
+        doubts = review.to_check(self.groups)
+        if doubts:
+            chips.append((f"⚠ {doubts} component{'s' if doubts > 1 else ''} with pins to check",
+                          Dark.WARN))
         preparing = self.session.preparing()
         if preparing:
             chips.append((f"Preparing {len(preparing)} import(s)…", Dark.MUTED))
@@ -460,9 +465,8 @@ class ReviewPage(wx.Panel):
             warn.SetForegroundColour(Dark.CHANGES[review.CONFLICT])
             warn.Wrap(self.FromDIP(330))
             sizer.Add(warn, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
-        warnings = g.staged.plan.warnings if g.staged else []
-        for w in warnings:
-            t = wx.StaticText(panel, label="! " + w)
+        for w in g.alerts + g.staged.plan.warnings:
+            t = wx.StaticText(panel, label=("! " + w).replace("&", "&&"))
             t.SetForegroundColour(Dark.WARN)
             t.Wrap(self.FromDIP(330))
             sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)

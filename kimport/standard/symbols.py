@@ -9,11 +9,11 @@ from typing import Dict, Optional, Tuple
 from kimport.kicad import geometry as geo
 from kimport.kicad import items as ki
 from kimport.kicad.geometry import Box, fmt
+from kimport.kicad.pins import (over_a_pin, pad_numbers, pin_direction, pin_ends, pin_lines,
+                                pins_of, units_of)
 from kimport.kicad.sexpr import Node, QStr, dumps, find, find_all, head
 from kimport.standard.drawing import is_hidden, justify, set_at, set_font, set_hidden, set_width
 from kimport.standard.fixes import Context, RuleFunction, unsure
-from kimport.standard.pins import (over_a_pin, pad_numbers, pin_direction, pin_ends, pin_lines,
-                                   pins_of, units_of)
 from kimport.standard.rules import KEEP_REFERENCES, MERGE
 
 GRID = 1.27                 # symbols: pins must end on it
