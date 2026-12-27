@@ -15,7 +15,7 @@ from typing import Dict, List, NamedTuple, Optional
 
 from kimport.kicad import items as ki
 from kimport.kicad.env import KICAD_VERSION, kicad_share
-from kimport.kicad.sexpr import Node, dumps, find_all, parse
+from kimport.kicad.sexpr import dumps, parse
 from kimport.search.found import KICAD, Found, SearchError, best, matches, write_archive
 
 _TEXT = r'"((?:[^"\\]|\\.)*)"'
@@ -45,26 +45,6 @@ def _blocks(text: str) -> Dict[str, str]:
         end = text.find("\n\t)", m.end())
         out[_unquote(m.group(1))] = text[m.start():end + 3]
     return out
-
-
-def _standalone(name: str, blocks: Dict[str, str]) -> Node:
-    """The symbol. One that derives from another takes its drawing: a single symbol is
-    imported, not the whole family."""
-    node = parse(blocks[name])
-    parent = ki.symbol_extends(node)
-    if parent is None:
-        return node
-    whole = _standalone(parent, blocks)
-    ki.rename_symbol(whole, name)
-    for prop in find_all(node, "property"):
-        old = next((p for p in find_all(whole, "property") if p[1] == prop[1]), None)
-        if old is not None:
-            old[:] = prop
-        else:
-            last = max((i for i, c in enumerate(whole) if c in find_all(whole, "property")),
-                       default=1)
-            whole.insert(last + 1, prop)
-    return whole
 
 
 class KicadLibraries:
@@ -123,7 +103,7 @@ class KicadLibraries:
         if name not in blocks:
             raise SearchError(f"{found.ident} is no longer in the libraries of KiCad")
         lib = ki.new_symbol_lib(_VERSION.search(text).group(1))
-        lib.append(_standalone(name, blocks))
+        lib.append(ki.standalone_symbol(name, lambda n: parse(blocks[n])))
         files = {f"{found.reference}.kicad_sym": dumps(lib)}
         package = next((e.package for e in self.index()
                         if f"{e.library}:{e.name}" == found.ident), "")

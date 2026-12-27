@@ -35,7 +35,7 @@ from kimport.kicad.env import KicadProcess, kicad_pid
 from kimport.libraries import registration
 from kimport.libraries.library import Library
 from kimport.search.easyeda import TERMS
-from kimport.search.found import EASYEDA, LIBRARY, Found
+from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
 from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
 from kimport.standard import model, placement
@@ -336,10 +336,24 @@ class MainFrame(wx.Frame):
         else:
             self.import_page.say(text)
 
-    def set_online_search(self, on: bool) -> None:
-        self.session.set_online_search(on)
+    def set_source(self, source: str, on: bool) -> None:
+        self.session.set_source(source, on)
+        self._sources_changed()
+
+    def add_search_folder(self, folder: str) -> None:
+        problem = self.session.add_search_folder(folder)
+        self._sources_changed(problem or f"✓ {folder} is now searched")
+
+    def remove_search_folder(self, folder: str) -> None:
+        self.session.remove_search_folder(folder)
+        self._sources_changed(f"{folder} is no longer searched. Its files were not touched.")
+
+    def _sources_changed(self, text: str = "") -> None:
         self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
-        self.search(self.session.finder.text)
+        if self.import_page.results.IsShown():
+            self.search(self.session.finder.text)
+        if text:
+            self._say_search(text)
 
     def fetching(self, found: Found) -> bool:
         return found in self._fetching
@@ -370,7 +384,8 @@ class MainFrame(wx.Frame):
 
     def _fetch(self, found: Found, import_it: bool, install: bool = False) -> None:
         self._fetching.add(found)
-        where = "EasyEDA" if found.source == EASYEDA else "the libraries of KiCad"
+        where = {EASYEDA: "EasyEDA", KICAD: "the libraries of KiCad"}.get(found.source,
+                                                                         found.origin)
         self._say_search(f"Getting {found.reference} from {where}…")
         self.search_worker.submit(self.session.finder.fetch_job(found, install),
                                   lambda ok, res: self._fetched(found, import_it, ok, res))

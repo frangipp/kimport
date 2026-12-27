@@ -5,7 +5,8 @@ Archives are dropped on the dashed area or on the list, or chosen by clicking
 the dashed area. "Import selected" stages the selected rows for the active
 library and opens the Standardize step. Nothing is written before "Apply" in the Review step.
 
-A search by part number shows its results (``search_panel``) in place of the list.
+A search by part number shows its results (``search_panel``) in place of the list. The
+"Sources" button (``sources_menu``) tells where to search.
 
 The page reads the session and calls the window for every action (add_archives,
 stage, forget_rows, set_watching, search).
@@ -19,9 +20,11 @@ import wx
 
 from kimport.app.session import Session
 from kimport.importing.catalog import ArchiveRow
+from kimport.search.easyeda import TERMS
 from window.controls.drawings import DropZone, PathDrop
 from window.controls.theme import Dark, set_enabled
 from window.controls.widgets import LogView
+from window.pages import sources_menu
 from window.pages.search_panel import SearchPanel
 
 if TYPE_CHECKING:
@@ -43,13 +46,19 @@ class ImportPage(wx.Panel):
         search.Add(wx.StaticText(self, label="Find a part number:"), 0,
                    wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         self.search = wx.TextCtrl(self, style=wx.TE_PROCESS_ENTER)
-        self.search.SetHint("For example NE555P: in your libraries, those of KiCad and EasyEDA")
+        self.search.SetHint("For example NE555P")
         self.search.Bind(wx.EVT_TEXT, lambda e: self.update_buttons())
         self.search.Bind(wx.EVT_TEXT_ENTER, self.on_search)
         search.Add(self.search, 1, wx.RIGHT, 6)
         self.search_btn = wx.Button(self, label="Search")
         self.search_btn.Bind(wx.EVT_BUTTON, self.on_search)
-        search.Add(self.search_btn, 0)
+        search.Add(self.search_btn, 0, wx.RIGHT, 6)
+        self.sources_btn = wx.Button(self, label="Sources  ▾")
+        self.sources_btn.SetToolTip("Choose where to search: the KiCad libraries, EasyEDA / LCSC, "
+                                    "and your own folders of libraries.\nThe models of EasyEDA "
+                                    f"keep its terms: {TERMS}")
+        self.sources_btn.Bind(wx.EVT_BUTTON, self.on_sources)
+        search.Add(self.sources_btn, 0)
         v.Add(search, 0, wx.EXPAND | wx.ALL, 8)
         self.results = SearchPanel(self, session, window, self.show_archives)
         self.results.Hide()
@@ -101,6 +110,11 @@ class ImportPage(wx.Panel):
         if self.search_btn.IsEnabled():
             self._show_results(True)
             self.window.search(self.search.GetValue())
+
+    def on_sources(self, _):
+        menu = sources_menu.build(self.session, self.window)
+        self.sources_btn.PopupMenu(menu, (0, self.sources_btn.GetSize().height))
+        menu.Destroy()
 
     def show_archives(self) -> None:
         if self.results.IsShown():

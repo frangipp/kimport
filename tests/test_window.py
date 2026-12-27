@@ -5,6 +5,7 @@ import json
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +23,7 @@ from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
 import window.main_window as mw  # noqa: E402
 from window.controls import drawings  # noqa: E402
 from window.controls.widgets import ScrolledPage  # noqa: E402
+from window.pages import sources_menu  # noqa: E402
 
 
 @pytest.fixture
@@ -490,8 +492,7 @@ def test_search_by_part_number(window, online):
     wait()
     assert online == ["https://www.snapeda.com/search/?q=NE555P"]
     assert page.watch.GetValue() and window.watcher is not None
-    results.online.SetValue(False)
-    window.set_online_search(False)
+    window.set_source("easyeda", False)
     wait()
     assert len(results.results) == 1 and not Config.load().online_search
     page.show_archives()
@@ -528,6 +529,50 @@ def test_buttons_of_a_result(window, online):
     assert not window.search_worker.busy
     _wait_search(window)
     assert window.page == mw.STANDARDIZE and row.status == catalog.STAGED
+
+
+def test_menu_of_the_sources(window, online, tmp_path):
+    def menu():
+        built = sources_menu.build(window.session, window)
+        return {i.GetItemLabelText(): i for i in built.GetMenuItems() if i.GetItemLabelText()}, built
+
+    def click(text):
+        items, built = menu()
+        item = next(i for label, i in items.items() if label.startswith(text))
+        assert item.IsEnabled()
+        built.ProcessEvent(wx.CommandEvent(wx.wxEVT_MENU, item.GetId()))
+        _wait_search(window)
+
+    page = window.import_page
+    items, _ = menu()
+    assert not items["Your libraries (see the Libraries step)"].IsEnabled()
+    assert not items["KiCad libraries (not found on this computer)"].IsChecked()
+    click("EasyEDA")                                      # before any search
+    assert not Config.load().online_search and not page.results.IsShown()
+
+    page.search.SetValue("KX4812-ADJ")
+    _click(page.search_btn)
+    _wait_search(window)
+    assert not page.results.results
+    team = str(fx.personal_libraries(tmp_path / "R&D"))
+    window.add_search_folder(team)                        # searched again at once
+    _wait_search(window)
+    (found,) = page.results.results
+    assert found.origin == "R&D: Power" and "is now searched" in page.log.GetValue()
+    page.results.on_row_button(0, 0)
+    _wait_search(window)
+    assert "KX4812-ADJ was added to the archives" in page.log.GetValue()
+
+    click(team)                                           # switched off, still in the list
+    assert not page.results.results and Config.load().search_folders == {team: False}
+    items, _ = menu()
+    assert not items[team].IsChecked()
+    window.libraries_page.save()                          # does not bring old sources back
+    assert Config.load().search_folders == {team: False}
+    window.remove_search_folder(team)
+    _wait_search(window)
+    assert not Config.load().search_folders and Path(team).is_dir()
+    assert "Remove from this list" not in menu()[0]
 
 
 def test_the_button_under_the_mouse_is_found(window, online):

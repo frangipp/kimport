@@ -80,6 +80,7 @@ matter. The results take the place of the archives:
 | Found in | Import |
 | --- | --- |
 | Your libraries | Copied into the active library, if it is in another one |
+| Your folders of libraries | One click. The symbol, its footprint and its 3D model, wherever they are in the folder |
 | The libraries of KiCad | One click. The symbol, its footprint if KiCad gives one, and the 3D model if it is installed |
 | EasyEDA / LCSC | One click. The first time, kimport asks to download `easyeda2kicad`, the program that converts these parts |
 | SnapMagic, Ultra Librarian, SamacSys, Mouser | A button opens the search of the site in the browser, because an account is needed. Download the KiCad files there: kimport watches the Downloads folder and adds the archive to the list |
@@ -107,11 +108,29 @@ none is selected. They also turn on **Watch the Downloads folder**.
 The archives made from the results, and `easyeda2kicad`, are next to the settings
 (`%APPDATA%\kimport\archives` and `tools`).
 
+### Sources of the search
+
+**Sources ▾**, beside **Search**, tells where to look. A tick switches a source on or off, and
+the search is done again at once. kimport remembers your choice.
+
+- **Your libraries**, the ones of the Libraries step, are always searched.
+- **KiCad libraries** and **EasyEDA / LCSC** can be switched off.
+- **Add a folder of libraries…** adds libraries that kimport does not manage: your global
+  libraries, or the ones of a team on a shared drive. Choose the folder that holds everything
+  (`.kicad_sym` files, `.pretty` folders, 3D models): its sub-folders are searched too, except the
+  hidden ones. kimport only reads it. To use a component, import it into the active library.
+- **Remove from this list** forgets a folder. Its files are not touched.
+
+In such a folder, the footprint of a symbol is the one with the same name. If several folders
+have one, the folder that the symbol names is used; if there is none, kimport tells you to choose
+the footprint in the schematic. A symbol can also use a footprint of KiCad. Libraries in the
+older `.lib` format are not searched.
+
 ### Conditions of EasyEDA
 
 - **What is sent.** A search sends the part number to easyeda.com, and an import asks it for the
-  files of that part. Untick **Search EasyEDA / LCSC too** to search only on your computer:
-  kimport remembers it.
+  files of that part. Switch **EasyEDA / LCSC** off in the **Sources** menu to search only on your
+  computer.
 - **The converter.** `easyeda2kicad` is a separate program, under the AGPL-3.0 licence. kimport
   downloads it once from PyPI, when you agree, and checks that it is the expected file.
 - **The right to use the models.** EasyEDA asks to be named as the source of its library; kimport
@@ -196,6 +215,7 @@ python -m kimport search TPS62130 --get C43590 --converter
 | `detect ZIP...` | Analyse archives without writing anything |
 | `import ZIP...` | Import archives into the active library (`--lib` for another one) |
 | `search REF` | Find a component by its part number. `--get ID` imports the result with this identifier (first column), `--converter` agrees to download `easyeda2kicad`, `--offline` leaves EasyEDA out |
+| `sources` | Where the search looks: `--add FOLDER`, `--remove FOLDER`, `--on` or `--off` with `kicad`, `easyeda` or a folder |
 | `list` / `history` | Imported components / history of a library |
 | `copy REF --to LIB` | Add an imported component to another library |
 | `remove REF` | Remove a component from a library |
@@ -288,6 +308,7 @@ Reopen the symbol or footprint editor, or restart KiCad.
 
 **The search does not show the KiCad libraries**
 
+Check that they are ticked in the **Sources** menu.
 kimport finds them next to `kicad-cli`. If they are in another folder, give it in the
 `KICAD10_SYMBOL_DIR`, `KICAD10_FOOTPRINT_DIR` and `KICAD10_3DMODEL_DIR` environment variables.
 A component without its 3D model means that the 3D models were not installed with KiCad.

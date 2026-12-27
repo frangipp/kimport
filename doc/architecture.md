@@ -72,7 +72,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role | Must not |
 | --- | --- | --- |
 | `found.py` | `Found`: a result; order of the results; `write_archive` | Write to a library |
-| `own.py`, `kicad_libs.py`, `easyeda.py` | One source each: `search`, then `fetch` | Know the other sources |
+| `own.py`, `personal.py`, `kicad_libs.py`, `easyeda.py` | One source each: `search`, then `fetch` | Know the other sources |
 | `converter.py` | Downloads `easyeda2kicad` when the user agrees, and runs it as another process | Import its code (AGPL-3.0); run a file whose checksum is not the expected one |
 | `sites.py` | Search pages of the sites that need an account | Download from them |
 | `web.py` | HTTPS requests, limited in time and size | Be called from the UI thread |
@@ -120,6 +120,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- |
 | `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
 | `search_panel.py` | Results of the search by part number, shown in the Import page |
+| `sources_menu.py` | Menu that chooses where to search |
 | `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
 
 `window/controls/`:
@@ -168,12 +169,17 @@ user: no other code writes to a library. A result from another library of the us
 in the Import step.
 
 Everything that depends on the undocumented API of EasyEDA is in `easyeda.py`. To remove this
-source, delete that module and `converter.py`, then what uses them: `finder.py`, the check box in
-`search_panel.py`, the question in `main_window.py` and the `--converter` option in `cli.py`.
+source, delete that module and `converter.py`, then what uses them: `finder.py`, the line in
+`sources_menu.py`, the question in `main_window.py` and the `--converter` option in `cli.py`.
 
 The libraries of KiCad hold more than 20 000 symbols, too many to be parsed. `kicad_libs.py` cuts
 the files with regular expressions once, keeps the list until the window closes, and parses only
 the symbols that are imported.
+
+A folder of libraries added by the user (`personal.py`) may come from any version of KiCad or from
+another program, so its files are parsed. Only those that hold a matching name are, and the result
+is kept until the file changes. Each folder is a source of its own: one that is missing does not
+hide the others.
 
 ## How an import works
 

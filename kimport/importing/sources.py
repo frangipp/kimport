@@ -113,6 +113,7 @@ DETECTORS: List[Tuple[str, str, List[Tuple[float, str, Check]]]] = [
 
 THRESHOLD = 0.45
 KICAD_LABEL = "KiCad libraries"
+PERSONAL_LABEL = "Personal libraries"
 
 # Distributor deduced from the symbol properties (SamacSys adds the part number
 # of the distributor used for the download).
@@ -182,6 +183,8 @@ def label_for(ident: str) -> str:
     """Label of a source from its identifier (old histories)."""
     if ident == "kicad":
         return KICAD_LABEL
+    if ident == "personal":
+        return PERSONAL_LABEL
     for i, label, _ in DETECTORS:
         if i == ident:
             return label
