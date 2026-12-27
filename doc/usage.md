@@ -6,7 +6,13 @@ kimport works in a single window. The band at the top lists the steps in the ord
 they are used; click any of them to open it, or use the **Next** button of a step. A
 small badge on a step counts what waits there (new archives, imports being prepared,
 pending changes); `⚠` on Review counts the conflicts without a choice, and `!` on
-Libraries means that no library is set up yet. The library chosen on the right of the
+Libraries means that no library is set up yet. While kimport works in the background
+(analysing, searching, drawing, writing), a small turning sign next to the band says what it
+is doing; its tooltip lists every task.
+
+Click the title of a column to sort a list by it, from the smallest; click again for the
+largest first. Numbers inside the texts are compared as numbers (`R2` before `R10`), and empty
+cells always go last. The search results come best match first until a title is clicked. The library chosen on the right of the
 band (**Active library**) receives the imports and is the one shown in the Review
 step. Each step has its own log under its buttons.
 

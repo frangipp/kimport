@@ -694,3 +694,31 @@ def test_kimport_hides_and_closes_with_kicad(window, monkeypatch):
     kicad.windows, kicad.process = None, False  # not Windows: only the process is known
     window.on_kicad_timer(None)
     assert ends == ["closed"] * 2
+
+
+def test_work_is_shown_and_lists_can_be_sorted(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.go(mw.IMPORT)
+    hold = threading.Event()
+    window.worker.submit(hold.wait, lambda ok, res: None, label="Writing the changes to One…")
+    window.activity.update()
+    assert window.activity.spinner.running
+    assert window.tasks() == ["Writing the changes to One…"]
+    hold.set()
+    _wait(window)
+    window.activity.update()
+    assert not window.activity.spinner.running
+
+    window.add_archives([fx.samacsys(tmp_path), fx.generic(tmp_path)])
+    assert any(t.startswith("Analysing") for t in window.tasks())
+    _wait(window)
+    page = window.import_page
+    names = lambda: [page.list.GetItemText(i, 0) for i in range(page.list.GetItemCount())]  # noqa: E731
+    page.sorter.set(0)
+    assert names() == ["LIB_TPS62130RGTR.zip", "MYPART.zip"]
+    page.sorter.set(0, descending=True)
+    assert names() == ["MYPART.zip", "LIB_TPS62130RGTR.zip"]
+    for i in range(page.list.GetItemCount()):
+        page.list.Select(i, on=i == 0)                    # the selection follows its row
+    page.sorter.set(0)
+    assert [r.archive for r in page.selected()] == ["MYPART.zip"]

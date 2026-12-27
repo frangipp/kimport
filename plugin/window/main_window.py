@@ -39,6 +39,7 @@ from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
 from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
 from kimport.standard import model, placement
+from window.controls.activity import ActivityIndicator
 from window.controls.dialogs import ask
 from window.controls.drawings import StepBar
 from window.controls.theme import (THEME, Dark, app_icons, apply_theme, enable_dark_mode,
@@ -89,6 +90,8 @@ class MainFrame(wx.Frame):
         top = wx.BoxSizer(wx.HORIZONTAL)
         self.steps = StepBar(panel, STEPS, self.go)
         top.Add(self.steps, 1, wx.EXPAND | wx.RIGHT, 12)
+        self.activity = ActivityIndicator(panel)  # turns while kimport works
+        top.Add(self.activity, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 12)
         top.Add(wx.StaticText(panel, label="Active library:"), 0,
                 wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         self.lib_choice = DropDown(panel)
@@ -134,6 +137,7 @@ class MainFrame(wx.Frame):
         if self.kicad:
             self.kicad_timer.Start(KICAD_CHECK)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.activity.watch(self.tasks)
         self.reload()
         fit_on_screen(self, 1060, 760)
         self.go(IMPORT if self.configured else LIBRARIES)
@@ -149,6 +153,14 @@ class MainFrame(wx.Frame):
     def busy(self) -> bool:
         """A write or an analysis is running or queued."""
         return self.worker.busy or self.session.updating
+
+    def tasks(self) -> List[str]:
+        """What kimport is doing in the background, for the animated sign."""
+        labels = (self.worker.activity() + self.search_worker.activity()
+                  + self.fix_worker.activity())
+        if self.session.updating and not self.fix_worker.activity():
+            labels.append("Standardizing…")
+        return labels + self.preview_worker.activity()
 
     def tell(self, text: str) -> None:
         """Message at the top of the window."""
@@ -268,7 +280,8 @@ class MainFrame(wx.Frame):
             return
         jobs = self.session.add_archives(paths)
         for row, job in jobs:
-            self.worker.submit(job, lambda ok, res, r=row: self._analyzed(r, ok, res))
+            self.worker.submit(job, lambda ok, res, r=row: self._analyzed(r, ok, res),
+                               label=f"Analysing {row.archive}…")
         if jobs:
             names = ", ".join(p.name for p in paths[:3]) + ("…" if len(paths) > 3 else "")
             self.import_page.say(f"Analysing {names}…")
@@ -289,7 +302,8 @@ class MainFrame(wx.Frame):
         Standardize step (if ``show``). Nothing is written."""
         jobs, notes = self.session.prepare(rows)
         for row, library, job in jobs:
-            self.worker.submit(job, lambda ok, res, r=row, n=library: self._prepared(r, n, ok, res))
+            self.worker.submit(job, lambda ok, res, r=row, n=library: self._prepared(r, n, ok, res),
+                               label=f"Preparing {row.reference or row.archive}…")
         self.standardize_page.say("\n".join(notes))
         if show:
             self.go(STANDARDIZE)
@@ -318,7 +332,8 @@ class MainFrame(wx.Frame):
         self._search_note = ""
         for request, source, job in self.session.finder.start(text):
             self.search_worker.submit(job, lambda ok, res, r=request, s=source:
-                                      self._searched(r, s, ok, res))
+                                      self._searched(r, s, ok, res),
+                                      label=f"Searching {source}…")
         self._show_search()
 
     def _searched(self, request: int, source: str, ok: bool, res) -> None:
@@ -370,7 +385,8 @@ class MainFrame(wx.Frame):
     def describe_source(self, path: str, show: Callable[[str, bool], None]) -> None:
         """What a folder of libraries holds. It may be on a slow network."""
         self.search_worker.submit(self.session.finder.describe_job(path),
-                                  lambda ok, res: show(str(res), ok))
+                                  lambda ok, res: show(str(res), ok),
+                                  label="Reading a folder of libraries…")
 
     def fetching(self, found: Found) -> bool:
         return found in self._fetching
@@ -405,7 +421,8 @@ class MainFrame(wx.Frame):
                                                                          found.origin)
         self._say_search(f"Getting {found.reference} from {where}…")
         self.search_worker.submit(self.session.finder.fetch_job(found, install),
-                                  lambda ok, res: self._fetched(found, import_it, ok, res))
+                                  lambda ok, res: self._fetched(found, import_it, ok, res),
+                                  label=f"Getting {found.reference}…")
 
     def _fetched(self, found: Found, import_it: bool, ok: bool, res) -> None:
         self._fetching.discard(found)
@@ -414,7 +431,8 @@ class MainFrame(wx.Frame):
         elif self.configured:
             for row, job in self.session.add_archives([res]):
                 self.worker.submit(job, lambda ok, res, r=row:
-                                   self._found_analyzed(r, import_it, ok, res))
+                                   self._found_analyzed(r, import_it, ok, res),
+                                   label=f"Analysing {row.archive}…")
         self.refresh()
 
     def _found_analyzed(self, row: ArchiveRow, import_it: bool, ok: bool, res) -> None:
@@ -432,7 +450,8 @@ class MainFrame(wx.Frame):
         self.refresh()
 
     def open_page(self, address: str) -> None:
-        self.search_worker.submit(lambda: open_page(address), self._opened)
+        self.search_worker.submit(lambda: open_page(address), self._opened,
+                                  label="Opening the page…")
 
     def _opened(self, ok: bool, res) -> None:
         if not ok or not res:
@@ -496,7 +515,8 @@ class MainFrame(wx.Frame):
 
     def _update_fixes(self, jobs) -> None:
         for staged, job in jobs:
-            self.fix_worker.submit(job, lambda ok, res, s=staged: self._standardized(s, ok, res))
+            self.fix_worker.submit(job, lambda ok, res, s=staged: self._standardized(s, ok, res),
+                                   label=f"Standardizing {staged.reference or staged.archive}…")
         self.standardize_page.refresh()
 
     def _standardized(self, staged: review.StagedImport, ok: bool, res) -> None:
@@ -541,7 +561,7 @@ class MainFrame(wx.Frame):
             except RuntimeError:  # the panel was rebuilt in the meantime
                 pass
 
-        self.preview_worker.submit(wanted, done)
+        self.preview_worker.submit(wanted, done, label="Drawing…")
 
     # ================================================================ step 4: review
     def request_preview(self, group: review.Group, part: review.Part, view) -> None:
@@ -570,7 +590,8 @@ class MainFrame(wx.Frame):
             return
         self.ensure_registered(self.session.active_library())
         self.review_page.say(f"Writing the changes to {name}…")
-        self.worker.submit(self.session.apply_job(), self._applied)
+        self.worker.submit(self.session.apply_job(), self._applied,
+                           label=f"Writing the changes to {name}…")
         self.review_page.update_buttons()
 
     def _applied(self, ok: bool, res) -> None:
