@@ -29,6 +29,7 @@ from kimport.app.preview import Previewer
 from kimport.app.session import Session
 from kimport.importing import catalog, review
 from kimport.importing.catalog import ERROR_MARK, ArchiveRow
+from kimport.importing.restore import Saved
 from kimport.importing.watcher import DownloadWatcher
 from kimport.kicad import geometry as geo
 from kimport.kicad.env import KicadProcess, kicad_pid
@@ -222,6 +223,8 @@ class MainFrame(wx.Frame):
                 return
         if self.page == STANDARDIZE:
             self.standardize_page.close_settings()
+        elif self.page == REVIEW:
+            self.review_page.close_backups()
         self.page = index
         self.book.ChangeSelection(index)
         self.steps.select(index)
@@ -243,6 +246,7 @@ class MainFrame(wx.Frame):
 
     def on_switch_library(self, _):
         self.session.switch_library(self.lib_choice.GetStringSelection())
+        self.review_page.close_backups()
         self.review_page.clear_selection()
         self.refresh()
 
@@ -531,6 +535,39 @@ class MainFrame(wx.Frame):
         self.review_page.clear_selection()
         self.review_page.say(f"Pending changes of {name} discarded.")
         self.refresh()
+
+    def read_backups(self) -> None:
+        """List what the backups can bring back. After the current task: it may write some."""
+        name = self.session.active_name()
+        self.worker.submit(self.session.saved_job(),
+                           lambda ok, res: self._backups_read(name, ok, res))
+
+    def _backups_read(self, library: str, ok: bool, res) -> None:
+        if not ok:
+            self.review_page.say(f"{ERROR_MARK}Cannot read the backups of {library}: {res}")
+        self.review_page.restore_panel.received(library, res if ok else [])
+
+    def restore(self, saved: List[Saved]) -> None:
+        """Components of the backups become pending imports. Nothing is written."""
+        name = self.session.active_name()
+        self.review_page.close_backups()
+        self.review_page.say("Reading the backups…")
+        self.worker.submit(self.session.restore_job(saved),
+                           lambda ok, res: self._restored(name, ok, res))
+
+    def _restored(self, library: str, ok: bool, res) -> None:
+        if not ok:
+            self.review_page.say(f"{ERROR_MARK}Nothing restored: {res}")
+            return
+        staged = self.session.restored(library, res)
+        if not staged:
+            return
+        conflicts = sum(len(s.plan.unresolved()) for s in staged)
+        self.review_page.say("\n".join(
+            [f"{s.reference}: {s.archive}, waiting for \"Apply\"" for s in staged]
+            + ([f"⚠ {library} now holds another version of {conflicts} item(s): choose what to do "
+                f"for each one."] if conflicts else [])))
+        self.review_page.show_component(staged[0].key)
 
     def apply_changes(self) -> None:
         name = self.session.active_name()

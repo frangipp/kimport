@@ -347,6 +347,9 @@ def _staged_group(lib: Library, staged: StagedImport, content: LibraryContent) -
             mchange, mnote = RENAME, "a different file has this name: added as " + _free_file(
                 name, set(content.models))
         g.parts.append(Part("model", name, mchange, mnote))
+    for m in plan.models:
+        change = IDENTICAL if _same_file(m, lib.model_dir / m.name) else RENAME
+        g.parts.append(Part("model", m.name, change if m.name.lower() in models else ADD))
     return g
 
 

@@ -268,7 +268,8 @@ def line_colour(line: str) -> wx.Colour:
         return Dark.ERROR
     if s.startswith(("!", "⚠")) or line.startswith("  - "):
         return Dark.WARN
-    if line.startswith("  + ") or s.startswith("Settings saved") or " imported into " in s:
+    if line.startswith("  + ") or s.startswith("Settings saved") or " imported into " in s \
+            or " restored into " in s:
         return Dark.OK
     if line.startswith("  = ") or s.startswith(("Backup:", "In KiCad,")):
         return Dark.MUTED

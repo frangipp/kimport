@@ -40,11 +40,13 @@ class ImportPlan:
     source: SourceInfo
     symbols: List[SymbolItem] = field(default_factory=list)
     footprints: List[FootprintItem] = field(default_factory=list)
+    models: List[Path] = field(default_factory=list)   # 3D files that no footprint uses
     symbol_lib_version: str = ki.DEFAULT_SYMBOL_LIB_VERSION
     warnings: List[str] = field(default_factory=list)
     converted: bool = False
     sha256: Optional[str] = None
     from_library: Optional[str] = None    # copied from this library
+    from_backup: str = ""                 # brought back from a backup: key of restore.Saved
     standard: Any = None                  # standard.fixes.State, once standardized
     _tmp: Optional[tempfile.TemporaryDirectory] = None
 
@@ -97,7 +99,8 @@ class ImportResult:
     component: Component = field(default_factory=Component)  # items present after the import
 
     def summary(self) -> str:
-        lines = [f"{self.plan.reference} imported into {self.library}."]
+        done = "restored" if self.plan.from_backup else "imported"
+        lines = [f"{self.plan.reference} {done} into {self.library}."]
         lines += [f"  + {w}" for w in self.written]
         lines += [f"  = {s}" for s in self.skipped]
         if self.backup_dir:

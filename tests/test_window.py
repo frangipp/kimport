@@ -130,6 +130,73 @@ def test_first_start_to_applied_import(window, tmp_path):
     assert window.session.active_library().symbol_names() == []
 
 
+def test_restore_a_component_from_the_backups(window, tmp_path):
+    _configure(window, tmp_path, "One", "Two")
+    window.lib_choice.SetStringSelection("One")
+    window.on_switch_library(None)
+    lib = window.session.active_library()
+    component = import_archive(fx.generic(tmp_path), lib).component
+    page, panel = window.review_page, window.review_page.restore_panel
+    window.go(mw.REVIEW)
+    assert page.restore_btn.IsEnabled()                   # the first import made a backup
+    _click(page.restore_btn)
+    _wait(window)
+    assert panel.IsShown() and panel.rows == [] and "Nothing to restore" in panel.hint.GetLabel()
+    _click(panel.close_btn)
+    assert page.split.IsShown() and not panel.IsShown()
+
+    lib.remove(component)
+    window.reload()
+    page.search.SetValue("something else")
+    _click(page.restore_btn)
+    _wait(window)
+    assert [panel.list.GetItemText(0, i) for i in range(3)] == [
+        "MYPART", "symbol, footprint, 3D model", "missing"]
+    assert not panel.restore_btn.IsEnabled() and not page.split.IsShown()
+    window.refresh()                                      # a result of another task
+    assert not page.split.IsShown()
+    panel.list.Select(0)
+    _click(panel.restore_btn)
+    _wait(window)
+    assert lib.symbol_names() == [] and not panel.IsShown()
+    assert [g.key for g in page.selected_groups()] == [page.shown_key]
+    assert "waiting for" in page.log.GetValue()
+    window.go(mw.STANDARDIZE)                             # it comes back as it was
+    assert window.standardize_page.staged == []
+    window.go(mw.REVIEW)
+    _click(page.restore_btn)
+    _wait(window)
+    assert panel.rows == []                               # it waits already
+    window.lib_choice.SetStringSelection("Two")           # the panel is about "One"
+    window.on_switch_library(None)
+    assert not panel.IsShown() and not page.restore_btn.IsEnabled()
+    window.lib_choice.SetStringSelection("One")
+    window.on_switch_library(None)
+    _click(page.apply_btn)
+    _wait(window)
+    assert lib.symbol_names() == ["MYPART"]
+    assert "MYPART restored into One" in page.log.GetValue()
+
+
+def test_resolve_every_conflict_at_once(window, tmp_path):
+    """The 3D model of a footprint in conflict has no choice of its own: it stopped the others."""
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    for ref in ("AAA", "BBB"):
+        component = import_archive(fx.generic(tmp_path, ref), lib).component
+    lib.remove(component)
+    (lib.fp_dir / "SOT-23-3.kicad_mod").write_text(fx.fp("SOT-23-3", descr="other"))
+    window.reload()
+    window.go(mw.REVIEW)
+    page = window.review_page
+    window.restore(window.session.saved_job()())
+    _wait(window)
+    assert "another version of 1 item(s)" in page.log.GetValue()
+    assert page.resolve_btn.IsEnabled() and not page.apply_btn.IsEnabled()
+    page.resolve_all("replace")
+    assert page.apply_btn.IsEnabled() and not page.resolve_btn.IsEnabled()
+
+
 def test_saving_keeps_the_library_chosen_in_the_band(window, tmp_path):
     page = window.libraries_page
     page.project.SetPath(str(tmp_path / "project"))

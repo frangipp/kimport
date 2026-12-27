@@ -66,11 +66,33 @@ has nothing to do for now.
      It is greyed out while a conflict has no choice. **Discard changes** drops them
      without writing anything. Changes waiting for another library are named at the
      top: choose that library in the band to review them.
+   - **Restore…** brings back a component that was removed or replaced, see
+     [Restore a component](#restore-a-component).
 
 Closing the window while a task is running, or with changes not applied, asks first. When
 KiCad closes, kimport closes too, without asking: on Windows its window goes away with the last
 one of KiCad. The task in progress always finishes before the program ends, even with the window
 gone, so no library is left half-written; the tasks still waiting are cancelled.
+
+## Restore a component
+
+Before each change, kimport copies the files it is about to change into the `backups/` folder of
+the library. **Restore…**, in the Review step, lists the components that a change of the active
+library took away or replaced, latest first, with the date and the change.
+
+Select one or more rows and click **Restore selected** (or double-click a row). They become
+pending changes, and nothing is written before **Apply**:
+
+- Only the selected components change. What was added to the library since then stays.
+- If the library now holds another version of an item, it is a conflict: replace it, keep both,
+  or keep the existing one. A change made after the backup, in KiCad for example, is never lost
+  without your choice.
+- The component comes back as it was: it does not go through the Standardize step.
+- A restoration makes a backup too, so it can be undone the same way.
+
+A component that an import only added is not in this list: use **Remove selected**. The
+backups made before the library was renamed or its layout changed are not listed either: their
+files are still in `.kimport/backups/`, to be copied by hand.
 
 ## Search by part number
 
@@ -233,7 +255,8 @@ name:
 
 Deleting a library together with its files moves them to `.kimport/trash/`. kimport never
 empties `trash/` nor `backups/`, which gets a copy of the changed files at every "Apply": do
-it by hand when you no longer need them.
+it by hand when you no longer need them. A component whose backup was deleted cannot be
+[restored](#restore-a-component).
 
 The settings are stored in `%APPDATA%\kimport\config.json`, with a copy of the previous
 version in `config.json.bak`. If the file is damaged, it is set aside as

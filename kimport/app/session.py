@@ -7,6 +7,8 @@ receives its result (``ok``, then the result or the exception), in the UI thread
     add_archives -> jobs -> analyzed        an archive becomes a row of the Import step
     prepare      -> jobs -> prepared        a row becomes a pending import, standardized
     set_value, set_fix -> jobs -> standardized    the fixes of a pending import change
+    saved_job    -> job                     what the backups can bring back
+    restore_job  -> job  -> restored        a saved component becomes a pending import
     apply_job    -> job  -> applied         the pending changes are written
 """
 
@@ -17,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from kimport.app.config import Config
 from kimport.app.finder import Finder
-from kimport.importing import catalog, review
+from kimport.importing import catalog, restore, review
 from kimport.importing.catalog import ERROR_MARK, ArchiveRow, Entry
 from kimport.importing.importer import Importer
 from kimport.importing.plan import ImportPlan
@@ -43,6 +45,7 @@ class Session:
         # Called with each plan that leaves the change set (its drawings can be dropped).
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
         self._content: Dict[str, review.LibraryContent] = {}
+        self._backups: Dict[str, bool] = {}        # libraries that have backups
         self._stale: Set[int] = set()    # pending imports whose conflicts must be checked
         self._updating: Dict[int, int] = {}    # pending import -> updates not received yet
 
@@ -84,6 +87,7 @@ class Session:
         """Read the histories and the libraries again. What is known of the archives of
         this session (analysis, task in progress, pending import) is kept."""
         self._content.clear()
+        self._backups.clear()
         self.history_error = ""
         try:
             self.entries = catalog.history_entries(self.libraries)
@@ -254,6 +258,10 @@ class Session:
         """Imports waiting for the active library."""
         return self.changes.imports_for(self.active_name()) if self.cfg.configured else []
 
+    def to_standardize(self) -> List[review.StagedImport]:
+        """The same, without what comes back from a backup: that stays as it was."""
+        return [s for s in self.staged() if not s.plan.from_backup]
+
     def standard_name(self) -> str:
         """Configuration that the active library follows."""
         return self.cfg.standard_of(self.cfg.profile()) if self.cfg.configured else KIMPORT
@@ -314,7 +322,8 @@ class Session:
 
     def _standard_changed(self, libraries: List[str]) -> Updates:
         self.cfg.save()
-        return [self._standardize(s) for s in self.changes.imports if s.library in libraries]
+        return [self._standardize(s) for s in self.changes.imports
+                if s.library in libraries and not s.plan.from_backup]
 
     def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool
                 ) -> Updates:
@@ -382,6 +391,40 @@ class Session:
             if library in r.staged:
                 r.staged.remove(library)
 
+    # ================================================================ backups
+    def has_backups(self) -> bool:
+        """The active library has backups (looked at once, until ``reload``)."""
+        lib = self.active_library()
+        if lib is None:
+            return False
+        if lib.name not in self._backups:
+            self._backups[lib.name] = restore.has_backups(lib)
+        return self._backups[lib.name]
+
+    def saved_job(self) -> Job:
+        """Job listing what the backups of the active library can bring back."""
+        lib = self.active_library()
+        return lambda: restore.saved_components(lib)
+
+    def is_restoring(self, saved: restore.Saved) -> bool:
+        """It waits in the review already."""
+        return any(s.plan.from_backup == saved.key for s in self.staged())
+
+    def restore_job(self, saved: List[restore.Saved]) -> Job:
+        """Job preparing the return of these components into the active library."""
+        imp = self.importer()
+        return lambda: [restore.plan_for(s, imp) for s in saved]
+
+    def restored(self, library: str, plans: List[ImportPlan]) -> List[review.StagedImport]:
+        """Returns the new pending imports. They skip the Standardize step."""
+        if library not in self.cfg.names():        # deleted meanwhile
+            return []
+        out = [review.StagedImport(library, p, p.archive.name) for p in plans]
+        for staged in out:
+            self.changes.stage(staged)
+        return out
+
+    # ================================================================ applying
     def apply_job(self) -> Job:
         """Job writing the pending changes of the active library."""
         name = self.active_name()

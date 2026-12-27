@@ -65,6 +65,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `importer.py` | `Importer`: compares a plan with the library, then writes it | Write while analysing; apply a plan with an open conflict |
 | `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
+| `restore.py` | What the backups can bring back; its plan | Write to a library, or change a backup |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
 
 `search/`, from a part number to an archive:
@@ -121,6 +122,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
 | `search_panel.py` | Results of the search by part number, shown in the Import page |
 | `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
+| `restore_panel.py` | Content of the backups, shown in the Review page |
 
 `window/controls/`:
 
@@ -199,6 +201,12 @@ the Review step shows the library as it will be, and the user chooses what to do
 each conflict. Step 7 applies everything at once: removals first, then imports, each
 item in conflict following its own choice. Copying a component between libraries builds
 the same kind of plan from an existing library.
+
+Restoring a component (`restore.py`) builds such a plan from the backups. Each backup folder is
+compared with the next one, then with the library: what a change took away or replaced is
+listed under that change. The plan skips step 6, because the component must come back as it was,
+and an item that the library holds in another version is a conflict like any other. So nothing
+newer is lost without a choice of the user, and the restoration has its own backup.
 
 ## Design choices
 

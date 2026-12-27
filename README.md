@@ -47,7 +47,7 @@ registers the library in KiCad.
   change, a small drawing of the selected part, and a filter. Nothing is written
   before "Apply".
 - **Conflict handling, item by item**: replace, keep both, or keep the existing one.
-  Files are backed up before they are changed.
+  Files are backed up before they are changed, and a component can be restored from there.
 - **Archive history**: one row per archive, with every library that holds it.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
@@ -135,8 +135,9 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
 - **You see everything before it happens.** In the window, nothing is written to a library
   before you click **Apply**, and every change is listed first.
 - **There is a way back.** Each library file is copied to the `.kimport/backups` folder of the
-  library before it is changed or removed: to undo, copy it back. If a write fails (disk full,
-  for example), the file keeps its previous content.
+  library before it is changed or removed. **Restore…**, in the Review step, brings a component
+  back from there, and asks before it replaces a newer version. If a write fails (disk full, for
+  example), the file keeps its previous content.
 - **Pads and pins are protected.** After every fix, kimport compares the pads and the pins
   with the original. A fix that moved a pad, or changed the pad a pin goes to, is dropped.
 - **It stays in its place.** kimport writes in the folders of your libraries, in the library

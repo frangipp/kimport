@@ -170,7 +170,7 @@ class StandardizePage(wx.Panel):
     def refresh(self) -> None:
         """Redraw everything from the session. Keeps the component shown if it is still
         there, or shows the first one."""
-        self.staged = self.session.staged()
+        self.staged = self.session.to_standardize()
         before = self.shown
         if self.selected() is None:
             self.shown = self.staged[0].id if self.staged else None

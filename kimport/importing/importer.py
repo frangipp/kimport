@@ -165,6 +165,10 @@ class Importer:
             existing_fps.add(name)
             comp.footprints.append(name)
             res.written.append(f"footprint {lib.name}:{name}")
+        for m in plan.models:
+            name = lib.add_model(m, m.name, overwrite=False).name
+            comp.models.append(name)
+            res.written.append(f"3D model {name}")
         return fp_rename
 
     def _write_symbols(self, plan: ImportPlan, res: ImportResult,
@@ -208,7 +212,8 @@ class Importer:
     def _log(self, plan: ImportPlan, res: ImportResult) -> None:
         """Add the import to the history of the library."""
         self.lib.log({
-            "action": "copy" if plan.from_library else "import",
+            "action": ("restore" if plan.from_backup else "copy" if plan.from_library
+                       else "import"),
             "archive": plan.archive.name,
             "archive_path": str(plan.archive) if plan.sha256 else None,
             "sha256": plan.sha256,
