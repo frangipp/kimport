@@ -22,6 +22,7 @@ from kimport.search.found import LIBRARY, Found
 from kimport.search.sites import SITES, is_web
 from window.controls import drawings
 from window.controls.button_list import ButtonList
+from window.controls.sorting import ColumnSort
 from window.controls.theme import set_enabled
 
 if TYPE_CHECKING:
@@ -43,6 +44,8 @@ class SearchPanel(wx.Panel):
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, lambda e: self.update_buttons())
         self.list.Bind(wx.EVT_LIST_ITEM_DESELECTED, lambda e: self.update_buttons())
         self.list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda e: self.on_import(None))
+        # Best match first, until a title is clicked.
+        self.sorter = ColumnSort(self.list, self.refresh, first=2)
         v.Add(self.list, 1, wx.EXPAND)
 
         row = wx.BoxSizer(wx.HORIZONTAL)
@@ -84,19 +87,22 @@ class SearchPanel(wx.Panel):
     def refresh(self) -> None:
         """Redraw the results; keeps the selection."""
         keep = self.selected()
-        self.results = list(self.session.finder.results)
+        self.results = self.sorter.sort(self.session.finder.results, self._texts)
         self.list.Freeze()
         try:
             self.list.DeleteAllItems()
             for i, f in enumerate(self.results):
-                self.list.add_row(self._icons(f), (f.reference, f.origin, f.manufacturer,
-                                                   f.package, f.contents, f.description))
+                self.list.add_row(self._icons(f), self._texts(f))
                 if f == keep:
                     self.list.Select(i)
         finally:
             self.list.Thaw()
         self.online.SetValue(self.session.cfg.online_search)
         self.update_buttons()
+
+    @staticmethod
+    def _texts(f: Found):
+        return (f.reference, f.origin, f.manufacturer, f.package, f.contents, f.description)
 
     def selected(self) -> Optional[Found]:
         i = self.list.GetFirstSelected()

@@ -72,3 +72,82 @@ def test_dropdown_behaves_like_choice():
     dd.Delete(0)
     assert dd.GetStrings() == ["B", "Z"] and dd.GetStringSelection() == "Z"
     frame.Destroy()
+
+
+def test_worker_tells_what_it_is_doing():
+    app = wx.App(False) if not wx.GetApp() else wx.GetApp()  # noqa: F841
+    w, hold, started = Worker(), threading.Event(), threading.Event()
+    w.submit(lambda: (started.set(), hold.wait()), lambda ok, r: None, label="Analysing a.zip…")
+    assert started.wait(5)
+    w.submit(lambda: None, lambda ok, r: None)                # no label: not shown
+    w.submit(lambda: None, lambda ok, r: None, label="Writing…")
+    assert w.activity() == ["Analysing a.zip…", "Writing…"]
+    assert w.cancel_pending() == 2 and w.activity() == ["Analysing a.zip…"]
+    hold.set()
+    end = time.time() + 5
+    while w.busy and time.time() < end:
+        wx.GetApp().ProcessPendingEvents()
+        time.sleep(0.01)
+    assert w.activity() == []
+    w.shutdown()
+
+
+def test_sort_by_column():
+    from window.controls.sorting import sort_key, sort_rows
+    assert sorted(["R10", "r2", "R1"], key=sort_key) == ["R1", "r2", "R10"]
+    assert sort_key("1.5 mm") < sort_key("10 mm")
+    rows = [("B", "2"), ("a", ""), ("C10", "1"), ("C9", "3")]
+    assert sort_rows(rows, lambda r: r, 0, False) == [("a", ""), ("B", "2"), ("C9", "3"),
+                                                      ("C10", "1")]
+    assert sort_rows(rows, lambda r: r, 0, True)[0] == ("C10", "1")
+    # An empty cell goes last, whatever the order.
+    assert sort_rows(rows, lambda r: r, 1, False)[-1] == ("a", "")
+    assert sort_rows(rows, lambda r: r, 1, True)[-1] == ("a", "")
+
+
+def test_a_click_on_a_title_sorts_then_reverses():
+    from window.controls.sorting import ColumnSort
+    app = wx.App(False) if not wx.GetApp() else wx.GetApp()  # noqa: F841
+    frame = wx.Frame(None)
+    lst = wx.ListCtrl(frame, style=wx.LC_REPORT)
+    for i, title in enumerate(("", "Name", "Size")):          # one column of buttons first
+        lst.InsertColumn(i, title)
+    redrawn = []
+    sorter = ColumnSort(lst, lambda: redrawn.append(1), first=1)
+    items = [("b", "10"), ("a", "9")]
+    assert sorter.sort(items, lambda r: r) == items           # the order of the page
+
+    def click(col):
+        evt = wx.ListEvent(wx.wxEVT_LIST_COL_CLICK, lst.GetId())
+        evt.SetColumn(col)
+        lst.GetEventHandler().ProcessEvent(evt)
+
+    click(0)                                                  # the buttons: nothing
+    assert not redrawn
+    click(2)
+    assert sorter.sort(items, lambda r: r) == [("a", "9"), ("b", "10")] and redrawn
+    click(2)
+    assert sorter.sort(items, lambda r: r) == [("b", "10"), ("a", "9")]
+    click(1)                                                  # another column: smallest first
+    assert sorter.sort(items, lambda r: r) == [("a", "9"), ("b", "10")]
+    frame.Destroy()
+
+
+def test_activity_indicator_turns_while_there_is_work():
+    from window.controls.activity import ActivityIndicator, describe
+    app = wx.App(False) if not wx.GetApp() else wx.GetApp()  # noqa: F841
+    frame = wx.Frame(None)
+    tasks = []
+    sign = ActivityIndicator(frame)
+    size = sign.GetMinSize()
+    sign.watch(lambda: list(tasks))
+    assert not sign.spinner.running and sign.text.GetLabel() == ""
+    tasks += ["Searching EasyEDA…", "Drawing…"]
+    sign.update()
+    assert sign.spinner.running and sign.text.GetLabel() == "Searching EasyEDA…  (+1)"
+    assert "Drawing…" in sign.GetToolTipText()
+    tasks.clear()
+    sign.update()
+    assert not sign.spinner.running and sign.GetMinSize() == size   # nothing moves
+    assert describe(["One"]) == "One"
+    frame.Destroy()

@@ -112,7 +112,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role |
 | --- | --- |
 | `main_window.py` | `MainFrame`: step band, active library; runs the jobs of the session, asks the questions, tells the pages to redraw |
-| `worker.py` | Background threads |
+| `worker.py` | Background threads. A task may have a label (`submit(..., label="Searching EasyEDA…")`): `activity()` lists those still running, for the animated sign |
 
 `window/pages/`:
 
@@ -131,6 +131,13 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
 | `button_list.py` | List with small buttons at the start of each row |
 | `dialogs.py` | Questions asked in several places |
+| `activity.py` | `Spinner` (turning ring, `start`/`stop`) and `ActivityIndicator` (spinner and text that follow a function giving the labels of the tasks). The window shows one in the band, fed by `MainFrame.tasks` |
+| `sorting.py` | `ColumnSort`: a click on the title of a column sorts a `wx.ListCtrl`, a second click reverses. The page sorts its own objects with `sorter.sort(items, texts)` before filling the list |
+
+A new list sorts by its columns with two lines: `self.sorter = ColumnSort(self.list,
+self.refresh)` after its columns, and `items = self.sorter.sort(items, texts)` before filling
+it (`first=` skips columns of buttons). A new background task gets a `label`, so the sign in
+the band shows it.
 
 A page receives the session and the window. It reads the session, calls the window to
 act, and is redrawn by it. Pages do not know each other.

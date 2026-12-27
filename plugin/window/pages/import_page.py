@@ -20,6 +20,7 @@ import wx
 from kimport.app.session import Session
 from kimport.importing.catalog import ArchiveRow
 from window.controls.drawings import DropZone, PathDrop
+from window.controls.sorting import ColumnSort
 from window.controls.theme import Dark, set_enabled
 from window.controls.widgets import LogView
 from window.pages.search_panel import SearchPanel
@@ -67,6 +68,7 @@ class ImportPage(wx.Panel):
         self.list.Bind(wx.EVT_LIST_ITEM_DESELECTED, self.on_selection)
         self.list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda e: self.on_import(None))
         self.list.Bind(wx.EVT_CONTEXT_MENU, self.on_context_menu)
+        self.sorter = ColumnSort(self.list, lambda: self.refresh())
         self.list.Bind(wx.EVT_KEY_DOWN, self.on_list_key)
         v.Add(self.list, 2, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
 
@@ -127,7 +129,7 @@ class ImportPage(wx.Panel):
         if self.results.IsShown():
             self.results.refresh()
         keep = {id(r) for r in (select if select is not None else self.selected())}
-        self.rows = list(self.session.rows)
+        self.rows = self.sorter.sort(self.session.rows, lambda r: r.row())
         self.list.Freeze()
         try:
             self.list.DeleteAllItems()

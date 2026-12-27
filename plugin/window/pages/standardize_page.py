@@ -20,6 +20,7 @@ from kimport.importing.review import StagedImport
 from kimport.standard import engine as standardize
 from kimport.standard.rules import BY_ID
 from window.controls.drawings import SvgView
+from window.controls.sorting import ColumnSort
 from window.controls.theme import Dark, dress
 from window.controls.widgets import LogView, ScrolledPage
 from window.pages.standard_panel import StandardPanel
@@ -92,6 +93,7 @@ class StandardizePage(wx.Panel):
         self.list.InsertColumn(1, "Fixes", width=self.FromDIP(110))
         self.list.SetMinSize(self.FromDIP(wx.Size(280, 110)))
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_select)
+        self.sorter = ColumnSort(self.list, lambda: self.refresh())
         left.Add(self.list, 1, wx.EXPAND | wx.BOTTOM, 10)
         self.standard = wx.StaticText(main, label="", style=wx.ST_ELLIPSIZE_END)
         left.Add(self.standard, 0, wx.EXPAND | wx.BOTTOM, 6)
@@ -170,7 +172,7 @@ class StandardizePage(wx.Panel):
     def refresh(self) -> None:
         """Redraw everything from the session. Keeps the component shown if it is still
         there, or shows the first one."""
-        self.staged = self.session.staged()
+        self.staged = self.sorter.sort(self.session.staged(), self._texts)
         before = self.shown
         if self.selected() is None:
             self.shown = self.staged[0].id if self.staged else None
@@ -182,17 +184,23 @@ class StandardizePage(wx.Panel):
         self._fill_list()
         self._show(changed=self.shown != before)
 
+    @staticmethod
+    def _texts(s: StagedImport):
+        """The two columns of a pending import."""
+        fixes = s.plan.standard.fixes
+        done = sum(f.applied for f in fixes)
+        doubts = sum(not f.applied and not f.sure for f in fixes)
+        return (s.reference or s.archive,
+                f"{done} applied" + (f", {doubts} ?" if doubts else "") if fixes else "nothing to fix")
+
     def _fill_list(self) -> None:
         self.list.Freeze()
         try:
             self.list.DeleteAllItems()
             for i, s in enumerate(self.staged):
-                fixes = s.plan.standard.fixes
-                done = sum(f.applied for f in fixes)
-                doubts = sum(not f.applied and not f.sure for f in fixes)
-                self.list.InsertItem(i, s.reference or s.archive)
-                self.list.SetItem(i, 1, f"{done} applied" + (f", {doubts} ?" if doubts else "")
-                                  if fixes else "nothing to fix")
+                name, fixes = self._texts(s)
+                self.list.InsertItem(i, name)
+                self.list.SetItem(i, 1, fixes)
                 if s.id == self.shown:
                     self.list.Select(i)
             for row in self.session.preparing():           # shown here as soon as it is ready
