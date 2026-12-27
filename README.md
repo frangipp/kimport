@@ -29,9 +29,11 @@ registers the library in KiCad.
 
 - **Archive import**: finds the symbols, footprints and 3D models in the archive
   and detects the provider. Unknown sources are imported too.
-- **Search by part number**: in your libraries, those of KiCad, your own folders of libraries
-  and EasyEDA / LCSC, with an import in one click. You choose the sources. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the
-  right page and picks up the archive you download.
+- **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an import
+  in one click. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the right page
+  and picks up the archive you download.
+- **You choose [where to search](doc/usage.md#sources-of-the-search)**: switch a source off, see
+  where the KiCad libraries are, or add your other libraries by writing their path.
 - **Automatic linking**: symbol → footprint → 3D model, with 3D paths relative to
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project

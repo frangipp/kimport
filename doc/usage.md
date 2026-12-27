@@ -80,7 +80,7 @@ matter. The results take the place of the archives:
 | Found in | Import |
 | --- | --- |
 | Your libraries | Copied into the active library, if it is in another one |
-| Your folders of libraries | One click. The symbol, its footprint and its 3D model, wherever they are in the folder |
+| Your [other libraries](#sources-of-the-search) | One click. The symbol, its footprint and its 3D model, wherever they are in the folder |
 | The libraries of KiCad | One click. The symbol, its footprint if KiCad gives one, and the 3D model if it is installed |
 | EasyEDA / LCSC | One click. The first time, kimport asks to download `easyeda2kicad`, the program that converts these parts |
 | SnapMagic, Ultra Librarian, SamacSys, Mouser | A button opens the search of the site in the browser, because an account is needed. Download the KiCad files there: kimport watches the Downloads folder and adds the archive to the list |
@@ -115,6 +115,8 @@ source on or off, and each path can be copied; **Show** opens it in the file exp
 remembers your choice. The search is done again when you close the page (**Close**, Escape, or a
 click beside it).
 
+![Where to search](images/kimport_sources.png)
+
 - **Your libraries**, the ones of the Libraries step, are always searched.
 - **KiCad libraries** shows where the symbols, footprints and 3D models of KiCad are.
 - **EasyEDA / LCSC** is the only one online.
@@ -137,8 +139,8 @@ older `.lib` format are not searched.
 ### Conditions of EasyEDA
 
 - **What is sent.** A search sends the part number to easyeda.com, and an import asks it for the
-  files of that part. Switch **EasyEDA / LCSC** off with the **Sources…** button to search only on your
-  computer.
+  files of that part. Switch **EasyEDA / LCSC** off with the **Sources…** button to search only
+  on your computer.
 - **The converter.** `easyeda2kicad` is a separate program, under the AGPL-3.0 licence. kimport
   downloads it once from PyPI, when you agree, and checks that it is the expected file.
 - **The right to use the models.** EasyEDA asks to be named as the source of its library; kimport

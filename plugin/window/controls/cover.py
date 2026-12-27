@@ -37,8 +37,11 @@ class Cover(wx.Panel):
             return
         bitmap = wx.Bitmap(size.width, size.height)
         dc = wx.MemoryDC(bitmap)
-        origin = page.ClientToScreen((0, 0))
-        dc.Blit(0, 0, size.width, size.height, wx.ScreenDC(), origin.x, origin.y)
+        if wx.Platform == "__WXGTK__":       # there, wx.ScreenDC always gives its first picture
+            dc.Blit(0, 0, size.width, size.height, wx.ClientDC(page), 0, 0)
+        else:                                # here, wx.ClientDC leaves out the controls
+            origin = page.ClientToScreen((0, 0))
+            dc.Blit(0, 0, size.width, size.height, wx.ScreenDC(), origin.x, origin.y)
         dc.SelectObject(wx.NullBitmap)
         self.picture = wx.Bitmap(bitmap.ConvertToImage().AdjustChannels(0.45, 0.45, 0.45))
 
