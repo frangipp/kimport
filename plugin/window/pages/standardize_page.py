@@ -3,10 +3,11 @@
 On the left, the pending imports of the active library. On the right, the selected component
 before and after, then what deserves a look: the fixes to check, the warnings and the main
 changes. The other fixes are listed on request. Untick a fix to leave that point as it came.
+The names are typed over the drawings.
 "Settings…" shows the configuration of the library in a panel over the page
 (``standard_panel``). Nothing is written before "Apply" in the Review step.
 
-The page reads the session and calls the window (set_fix, draw_item, draw_model).
+The page reads the session and calls the window (set_fix, rename_item, draw_item, draw_model).
 """
 
 from __future__ import annotations
@@ -20,8 +21,8 @@ from kimport.importing.review import StagedImport
 from kimport.standard import engine as standardize
 from kimport.standard.rules import BY_ID
 from window.controls.drawings import SvgView
-from window.controls.theme import Dark, dress
-from window.controls.widgets import LogView, ScrolledPage
+from window.controls.theme import Dark, dress, set_enabled
+from window.controls.widgets import DropDown, LogView, ScrolledPage
 from window.pages.standard_panel import StandardPanel
 
 if TYPE_CHECKING:
@@ -74,6 +75,7 @@ class StandardizePage(wx.Panel):
         self.staged: List[StagedImport] = []
         self.shown: Optional[int] = None           # id of the component on the right
         self.drawn: object = None                  # its state when it was last drawn
+        self.picked = {"symbol": 0, "footprint": 0}    # which one is shown, if several
         self.all_fixes = False                     # the list shows the minor fixes too
         self.main = main = wx.Panel(self)
         self.cover = Cover(self, self.close_settings)
@@ -107,11 +109,12 @@ class StandardizePage(wx.Panel):
         self.title.SetFont(self.title.GetFont().Bold().Larger())
         right.Add(self.title, 0, wx.BOTTOM, 6)
         grid = wx.FlexGridSizer(cols=3, vgap=6, hgap=8)
-        self.views = {}
-        for i in range(3):
+        self.views, self.names, self.pickers = {}, {}, {}
+        for i, (kind, name, _) in enumerate(KINDS):
             grid.AddGrowableCol(i, 1)
+            grid.Add(self._name_field(kind, KIND_TITLE[kind]), 1, wx.EXPAND)
         for i, (original, label) in enumerate(((True, "before"), (False, "after"))):
-            grid.AddGrowableRow(i, 1)
+            grid.AddGrowableRow(i + 1, 1)
             for kind, name, card in KINDS:
                 view = SvgView(main, f"{name}, {label}", size=(150, 110), card=card)
                 self.views[kind, original] = view
@@ -139,6 +142,26 @@ class StandardizePage(wx.Panel):
         outer.Add(self.cover, 1, wx.EXPAND)
         self.SetSizer(outer)
         self.say("")
+
+    def _name_field(self, kind: str, title: str) -> wx.Sizer:
+        """The name of an item, that the user can change. A list before it, to choose the item
+        when the import has several."""
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.Add(wx.StaticText(self.main, label=title), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        if kind in self.picked:
+            picker = self.pickers[kind] = DropDown(self.main)
+            picker.SetToolTip(f"This import has several {kind}s: the one to show")
+            picker.Bind(wx.EVT_CHOICE, lambda e: self._pick(kind, picker.GetSelection()))
+            picker.Hide()
+            row.Add(picker, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        field = self.names[kind] = wx.TextCtrl(self.main, style=wx.TE_PROCESS_ENTER,
+                                               size=self.FromDIP(wx.Size(60, -1)))
+        field.SetToolTip("Name in the library. The links between the symbol, the footprint and "
+                         "the 3D model follow it.")
+        field.Bind(wx.EVT_TEXT_ENTER, lambda e: self._rename(kind))
+        field.Bind(wx.EVT_KILL_FOCUS, lambda e: (e.Skip(), self._rename(kind)))
+        row.Add(field, 1, wx.ALIGN_CENTER_VERTICAL)
+        return row
 
     def say(self, text: str) -> None:
         self.log.SetValue(text)
@@ -223,9 +246,55 @@ class StandardizePage(wx.Panel):
         if state is not None and state == self.drawn:
             return                             # another component has just arrived
         self.drawn = state
+        if changed:
+            self.picked = dict.fromkeys(self.picked, 0)
+        self._show_names(s, changed)
         self._draw(s, changed)
         self._list_fixes(s, changed)
         self.main.Layout()
+
+    # ----------------------------------------------------------- names
+    def _item(self, s: Optional[StagedImport], kind: str):
+        """What a column shows: a symbol, or a footprint."""
+        if s is None:
+            return None
+        key = "symbol" if kind == "symbol" else "footprint"
+        items = s.plan.symbols if key == "symbol" else s.plan.footprints
+        return items[min(self.picked[key], len(items) - 1)] if items else None
+
+    def _pick(self, kind: str, index: int) -> None:
+        self.picked[kind] = index
+        s = self.selected()
+        self._show_names(s, changed=True)
+        self._draw(s, changed=True)
+        self.main.Layout()
+
+    def _show_names(self, s: Optional[StagedImport], changed: bool) -> None:
+        for kind, field in self.names.items():
+            item = self._item(s, kind)
+            name = standardize.name_of(kind, item) if item is not None else ""
+            if field.GetValue() != name and (changed or not field.HasFocus()):
+                field.ChangeValue(name)
+            set_enabled(field, bool(name))
+        for kind, picker in self.pickers.items():
+            items = [] if s is None else s.plan.symbols if kind == "symbol" else s.plan.footprints
+            picker.Show(len(items) > 1)
+            if len(items) > 1:
+                picker.SetItems([f"{i} of {len(items)}: {x.name}" for i, x in enumerate(items, 1)])
+                picker.SetSelection(self.picked[kind])
+                label = f"{self.picked[kind] + 1}/{len(items)}{DropDown.ARROW}"
+                picker.SetLabel(label)         # the names are in the list only: they are long
+                picker.SetMinSize((picker.GetTextExtent(label).width + self.FromDIP(24), -1))
+
+    def _rename(self, kind: str) -> None:
+        s, field = self.selected(), self.names[kind]
+        item = self._item(s, kind)
+        if item is None or not field.IsEnabled():
+            return
+        error = self.window.rename_item(s, kind, item, field.GetValue())
+        if error:
+            self.say(f"Not renamed: {error}")
+            field.ChangeValue(standardize.name_of(kind, item))
 
     def _draw(self, s: Optional[StagedImport], changed: bool) -> None:
         for (kind, original), view in self.views.items():
@@ -235,13 +304,13 @@ class StandardizePage(wx.Panel):
                 continue                           # never changes for a component
             if s is None:
                 continue
-            items = s.plan.symbols if kind == "symbol" else s.plan.footprints
-            if not items:
+            item = self._item(s, kind)
+            if item is None:
                 view.set_svg(None, "none in the archive")
             elif kind == "model":
-                self.window.draw_model(s.plan, items[0], original, view)
+                self.window.draw_model(s.plan, item, original, view)
             else:
-                self.window.draw_item(s.plan, kind, items[0], original, view)
+                self.window.draw_item(s.plan, kind, item, original, view)
 
     def _list_fixes(self, s: Optional[StagedImport], changed: bool) -> None:
         """What to look at first, then the rest on request."""

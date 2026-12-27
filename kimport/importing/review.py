@@ -334,7 +334,7 @@ def _staged_group(lib: Library, staged: StagedImport, content: LibraryContent) -
         g.parts.append(Part("footprint", f.name, change, note, item=f))
         if f.model is None:
             continue
-        name = f.model.name
+        name = f.model_name
         if change in (KEEP, CONFLICT):  # nothing is written yet / at all
             mchange, mnote = (KEEP, "") if change == KEEP else (CONFLICT, "follows its footprint")
         elif name.lower() not in models:

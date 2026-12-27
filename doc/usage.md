@@ -42,7 +42,8 @@ has nothing to do for now.
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
    then tick them. What to check comes first, then the main changes; the others are listed
-   on request. **Settings…** shows the configuration that the library follows. Click a
+   on request. The names of the symbol, footprint and 3D model can be changed above the
+   drawings. **Settings…** shows the configuration that the library follows. Click a
    drawing to enlarge it. See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
    - Components are grouped: symbol, footprint, 3D model. A small hollow circle marks
@@ -151,6 +152,7 @@ once. Several libraries can follow the same configuration.
 | Rounded pads | Rectangular pads become rounded rectangles of the same size. Other shapes stay as they are | 12.5 % of the short side, 0.25 mm at most | 25 %, 0.25 mm at most |
 | Solder mask expansion | The opening is larger than the pad on each side. A pad with a negative value, or more than 0.2 mm, keeps its own. A warning tells when less than 0.1 mm of solder mask is left between two pads | 0.05 mm | value of the board |
 | Courtyard | Rectangle around the pads and the body. A mark drawn beside the part (pin 1 dot, `+` sign) does not count. Margin: normal, connector or crystal, BGA, very small part | 0.25, 0.5, 1, 0.15 mm | same |
+| Silkscreen | Draws the line around the case again, from the fabrication layer, away from the pads, and marks pin 1, see below | triangle of 0.4 mm, 0.2 mm from the pads | same |
 | Line widths | Silkscreen, fabrication layer, courtyard. Filled drawings and dots stay as they are | 0.12, 0.1, 0.05 mm | same |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer | 1 mm, 0.15 mm thick | same |
 | 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong | | |
@@ -165,6 +167,32 @@ stays `GND` and the number is visible. Grounds and supplies are ticked for you. 
 (`OUT_1` and `OUT_2`, for example) may be two different signals: check the datasheet, then
 tick them. Pins marked as not connected are never stacked. The place of the removed pins stays
 empty.
+
+**Silkscreen.** The case drawn on the fabrication layer gives the line. It stops near the pads. The
+other drawings of the silkscreen are removed, a `+` sign for example; the texts stay. In
+**Settings…**, choose how pin 1 is marked:
+
+| Pin 1 mark | What is drawn |
+| --- | --- |
+| Triangle | A filled triangle that points at the pad. The size is the length of a side |
+| Dot | A filled dot. The size is its diameter |
+| Uneven line | No mark: the line itself is longer, or open, on the side of pin 1 |
+| None | Only the line around the case |
+
+The mark stays inside the courtyard, so the part takes no more room on the board. When a triangle
+or a dot does not fit there, the uneven line is used instead. When that is not possible either (a
+very small part, most of the time), a triangle is drawn just outside the courtyard, and the fix
+says so.
+
+A diode is marked on its cathode, a polarised capacitor on its `+` side. Resistors and other parts
+without a direction have no mark. The fix is not ticked for you when kimport is not sure of the
+pad: the cathode is not pad 1, for example, or the archive had its mark near another pad. Without
+an outline of the case on the fabrication layer, the silkscreen stays as it came.
+
+**Names.** Type a new name above the drawings, then press Enter. The links follow: the symbol
+keeps its footprint, and the footprint its 3D model. With several symbols or footprints in one
+import, a small list chooses which one is shown. A name that another item of the same import has is
+refused. A name that the library has already is a conflict, to resolve in the Review step.
 
 **3D model position.** The fix is not ticked for you when kimport is not sure: less than 90 %
 of the pads are under a contact, or the part fits at several angles and nothing shows where

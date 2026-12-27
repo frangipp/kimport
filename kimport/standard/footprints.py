@@ -13,7 +13,8 @@ from kimport.kicad.geometry import Box, fmt
 from kimport.kicad.sexpr import Node, QStr, dumps, find, find_all, head
 from kimport.standard.drawing import (add_shape, footprint_text, line_style, new_format, set_width,
                                       write_text)
-from kimport.standard.fixes import Context, RuleFunction, noted, unsure
+from kimport.standard.fixes import Context, RuleFunction, noted, original_symbols, unsure
+from kimport.standard.silkscreen import silkscreen
 
 DOT = 0.5                   # footprints: smaller drawings are marks, left as they are
 MASK_USUAL = 0.2            # beyond this (or below 0), a pad has its own value for a reason
@@ -21,8 +22,8 @@ MASK_WEB = 0.1              # thinner solder mask between two pads may not hold
 
 
 def is_connector(plan: ImportPlan, name: str, fp: Node) -> bool:
-    prefixes = {(ki.get_property(s.node, "Reference") or "").rstrip("?*").upper()
-                for s in plan.symbols if s.footprint == name}
+    prefixes = {(ki.get_property(s, "Reference") or "").rstrip("?*").upper()
+                for s in original_symbols(plan, name)}
     words = " ".join([name] + [str(n[1]) for k in ("descr", "tags") for n in find_all(fp, k)
                                if len(n) > 1]).lower()
     return bool(prefixes & {"J", "P", "CN", "CON", "CONN"}) or "connector" in words
@@ -189,5 +190,5 @@ def _fp_text(fp: Node, ctx: Context) -> Optional[str]:
 
 
 FOOTPRINT_RULES: Dict[str, RuleFunction] = {
-    "round_pads": _round_pads, "mask": _mask, "courtyard": _courtyard, "lines": _lines,
-    "fp_text": _fp_text}
+    "round_pads": _round_pads, "mask": _mask, "courtyard": _courtyard,
+    "silkscreen": silkscreen, "lines": _lines, "fp_text": _fp_text}

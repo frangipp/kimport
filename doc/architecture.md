@@ -86,6 +86,8 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `fixes.py` | A fix, the state kept in the plan, the check of what never changes | Know one rule in particular |
 | `symbols.py`, `stacking.py`, `footprints.py` | The rules on symbols, on similar pins, on footprints | Change another item than the one received |
 | `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model, or a VRML one |
+| `silkscreen.py` | The rule on the silkscreen: the line around the case, the pin 1 mark | Guess pin 1: a doubt leaves the fix unticked |
+| `outline.py` | The outline of the case on the fabrication layer, distances to it | Know the silkscreen |
 | `pins.py`, `drawing.py` | Read the pins; write positions, texts and lines | |
 | `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
@@ -190,7 +192,8 @@ the symbols that are imported.
 5. **Compare** with the target library to find duplicates and conflicts.
 6. **Standardize** (always in the window, `--standardize` on the command line): each rule
    gives a fix or nothing. The items are rebuilt from their original state at every
-   change, so any fix can be undone; then step 5 is done again.
+   change, so any fix can be undone; then step 5 is done again. The names chosen by the user
+   are given last, and the links between the items follow them.
 7. **Write** the result using the chosen conflict policy, and add it to the history.
 
 Steps 1 to 6 produce an `ImportPlan` and leave the library untouched. In the window,

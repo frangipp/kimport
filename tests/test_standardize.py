@@ -1,6 +1,7 @@
 """The Standardize step: rules on symbols and footprints, 3D model placement."""
 
 import copy
+import math
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,11 @@ from kimport.kicad import geometry as geo
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import dumps, find, find_all, parse
 from kimport.standard import engine as st
+from kimport.standard import outline
 from kimport.standard.pins import pin_ends, pin_text, pins_of
 from kimport.standard.placement import Placement, check
-from kimport.standard.rules import BUILT_IN, KEEP_REFERENCES, KIMPORT, KLC, MERGE, RULES, clean
+from kimport.standard.rules import (BUILT_IN, DOT, KEEP_REFERENCES, KIMPORT, KLC, MERGE, NO_MARK,
+                                    RULES, TRIANGLE, UNEVEN, clean)
 from kimport.standard.step_model import StepError, apply, read_solids
 
 
@@ -151,6 +154,188 @@ def test_footprint_courtyard_lines_and_texts():
     assert "hide" not in value and geo.layer_of(value) == "F.Fab"
     assert geo.numbers(find(value, "at"))[1] > 1.25 > 0 > geo.numbers(
         find(texts["reference", "REF**"], "at"))[1]
+
+
+# --------------------------------------------------------------- silkscreen
+PAD = '(pad "{}" smd rect (at {} {}) (size {} {}) (layers "F.Cu" "F.Mask" "F.Paste"))'
+SOIC = [PAD.format(n, x, y, 1.95, 0.6) for n, x, y in (
+    (1, -2.475, -1.905), (2, -2.475, -0.635), (3, -2.475, 0.635), (4, -2.475, 1.905),
+    (5, 2.475, 1.905), (6, 2.475, 0.635), (7, 2.475, -0.635), (8, 2.475, -1.905))]
+
+
+def _drawn(pads, case=(1.95, 2.45), silk="", fab="", name="FP"):
+    """A footprint with a rectangular case. ``silk``: what the provider drew."""
+    line = '(stroke (width 0.1) (type solid))'
+    return parse(f'''(footprint "{name}" (version 20241229) (generator "x") (layer "F.Cu")
+      {f'(fp_rect (start -{case[0]} -{case[1]}) (end {case[0]} {case[1]}) {line} (fill no)'
+         ' (layer "F.Fab"))' if case else ""} {fab}
+      {silk.replace("LINE", line + ' (layer "F.SilkS")')} {" ".join(pads)})''')
+
+
+def _two(name="FP", silk="", y=1.0, pads=(1, 2)):
+    return _drawn([PAD.format(pads[0], -2, 0, 1, y), PAD.format(pads[1], 2, 0, 1, y)],
+                  (1.6, 1.3), silk, name=name)
+
+
+def _silk(plan, options=None):
+    """The fix of the silkscreen, the lines and the mark."""
+    fix = _fixes(plan, {**(options or {}), "round_pads": False}).get("silkscreen")
+    drawings = geo.shapes(plan.footprints[0].node, "F.SilkS")
+    marks = [n for n in drawings if str((find(n, "fill") or [0, "no"])[1]) == "yes"]
+    return fix, [n for n in drawings if n not in marks], marks
+
+
+def _away(node, pads):
+    """Smallest distance between a drawing and the pads."""
+    points = [p for a, b in outline.lines_of(node) for i in range(101)
+              for p in [(a[0] + (b[0] - a[0]) * i / 100, a[1] + (b[1] - a[1]) * i / 100)]]
+    return min(outline.to_box(p, pad.box) for p in points for pad in pads)
+
+
+def test_the_silkscreen_follows_the_case_and_shows_pin_1():
+    plan = _plan(footprints=[_drawn(SOIC, silk="(fp_line (start -9 -9) (end 9 9) LINE)")])
+    fix, lines, (mark,) = _silk(plan)
+    assert fix.applied and fix.sure and not fix.note
+    node = plan.footprints[0].node
+    pads = geo.pads(node)
+    assert geo.shapes_box(lines).farthest_side(geo.Box(-2.06, -2.56, 2.06, 2.56)) < 1e-6
+    assert all(_away(n, pads) > 0.2 for n in lines) and _away(mark, pads) >= 0.119
+    corners = geo.points_of(mark)
+    assert [round(math.dist(a, b), 2) for a, b in zip(corners, corners[1:] + corners[:1])] == [
+        0.4, 0.4, 0.4]
+    box, courtyard = geo.shapes_box([mark]), geo.shapes_box(geo.shapes(node, "F.CrtYd"))
+    assert geo.union(box, courtyard) == courtyard
+    assert box.y2 < pads[0].box.y1 and pads[0].box.x1 < box.center[0] < pads[0].box.x2
+    assert box.x2 < -1.95                          # beside the case, not under it
+    again = _plan(footprints=[node])
+    assert "silkscreen" not in _fixes(again)       # nothing left to do
+
+
+def test_the_mark_can_be_chosen():
+    made = {}
+    for kind in (TRIANGLE, DOT, UNEVEN, NO_MARK):
+        plan = _plan(footprints=[_drawn(SOIC)])
+        made[kind] = _silk(plan, {"silk_mark": kind, "silk_mark_size": 0.3})
+    assert str(made[TRIANGLE][2][0][0]) == "fp_poly" and str(made[DOT][2][0][0]) == "fp_circle"
+    assert geo.shapes_box(made[DOT][2]).width == pytest.approx(0.3)
+    fix, lines, marks = made[UNEVEN]
+    assert not marks and "a longer line shows pad 1" in fix.text
+    box = geo.shapes_box(lines)
+    assert box.x1 < -3 and box.x2 == pytest.approx(2.06)          # over pad 1 only
+    assert not made[NO_MARK][2] and geo.shapes_box(made[NO_MARK][1]).x1 == pytest.approx(-2.06)
+
+
+def test_without_room_in_the_courtyard_the_line_shows_pin_1():
+    """A case that covers its pads: a header, a BGA."""
+    pads = [PAD.format(n, x, y, 0.8, 0.8) for n, x, y in (
+        (1, -2, -2), (2, 2, -2), (3, 2, 2), (4, -2, 2))]
+    plan = _plan(footprints=[_drawn(pads, (3, 3))])
+    fix, lines, marks = _silk(plan)
+    assert fix.sure and "an open line shows pad 1" in fix.text and not marks
+    corners = {(x, y): min(outline.to_segment((x, y), s) for n in lines for s in outline.lines_of(n))
+               for x in (-3.11, 3.11) for y in (-3.11, 3.11)}
+    assert corners.pop((-3.11, -3.11)) > 0.6 and max(corners.values()) < 1e-6
+
+
+def test_a_round_case_is_drawn_with_arcs():
+    line = '(stroke (width 0.1) (type solid)) (fill no) (layer "F.Fab")'
+    fab = f"(fp_circle (center 0 0) (end 4 0) {line})"
+    pads = [PAD.format(n, x, 0, 1.2, 1.2) for n, x in ((1, -2), (2, 2), (3, 4))]
+    plan = _plan(footprints=[_drawn(pads, None, fab=fab)])
+    _, lines, _ = _silk(plan, {"silk_mark": NO_MARK})
+    (arc,) = lines
+    assert str(arc[0]) == "fp_arc" and _away(arc, geo.pads(plan.footprints[0].node)) > 0.2
+    assert geo.shapes_box([arc]).x1 == pytest.approx(-4.11)
+
+
+BAR = "(fp_line (start {0} -1.4) (end {0} 1.4) LINE)"
+
+
+@pytest.mark.parametrize("prefix, names, silk, pad, sure", [
+    ("D", ("K", "A"), "", 1, True),
+    ("D", ("A", "K"), "", 2, False),                # the cathode is not pad 1
+    ("D", ("K", "A"), BAR.format(3), 1, False),     # the archive says something else
+    ("D", ("1", "2"), BAR.format(-3), 1, True),
+    ("D", ("1", "2"), "", 1, False),                # nothing says it
+    ("C", ("+", "-"), "", 1, True),
+    ("C", ("-", "+"), "", 2, False),
+    ("C", ("1", "2"), "", None, True),              # a part without direction
+    ("R", ("1", "2"), BAR.format(-3), None, True),
+])
+def test_a_part_with_two_pads_is_marked_on_the_right_one(prefix, names, silk, pad, sure):
+    symbol = _symbol(replace=[('"Reference" "U"', f'"Reference" "{prefix}"')])
+    for name, (_, pin) in zip(names, pins_of(symbol)):
+        find(pin, "name")[1] = name
+    plan = _plan([symbol], [_two(silk=silk)])
+    fix, _, marks = _silk(plan)
+    assert fix.sure is sure and fix.applied is sure
+    if pad is None:
+        assert not marks and "shows" not in fix.text
+        return
+    assert f"shows pad {pad}" in fix.text
+    if not sure:
+        assert "datasheet" in fix.note and len(marks) == 0      # as it came, until it is ticked
+        plan.standard.choices[fix.key] = True
+        _, _, marks = _silk(plan)
+    assert (geo.shapes_box(marks).center[0] < 0) is (pad == 1)
+
+
+def test_a_mark_that_does_not_fit_goes_out_of_the_courtyard():
+    plan = _plan([], [_drawn([PAD.format(n, x, y, 1.4, 1.2) for n, x, y in (
+        (1, -1, -0.8), (2, 1, -0.8), (3, 1, 0.8), (4, -1, 0.8))], (1.5, 1.2))])
+    fix, _, (mark,) = _silk(plan)
+    assert fix.applied and "outside" in fix.note
+    assert _away(mark, geo.pads(plan.footprints[0].node)) < 0.5
+
+
+def test_without_a_case_the_silkscreen_stays():
+    for fab in ("", '(fp_circle (center 0 0) (end 0.2 0) (stroke (width 0.1) (type solid)) '
+                    '(fill no) (layer "F.Fab"))'):
+        plan = _plan(footprints=[_drawn(SOIC, None, "(fp_line (start -2 -3) (end 2 -3) LINE)", fab)])
+        fix, lines, _ = _silk(plan)
+        assert fix is None and geo.points_of(lines[0]) == [(-2, -3), (2, -3)]
+
+
+def test_an_arc_is_as_large_as_it_looks():
+    arc = parse('(fp_arc (start 0 -2) (mid 2 0) (end 0 2) (layer "F.Fab"))')
+    assert geo.shapes_box([arc]).farthest_side(geo.Box(0, -2, 2, 2)) < 1e-6
+    arc = parse('(fp_arc (start 1.8 0.9) (mid -2 0) (end 1.8 -0.9) (layer "F.Fab"))')
+    assert geo.shapes_box([arc]).farthest_side(geo.Box(-2, -2, 1.8, 2)) < 0.02
+
+
+# --------------------------------------------------------------- names
+def test_the_user_chooses_the_names(tmp_path):
+    plan = _plan([_symbol()], [_two()])
+    symbol, footprint = plan.items
+    footprint.model = tmp_path / "part.STEP"
+    st.standardize(plan, {})
+    assert st.rename(plan, st.SYMBOL, symbol, " My part ") == ""
+    assert st.rename(plan, st.FOOTPRINT, footprint, "SOD/123") == ""
+    assert st.rename(plan, st.MODEL, footprint, "body.step") == ""
+    st.standardize(plan, {})
+    assert symbol.name == ki.symbol_name(symbol.node) == ki.get_property(
+        symbol.node, "Value") == "My_part"
+    assert all(str(u[1]).startswith("My_part_") for u in find_all(symbol.node, "symbol"))
+    assert footprint.name == ki.footprint_name(footprint.node) == symbol.footprint == "SOD_123"
+    value = [t for t in find_all(footprint.node, "fp_text") if str(t[1]) == "value"]
+    assert [str(t[2]) for t in value] == ["SOD_123"]
+    assert footprint.model_name == "body.STEP"
+    st.standardize(plan, {})                       # the links are found again each time
+    assert symbol.footprint == "SOD_123"
+    assert st.rename(plan, st.SYMBOL, symbol, "  ") == "a name is needed"
+
+
+def test_two_items_of_an_import_cannot_have_the_same_name(tmp_path):
+    plan = _plan([], [_two("A"), _two("B"), _two("C")])
+    a, b, c = plan.footprints
+    a.model = b.model = tmp_path / "1.step"
+    c.model = tmp_path / "2.step"
+    st.standardize(plan, {})
+    assert "already a footprint" in st.rename(plan, st.FOOTPRINT, a, "b")
+    assert "already a 3D model" in st.rename(plan, st.MODEL, a, "2")
+    assert st.rename(plan, st.MODEL, a, "3") == ""                # shared by a and b
+    st.standardize(plan, {})
+    assert [f.model_name for f in plan.footprints] == ["3.step", "3.step", "2.step"]
 
 
 def test_new_footprint_format_keeps_its_shape():
