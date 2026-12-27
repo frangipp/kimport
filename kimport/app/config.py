@@ -15,10 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import ClassVar, Dict, List, Optional
 
-from kimport.files import atomic_write
+from kimport.files import atomic_write, is_inside, norm_path
 from kimport.kicad.env import downloads_dir
 from kimport.libraries.library import Library
 from kimport.libraries.profile import LibraryProfile, clean_library_name
+from kimport.search.found import EASYEDA, KICAD
 from kimport.standard.rules import BUILT_IN, KIMPORT, Values, clean, free_name
 
 
@@ -44,7 +45,10 @@ class Config:
     kicad_cli: Optional[str] = None         # explicit path if not found automatically
     watch_dirs: List[str] = field(default_factory=lambda: [str(downloads_dir())])
     watch_pattern: str = "*.zip"
-    online_search: bool = True              # EasyEDA / LCSC, in the search by part number
+    # Sources of the search by part number, besides the libraries above.
+    online_search: bool = True              # EasyEDA / LCSC
+    kicad_search: bool = True               # the libraries that come with KiCad
+    search_folders: Dict[str, bool] = field(default_factory=dict)  # path -> searched or not
     # Configurations of the Standardize step made by the user (see ``standard/rules.py``).
     standards: Dict[str, Values] = field(default_factory=dict)
     # What went wrong when the settings were read (to show to the user, not saved).
@@ -92,6 +96,48 @@ class Config:
         if not self.active or self.active == key:
             self.active = profile.name
 
+    # ----------------------------------------------------------- sources of the search
+    def set_source(self, source: str, on: bool) -> None:
+        """``source``: KICAD, EASYEDA, or a folder of ``search_folders``."""
+        if source == KICAD:
+            self.kicad_search = on
+        elif source == EASYEDA:
+            self.online_search = on
+        elif source in self.search_folders:
+            self.search_folders[source] = on
+        else:
+            raise KeyError(f"unknown source: {source}")
+
+    def add_search_folder(self, path: str) -> str:
+        """Search in this folder of libraries too, or in this ``.kicad_sym`` file. Returns why
+        it is refused, if it is. That it exists is not checked here: a shared drive may be slow,
+        or not connected for now."""
+        return self._put_search_folder(path, None)
+
+    def change_search_folder(self, old: str, path: str) -> str:
+        """Put ``path`` in the place of ``old``. Returns why it is refused, if it is."""
+        return self._put_search_folder(path, old)
+
+    def _put_search_folder(self, written: str, old: Optional[str]) -> str:
+        # Windows copies a path with quotes around it.
+        path = Path(os.path.expandvars(written.strip().strip('"').strip())).expanduser()
+        if not path.is_absolute():
+            return f"Not a full path: {written.strip() or '(empty)'}"
+        new, others = norm_path(path), {p: on for p, on in self.search_folders.items() if p != old}
+        for other in others:
+            if is_inside(new, norm_path(Path(other))):
+                return f"Already searched: {path}" if new == norm_path(Path(other)) else (
+                    f"Already searched with its sub-folders: {other}")
+        out: Dict[str, bool] = {}
+        for p, on in self.search_folders.items():
+            if p == old:
+                out[str(path)] = on
+            elif not is_inside(norm_path(Path(p)), new):    # else the new folder holds it
+                out[p] = on
+        out.setdefault(str(path), True)
+        self.search_folders = out
+        return ""
+
     # ----------------------------------------------------------- standardization
     def standard_names(self) -> List[str]:
         """Built-in configurations first."""
@@ -120,6 +166,9 @@ class Config:
         saved = known.get("standards")
         known["standards"] = {str(k): clean(v) for k, v in saved.items() if k not in BUILT_IN
                               } if isinstance(saved, dict) else {}
+        folders = known.get("search_folders")
+        known["search_folders"] = {str(k): bool(v) for k, v in folders.items()
+                                   } if isinstance(folders, dict) else {}
         cfg = cls(**known)
         for p, old in zip(cfg.libraries, [p for p in data.get("libraries", [])
                                           if isinstance(p, dict)]):
