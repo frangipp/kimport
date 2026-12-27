@@ -268,9 +268,9 @@ def test_finder(settings, online):
 
 def test_sources_of_the_search(settings, online, tmp_path):
     team = str(fx.personal_libraries(tmp_path / "Team"))
-    assert settings.add_search_folder("Team") and settings.add_search_folder(team + "x")
-    assert settings.add_search_folder(team) == ""
-    assert "already" in settings.add_search_folder(str(tmp_path / "Team" / "symbols"))
+    assert "full path" in settings.add_search_folder("Team")
+    assert settings.add_search_folder(f' "{team}" ') == ""       # as Windows copies a path
+    assert "Already" in settings.add_search_folder(str(tmp_path / "Team" / "symbols"))
     settings.set_source("easyeda", False)
     settings.save()
     cfg = Config.load()
@@ -305,6 +305,37 @@ def test_sources_of_the_search(settings, online, tmp_path):
     with pytest.raises(KeyError):
         cfg.set_source("nowhere", True)
     assert Config.from_dict({"search_folders": ["x"]}).search_folders == {}
+
+
+def test_change_the_path_of_a_source(settings, tmp_path):
+    one, two, new = (str(tmp_path / n) for n in ("one", "two", "new"))
+    settings.add_search_folder(one)
+    settings.add_search_folder(two)
+    settings.set_source(one, False)
+    assert "Already" in settings.change_search_folder(one, two)
+    assert "full path" in settings.change_search_folder(one, "")
+    assert settings.change_search_folder(one, new) == ""
+    assert list(settings.search_folders.items()) == [(new, False), (two, True)]
+    assert settings.change_search_folder(two, str(tmp_path)) == ""     # holds the other one
+    assert settings.search_folders == {str(tmp_path): True}
+
+
+def test_one_symbol_file_as_a_source(settings, tmp_path):
+    team = fx.personal_libraries(tmp_path / "Team")
+    path = team / "symbols" / "Power.kicad_sym"
+    (team / "symbols" / "Other.kicad_sym").write_text(path.read_text())
+    finder = Finder(settings)
+    assert finder.describe_job(str(path))() == "1 symbol file"
+    assert finder.describe_job(str(team))().startswith("2 symbol files, ")
+    for wrong in (team / "footprints", team / "No.kicad_sym", tmp_path / "nowhere"):
+        with pytest.raises(SearchError):
+            finder.describe_job(str(wrong))()
+    settings.online_search = False
+    settings.add_search_folder(str(path))
+    for request, source, job in finder.start("KX4812-ADJ"):
+        finder.received(request, source, True, job())
+    assert finder.results[0].origin == "Power: Power"
+    assert len({f.ident for f in finder.results}) == len(finder.results)
 
 
 def test_a_result_is_fetched_again_when_its_library_changes(settings, tmp_path):

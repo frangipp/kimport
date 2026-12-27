@@ -193,9 +193,10 @@ def cmd_import(args, cfg: Config) -> int:
 def cmd_sources(args, cfg: Config) -> int:
     try:
         for folder in args.add or ():
-            problem = cfg.add_search_folder(str(Path(folder).expanduser().resolve()))
-            if problem:
-                sys.exit(problem)
+            path = Path(folder).expanduser().resolve()
+            problem = "" if path.exists() else f"{path} was not found"
+            if problem or cfg.add_search_folder(str(path)):
+                sys.exit(problem or f"{path} is searched already")
         for folder in args.remove or ():
             del cfg.search_folders[_search_folder(cfg, folder)]
         for name in args.on or ():
@@ -386,12 +387,12 @@ def build_parser() -> argparse.ArgumentParser:
     f.set_defaults(func=cmd_search)
 
     so = sub.add_parser("sources", help="where the search looks for components")
-    so.add_argument("--add", metavar="FOLDER", action="append",
-                    help="search in the KiCad libraries of this folder too")
-    so.add_argument("--remove", metavar="FOLDER", action="append",
-                    help="forget this folder; its files are not touched")
+    so.add_argument("--add", metavar="PATH", action="append",
+                    help="search in this folder of KiCad libraries too, or in this .kicad_sym file")
+    so.add_argument("--remove", metavar="PATH", action="append",
+                    help="no longer search there; the files are not touched")
     so.add_argument("--on", metavar="SOURCE", action="append",
-                    help="switch on: kicad, easyeda or a folder of the list")
+                    help="switch on: kicad, easyeda or a path of the list")
     so.add_argument("--off", metavar="SOURCE", action="append", help="switch off")
     so.set_defaults(func=cmd_sources)
 

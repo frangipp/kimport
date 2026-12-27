@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import List, Set
+from typing import Callable, List, Set
 
 import wx
 
@@ -78,6 +78,7 @@ class MainFrame(wx.Frame):
         self.search_worker = Worker(threads=4)     # searches and downloads
         self._fetching: Set[Found] = set()         # results being downloaded
         self._search_note = ""                     # what was done with a result, for the log
+        self._new_sources = False                  # the user changed where to search
         self.previewer = Previewer(self.session.kicad_cli())
         self.session.on_plan_dropped = self.previewer.forget
         self.watcher = None
@@ -222,6 +223,8 @@ class MainFrame(wx.Frame):
                 return
         if self.page == STANDARDIZE:
             self.standardize_page.close_settings()
+        if self.page == IMPORT:
+            self.import_page.close_sources(leaving=True)
         self.page = index
         self.book.ChangeSelection(index)
         self.steps.select(index)
@@ -340,20 +343,34 @@ class MainFrame(wx.Frame):
         self.session.set_source(source, on)
         self._sources_changed()
 
-    def add_search_folder(self, folder: str) -> None:
-        problem = self.session.add_search_folder(folder)
-        self._sources_changed(problem or f"✓ {folder} is now searched")
+    def add_search_folder(self, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self._sources_changed(self.session.add_search_folder(path))
 
-    def remove_search_folder(self, folder: str) -> None:
-        self.session.remove_search_folder(folder)
-        self._sources_changed(f"{folder} is no longer searched. Its files were not touched.")
+    def change_search_folder(self, old: str, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self._sources_changed(self.session.change_search_folder(old, path))
 
-    def _sources_changed(self, text: str = "") -> None:
-        self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
-        if self.import_page.results.IsShown():
+    def remove_search_folder(self, path: str) -> None:
+        self.session.remove_search_folder(path)
+        self._sources_changed()
+
+    def _sources_changed(self, problem: str = "") -> str:
+        if not problem:
+            self._new_sources = True
+            self.libraries_page.load(self.session.cfg)  # it edits a copy of the settings
+        return problem
+
+    def sources_closed(self) -> None:
+        """Search again, once, if the user changed something."""
+        changed, self._new_sources = self._new_sources, False
+        if changed and self.import_page.results.IsShown():
             self.search(self.session.finder.text)
-        if text:
-            self._say_search(text)
+
+    def describe_source(self, path: str, show: Callable[[str, bool], None]) -> None:
+        """What a folder of libraries holds. It may be on a slow network."""
+        self.search_worker.submit(self.session.finder.describe_job(path),
+                                  lambda ok, res: show(str(res), ok))
 
     def fetching(self, found: Found) -> bool:
         return found in self._fetching

@@ -48,7 +48,7 @@ class Config:
     # Sources of the search by part number, besides the libraries above.
     online_search: bool = True              # EasyEDA / LCSC
     kicad_search: bool = True               # the libraries that come with KiCad
-    search_folders: Dict[str, bool] = field(default_factory=dict)  # folder -> searched or not
+    search_folders: Dict[str, bool] = field(default_factory=dict)  # path -> searched or not
     # Configurations of the Standardize step made by the user (see ``standard/rules.py``).
     standards: Dict[str, Values] = field(default_factory=dict)
     # What went wrong when the settings were read (to show to the user, not saved).
@@ -108,20 +108,34 @@ class Config:
         else:
             raise KeyError(f"unknown source: {source}")
 
-    def add_search_folder(self, folder: str) -> str:
-        """Search in the libraries of this folder too. Returns why it is refused, if it is."""
-        path = Path(folder).expanduser()
-        if not path.is_absolute() or not path.is_dir():
-            return f"{folder} is not the full path of a folder"
-        new = norm_path(path)
-        for old in list(self.search_folders):
-            if is_inside(new, norm_path(Path(old))):
-                self.search_folders[old] = True
-                return "" if new == norm_path(Path(old)) else f"{old} is searched with its " \
-                    f"sub-folders: {folder} is in it already"
-            if is_inside(norm_path(Path(old)), new):        # the new folder holds it
-                del self.search_folders[old]
-        self.search_folders[str(path)] = True
+    def add_search_folder(self, path: str) -> str:
+        """Search in this folder of libraries too, or in this ``.kicad_sym`` file. Returns why
+        it is refused, if it is. That it exists is not checked here: a shared drive may be slow,
+        or not connected for now."""
+        return self._put_search_folder(path, None)
+
+    def change_search_folder(self, old: str, path: str) -> str:
+        """Put ``path`` in the place of ``old``. Returns why it is refused, if it is."""
+        return self._put_search_folder(path, old)
+
+    def _put_search_folder(self, written: str, old: Optional[str]) -> str:
+        # Windows copies a path with quotes around it.
+        path = Path(os.path.expandvars(written.strip().strip('"').strip())).expanduser()
+        if not path.is_absolute():
+            return f"Not a full path: {written.strip() or '(empty)'}"
+        new, others = norm_path(path), {p: on for p, on in self.search_folders.items() if p != old}
+        for other in others:
+            if is_inside(new, norm_path(Path(other))):
+                return f"Already searched: {path}" if new == norm_path(Path(other)) else (
+                    f"Already searched with its sub-folders: {other}")
+        out: Dict[str, bool] = {}
+        for p, on in self.search_folders.items():
+            if p == old:
+                out[str(path)] = on
+            elif not is_inside(norm_path(Path(p)), new):    # else the new folder holds it
+                out[p] = on
+        out.setdefault(str(path), True)
+        self.search_folders = out
         return ""
 
     # ----------------------------------------------------------- standardization

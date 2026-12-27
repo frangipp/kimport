@@ -120,7 +120,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- |
 | `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
 | `search_panel.py` | Results of the search by part number, shown in the Import page |
-| `sources_menu.py` | Menu that chooses where to search |
+| `sources_panel.py` | Where to search, and the paths of the libraries, shown over the Import page |
 | `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
 
 `window/controls/`:
@@ -128,6 +128,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role |
 | --- | --- |
 | `theme.py` | Colours, dark mode, icons |
+| `cover.py` | What is behind a panel shown over a page |
 | `widgets.py` | Shared controls: banner (messages and questions at the top of the window), lists, logs, copyable texts, path fields |
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
 | `button_list.py` | List with small buttons at the start of each row |
@@ -170,7 +171,7 @@ in the Import step.
 
 Everything that depends on the undocumented API of EasyEDA is in `easyeda.py`. To remove this
 source, delete that module and `converter.py`, then what uses them: `finder.py`, the line in
-`sources_menu.py`, the question in `main_window.py` and the `--converter` option in `cli.py`.
+`sources_panel.py`, the question in `main_window.py` and the `--converter` option in `cli.py`.
 
 The libraries of KiCad hold more than 20 000 symbols, too many to be parsed. `kicad_libs.py` cuts
 the files with regular expressions once, keeps the list until the window closes, and parses only

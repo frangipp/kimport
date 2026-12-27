@@ -146,7 +146,7 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
   `easyeda2kicad`. It is downloaded once, only if you agree, and its checksum is verified.
 - **It says what it sends.** A search sends the part number to easyeda.com, an import from
   EasyEDA asks it for that part, and nothing else about you or your project is sent. Switch
-  **EasyEDA / LCSC** off in the **Sources** menu to search only on your computer.
+  **EasyEDA / LCSC** off with the **Sources…** button to search only on your computer.
 - **Archives are not trusted.** Nothing inside a `.zip` is ever run, and an archive that
   tries to write outside its folder is refused.
 

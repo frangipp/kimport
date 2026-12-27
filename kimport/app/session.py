@@ -187,11 +187,17 @@ class Session:
         self.cfg.set_source(source, on)
         self.cfg.save()
 
-    def add_search_folder(self, folder: str) -> str:
+    def add_search_folder(self, path: str) -> str:
         """Returns why it is refused, if it is."""
-        problem = self.cfg.add_search_folder(folder)
+        return self.cfg.add_search_folder(path) or self._saved()
+
+    def change_search_folder(self, old: str, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self.cfg.change_search_folder(old, path) or self._saved()
+
+    def _saved(self) -> str:
         self.cfg.save()
-        return problem
+        return ""
 
     def remove_search_folder(self, folder: str) -> None:
         """The folder is no longer searched. Its files are not touched."""

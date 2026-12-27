@@ -1,5 +1,5 @@
 """Search in a folder of KiCad libraries chosen by the user, for example the global libraries of
-a team. The folder is only read, with its sub-folders:
+a team, or in one symbol file. The folder is only read, with its sub-folders:
 
 * the symbols are in ``.kicad_sym`` files;
 * the footprints are found by their name in the ``.pretty`` folders, then in those of KiCad;
@@ -24,6 +24,15 @@ _NAME = re.compile(r'\(symbol\s+"((?:[^"\\]|\\.)*)"')
 _VARIABLE = re.compile(r"\$[{(](\w+)[})]")
 
 
+def short_name(path: str) -> str:
+    """Name of a folder, or of a library given by its file."""
+    return Path(path).stem if _is_file(path) else Path(path).name
+
+
+def _is_file(path: str) -> bool:
+    return path.lower().endswith(".kicad_sym")
+
+
 class Entry(NamedTuple):
     name: str
     footprint: str                      # "Package_SO:SOIC-8"
@@ -38,16 +47,20 @@ class _Files(NamedTuple):
 
 
 class PersonalLibrary:
-    def __init__(self, folder: str, label: str, own: FrozenSet[str] = frozenset(),
+    def __init__(self, path: str, label: str, own: FrozenSet[str] = frozenset(),
                  kicad_footprints: Optional[Path] = None, kicad_models: Optional[Path] = None):
         """``own``: symbol files (normalised paths) searched as libraries of kimport already."""
-        self.folder, self.label, self.own = Path(folder), label, own
+        self.file = Path(path) if _is_file(path) else None      # the only symbols to search
+        self.folder = self.file.parent if self.file else Path(path)
+        self.label, self.own = label, own
         self.kicad_footprints, self.kicad_models = kicad_footprints, kicad_models
         self._entries: Dict[Path, Tuple[tuple, List[Entry]]] = {}   # what was read, by file
 
     def _files(self) -> _Files:
         if not self.folder.is_dir():
             raise SearchError(f"the folder {self.folder} was not found")
+        if self.file and not self.file.is_file():
+            raise SearchError(f"the file {self.file} was not found")
         out, count = _Files([], {}, {}), 0
         for root, folders, names in os.walk(self.folder):
             # Hidden folders: .git, and .kimport with its backups.
@@ -58,13 +71,22 @@ class PersonalLibrary:
                                   "folder of the libraries only")
             for name in sorted(names):
                 path, kind = Path(root, name), os.path.splitext(name)[1].lower()
-                if kind == ".kicad_sym":
+                if kind == ".kicad_sym" and not self.file:
                     out.symbols.append(path)
                 elif kind == ".kicad_mod":
                     out.footprints.setdefault(path.stem.lower(), []).append(path)
                 elif kind in MODELS:
                     out.models.setdefault(name.lower(), path)
-        return out
+        return out._replace(symbols=[self.file]) if self.file else out
+
+    def describe(self) -> str:
+        files = self._files()
+        if not files.symbols:
+            raise SearchError("no .kicad_sym file here: nothing can be found")
+        return ", ".join(f"{n} {name}{'s' if n > 1 else ''}" for n, name in (
+            (len(files.symbols), "symbol file"),
+            (sum(map(len, files.footprints.values())), "footprint"),
+            (len(files.models), "3D model")) if n)
 
     # ================================================================ search
     def search(self, text: str) -> List[Found]:

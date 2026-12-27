@@ -19,7 +19,7 @@ from kimport.search.easyeda import EasyEda
 from kimport.search.found import EASYEDA, LIBRARY, PERSONAL, Found, SearchError, rank
 from kimport.search.kicad_libs import KicadLibraries
 from kimport.search.own import OwnLibraries
-from kimport.search.personal import PersonalLibrary
+from kimport.search.personal import PersonalLibrary, short_name
 
 Job = Callable[[], Any]
 
@@ -56,11 +56,11 @@ class Finder:
 
     def _personal_libraries(self, own: FrozenSet[str]) -> List[PersonalLibrary]:
         """One source for each folder of the user that is switched on."""
-        names = [Path(f).name.lower() for f in self.cfg.search_folders]
+        names = [short_name(f).lower() for f in self.cfg.search_folders]
         taken = {OwnLibraries.label.lower(), KicadLibraries.label.lower(), EasyEda.label.lower()}
         old, self._personal = self._personal, {}
         for folder in self.cfg.search_folders:
-            name = Path(folder).name
+            name = short_name(folder)
             label = name if name and names.count(name.lower()) == 1 \
                 and name.lower() not in taken else folder
             source = old.get(folder)
@@ -71,6 +71,10 @@ class Finder:
             source.kicad_models = self.kicad.models
             self._personal[folder] = source
         return [self._personal[folder] for folder, on in self.cfg.search_folders.items() if on]
+
+    def describe_job(self, path: str) -> Job:
+        """Job that tells what a folder of the user holds, or why it cannot be searched."""
+        return PersonalLibrary(path, path).describe
 
     # ================================================================ search
     def start(self, text: str) -> List[Tuple[int, str, Job]]:
