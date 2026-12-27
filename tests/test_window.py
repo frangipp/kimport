@@ -5,6 +5,7 @@ import json
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import pytest
 
@@ -490,8 +491,8 @@ def test_search_by_part_number(window, online):
     wait()
     assert online == ["https://www.snapeda.com/search/?q=NE555P"]
     assert page.watch.GetValue() and window.watcher is not None
-    results.online.SetValue(False)
-    window.set_online_search(False)
+    window.set_source("easyeda", False)
+    window.sources_closed()
     wait()
     assert len(results.results) == 1 and not Config.load().online_search
     page.show_archives()
@@ -530,6 +531,74 @@ def test_buttons_of_a_result(window, online):
     assert window.page == mw.STANDARDIZE and row.status == catalog.STAGED
 
 
+def test_page_of_the_sources(window, online, tmp_path, monkeypatch):
+    page, panel = window.import_page, window.import_page.sources
+
+    def tick(box, on):
+        box.SetValue(on)
+        event = wx.CommandEvent(wx.wxEVT_CHECKBOX, box.GetId())
+        event.SetInt(on)
+        box.ProcessEvent(event)
+
+    def write(path):
+        panel.new.SetValue(str(path))
+        _click(panel.add_btn)
+        _wait_search(window)
+
+    page.search.SetValue("KX4812-ADJ")
+    _click(page.search_btn)
+    _wait_search(window)
+    assert not page.results.results
+    symbols = tmp_path / "KiCad" / "symbols"
+    symbols.mkdir(parents=True)
+    monkeypatch.setattr(window.session.finder.kicad, "symbols", symbols)
+    _click(page.sources_btn)
+    assert page.cover.IsShown() and not page.main.IsShown()
+    if window.session.finder.kicad.available:
+        assert panel.kicad_paths[0].GetValue() == str(symbols)    # can be read and copied
+    tick(panel.boxes["easyeda"], False)
+    assert not Config.load().online_search and not panel.add_btn.IsEnabled()
+
+    team = str(fx.personal_libraries(tmp_path / "R&D"))
+    write("R&D")
+    assert "Not a full path" in panel.hint.GetLabel() and panel.new.GetValue() == "R&D"
+    page.close_sources()                                  # stays open: the path is wrong
+    assert page.cover.IsShown()
+    write(team + "x")                                     # accepted: the drive may be off
+    (line,) = panel.lines
+    assert "was not found" in line.state.GetLabel() and not panel.new.GetValue()
+    line.field.SetValue(team)
+    assert panel.change(line) and panel.lines == [line]
+    _wait_search(window)
+    assert line.state.GetLabel().startswith("1 symbol file, ")
+    assert Config.load().search_folders == {team: True}
+    assert not page.results.results                       # searched again once, at the end
+    page.close_sources()
+    _wait_search(window)
+    (found,) = page.results.results
+    assert found.origin == "R&D: Power" and page.main.IsShown()
+    page.results.on_row_button(0, 0)
+    _wait_search(window)
+    assert "KX4812-ADJ was added to the archives" in page.log.GetValue()
+
+    page.open_sources()
+    tick(panel.lines[0].box, False)
+    window.libraries_page.save()                          # does not bring old sources back
+    assert Config.load().search_folders == {team: False}
+    panel.new.SetValue("not finished")
+    window.go(mw.LIBRARIES)                               # another step closes the panel
+    assert not page.cover.IsShown()
+    window.go(mw.IMPORT)
+    _wait_search(window)
+    assert not page.results.results
+    page.open_sources()
+    assert not panel.new.GetValue()
+    panel.remove(panel.lines[0])
+    assert not panel.lines and not Config.load().search_folders and Path(team).is_dir()
+    page.close_sources()
+    _wait_search(window)
+
+
 def test_the_button_under_the_mouse_is_found(window, online):
     window.Show()
     page = window.import_page
@@ -553,8 +622,8 @@ def test_no_trace_of_the_archives_on_the_results(window, online):
     wx.Yield()
     calls = []
     for name in ("Freeze", "Layout", "Thaw", "Refresh"):
-        real = getattr(page, name)
-        setattr(page, name, lambda *args, n=name, f=real: calls.append(n) or f(*args))
+        real = getattr(page.main, name)
+        setattr(page.main, name, lambda *args, n=name, f=real: calls.append(n) or f(*args))
     page._show_results(True)
     assert calls == ["Freeze", "Layout", "Thaw", "Refresh"]
 

@@ -7,6 +7,7 @@ import pytest
 
 wx = pytest.importorskip("wx")
 
+from window.controls.cover import Cover  # noqa: E402
 from window.controls.theme import Dark  # noqa: E402
 from window.controls.widgets import DropDown, line_colour  # noqa: E402
 from window.worker import Worker  # noqa: E402
@@ -151,3 +152,26 @@ def test_activity_indicator_turns_while_there_is_work():
     assert not sign.spinner.running and sign.GetMinSize() == size   # nothing moves
     assert describe(["One"]) == "One"
     frame.Destroy()
+
+
+@pytest.mark.skipif(wx.Platform != "__WXGTK__", reason="the bug was in wx.ScreenDC on Linux")
+def test_what_is_behind_a_panel_is_the_page_as_it_is_now():
+    """The second panel opened showed the page that was behind the first one."""
+    app = wx.App(False) if not wx.GetApp() else wx.GetApp()  # noqa: F841
+    frame = wx.Frame(None, size=(200, 200))
+    page = wx.Panel(frame)
+    cover = Cover(frame, lambda: None)
+    frame.Show()
+    try:
+        for colour, channel in ((wx.Colour(200, 0, 0), 0), (wx.Colour(0, 200, 0), 1)):
+            page.SetBackgroundColour(colour)
+            page.Refresh()
+            end = time.time() + 0.3
+            while time.time() < end:
+                wx.Yield()
+                time.sleep(0.01)
+            cover.take(page)
+            seen = cover.picture.ConvertToImage().GetData()[:3]
+            assert seen[channel] > 50 and sum(seen) == seen[channel]
+    finally:
+        frame.Destroy()

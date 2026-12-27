@@ -7,7 +7,7 @@ pins and drawings are never changed here (see the ``standard`` folder for the dr
 from __future__ import annotations
 
 import re
-from typing import Dict, Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional
 
 from kimport.kicad.sexpr import Node, QStr, find, find_all, head
 
@@ -94,6 +94,28 @@ def set_extends(sym: Node, parent: str) -> None:
     e = find(sym, "extends")
     if e is not None:
         e[1] = QStr(parent)
+
+
+def standalone_symbol(name: str, read: Callable[[str], Node], below: tuple = ()) -> Node:
+    """A symbol that needs no other one: if it derives from a parent, it takes its drawing.
+    ``read`` gives the tree of a symbol, which may be changed here, or raises KeyError."""
+    if name in below:
+        raise KeyError(name)                       # derives from itself: a broken file
+    node = read(name)
+    parent = symbol_extends(node)
+    if parent is None:
+        return node
+    whole = standalone_symbol(parent, read, (*below, name))
+    rename_symbol(whole, name)
+    for prop in find_all(node, "property"):
+        old = next((p for p in find_all(whole, "property") if p[1] == prop[1]), None)
+        if old is not None:
+            if len(prop) > 2 and str(prop[2]):     # an empty field keeps the value of the parent
+                old[:] = prop
+        else:
+            last = max((i for i, c in enumerate(whole) if head(c) == "property"), default=1)
+            whole.insert(last + 1, prop)
+    return whole
 
 
 def properties(item: Node) -> Dict[str, str]:
