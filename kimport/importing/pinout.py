@@ -1,4 +1,5 @@
-"""Compares the pins of a symbol with the pads of its footprint, before the import.
+"""Checks the link between a symbol and its footprint, before the import: there is one, and the
+pins of the symbol go with the pads of the footprint.
 
 KiCad links them by their number alone. A pin whose number is on no pad is not connected on the
 board, and a pad whose number is on no pin gets no net. Nothing says so while the schematic is
@@ -105,28 +106,36 @@ def _is_contact(pad: Pad) -> bool:
         and not any(layer.endswith(".Mask") for layer in pad.layers))
 
 
+def alerts(plan, library=None) -> List[str]:
+    """What the user should know of the links of an :class:`ImportPlan`: symbols without a
+    footprint, though the import has some, then what :func:`check` finds."""
+    names = [f.name for f in plan.footprints if not f.left_out]
+    out = [f"{s.name}: footprint to choose, in the Standardize step or in KiCad ({_some(names)})"
+           for s in plan.symbols if names and s.footprint is None
+           and ki.symbol_extends(s.node) is None]       # a derived symbol has the one of its parent
+    return out + [text for m in check(plan, library) for text in m.texts]
+
+
 def check(plan, library=None) -> List[Mismatch]:
     """The symbols of an :class:`ImportPlan` that do not go with their footprint, as they are
     now. A symbol without a footprint in the archive cannot be checked.
 
     With ``library`` (a :class:`LibraryContent`), an item in conflict for which the user keeps
     the existing one is replaced by that one."""
-    fps = {f.name: f for f in plan.footprints}
     pins = pins_by_number(s.node for s in plan.symbols)
     found = []
     for s in plan.symbols:
-        name = s.footprint or (ki.get_property(s.node, "Footprint") or "").split(":", 1)[-1]
-        fp = fps.get(name)
+        fp = plan.footprint_of(s)
         if fp is None or (_kept(s, library) and _kept(fp, library)):
             continue
         if _kept(s, library):
-            linked = library.symbols.get(s.name) == name
+            linked = library.symbols.get(s.name) == fp.name
             s_pins = library.pins.get(s.name) if linked else None
         else:
             s_pins = pins.get(s.name)
-        fp_pads = library.pads.get(name) if _kept(fp, library) else pads(fp.node)
+        fp_pads = library.pads.get(fp.name) if _kept(fp, library) else pads(fp.node)
         if s_pins is not None and fp_pads is not None:
-            found.append(compare(s.name, s_pins, name, fp_pads))
+            found.append(compare(s.name, s_pins, fp.name, fp_pads))
     return [m for m in found if m is not None]
 
 

@@ -3,11 +3,13 @@
 On the left, the pending imports of the active library. On the right, the selected component
 before and after, then what deserves a look: the fixes to check, the warnings and the main
 changes. The other fixes are listed on request. Untick a fix to leave that point as it came.
-The names are typed over the drawings.
+The names are typed over the drawings. When the import has several footprints, the one of the
+symbol and the ones to import are chosen above the fixes.
 "Settings…" shows the configuration of the library in a panel over the page
 (``standard_panel``). Nothing is written before "Apply" in the Review step.
 
-The page reads the session and calls the window (set_fix, rename_item, draw_item, draw_model).
+The page reads the session and calls the window (set_fix, rename_item, link_footprint,
+leave_out, draw_item, draw_model).
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from window.pages.standard_panel import StandardPanel
 if TYPE_CHECKING:
     from window.main_window import MainFrame
 
+LISTED = 30                 # footprints with a check box, the others are only counted
 PAPER, BOARD = wx.Colour(236, 236, 232), wx.Colour(0, 0, 0)   # like in KiCad
 KINDS = (("symbol", "Symbol", PAPER), ("footprint", "Footprint", BOARD),
          ("model", "3D model, from above", BOARD))
@@ -177,7 +180,7 @@ class StandardizePage(wx.Panel):
         """The two columns of a pending import."""
         fixes = s.plan.standard.fixes
         done = sum(f.applied for f in fixes)
-        doubts = sum(not f.applied and not f.sure for f in fixes) + len(pinout.check(s.plan))
+        doubts = sum(not f.applied and not f.sure for f in fixes) + len(pinout.alerts(s.plan))
         return (s.reference or s.archive, f"{done} applied" + (f", {doubts} ?" if doubts else "")
                 if fixes or doubts else "nothing to fix")
 
@@ -221,6 +224,7 @@ class StandardizePage(wx.Panel):
         self.drawn = state
         if changed:
             self.picked = dict.fromkeys(self.picked, 0)
+            self._follow_link(s)
         self._show_names(s, changed)
         self._draw(s, changed)
         self._list_fixes(s, changed)
@@ -235,9 +239,20 @@ class StandardizePage(wx.Panel):
         items = s.plan.symbols if key == "symbol" else s.plan.footprints
         return items[min(self.picked[key], len(items) - 1)] if items else None
 
+    def _follow_link(self, s: Optional[StagedImport]) -> None:
+        """Show the footprint of the symbol shown, if it has one."""
+        symbol = self._item(s, "symbol")
+        linked = s.plan.footprint_of(symbol) if symbol is not None else None
+        if linked is not None:
+            self.picked["footprint"] = next(i for i, f in enumerate(s.plan.footprints)
+                                            if f is linked)
+
     def _pick(self, kind: str, index: int) -> None:
         self.picked[kind] = index
         s = self.selected()
+        if kind == "symbol":
+            self._follow_link(s)
+            self._list_fixes(s, changed=False)     # the choice of its footprint
         self._show_names(s, changed=True)
         self._draw(s, changed=True)
         self.main.Layout()
@@ -303,13 +318,14 @@ class StandardizePage(wx.Panel):
             panel.Thaw()
 
     def _fill_fixes(self, s: StagedImport) -> None:
+        if len(s.plan.footprints) > 1:
+            self._fill_footprints(s)
         state = s.plan.standard
         check = [f for f in state.fixes if f.note or not f.sure]
         main = [f for f in state.fixes if f not in check and BY_ID[f.rule].major]
         others = [f for f in state.fixes if f not in check and f not in main]
         good = [n for n in state.notes if "well placed" in n]
-        warnings = [t for m in pinout.check(s.plan) for t in m.texts]
-        warnings += [n for n in state.notes if n not in good]
+        warnings = pinout.alerts(s.plan) + [n for n in state.notes if n not in good]
         if check or warnings:
             self._head("To check", Dark.WARN)
             for fix in check:
@@ -337,6 +353,56 @@ class StandardizePage(wx.Panel):
             self._text("✓ " + note, Dark.OK, 6)
         if not state.fixes:
             self._text("Nothing to fix: this component already follows the standard.", Dark.OK, 6)
+
+    # ----------------------------------------------------------- several footprints
+    def _fill_footprints(self, s: StagedImport) -> None:
+        """The footprint of the symbol shown, and which of the others are imported too."""
+        plan, symbol = s.plan, self._item(s, "symbol")
+        self._head("Footprints")
+        linked = plan.footprint_of(symbol) if symbol is not None else None
+        if symbol is not None:
+            row = wx.BoxSizer(wx.HORIZONTAL)
+            label = wx.StaticText(self.fixes,
+                                  label=f"{symbol.name} uses".replace("&", "&&"))
+            label.SetForegroundColour(Dark.FG)
+            row.Add(label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+            choice = DropDown(self.fixes, [self._describe(s, f) for f in plan.footprints])
+            choice.SetToolTip("The footprint that KiCad gives to this symbol. It is always "
+                              "imported.")
+            if linked is None:
+                choice.SetLabel("choose…" + DropDown.ARROW)
+            else:
+                choice.SetSelection(next(i for i, f in enumerate(plan.footprints) if f is linked))
+            choice.Bind(wx.EVT_CHOICE, lambda e: wx.CallAfter(
+                self._link, s, symbol, choice.GetSelection()))
+            row.Add(choice, 0, wx.ALIGN_CENTER_VERTICAL)
+            self.fixes.GetSizer().Add(row, 0, wx.LEFT | wx.TOP, 6)
+        used = plan.linked()
+        free = [f for f in plan.footprints if all(f is not x for x in used)]
+        if free:
+            self._text("Import too:" if used else "Import:", Dark.MUTED, 6)
+        for f in free[:LISTED]:
+            box = wx.CheckBox(self.fixes, label=self._describe(s, f).replace("&", "&&"))
+            box.SetValue(not f.left_out)
+            box.SetToolTip("Untick a footprint that you do not need. You can choose any imported "
+                           "footprint later in KiCad.")
+            box.SetForegroundColour(Dark.FG)
+            box.Bind(wx.EVT_CHECKBOX, lambda e, f=f: self._leave_out(s, f, not e.IsChecked()))
+            self.fixes.GetSizer().Add(box, 0, wx.LEFT | wx.TOP, 6)
+        if len(free) > LISTED:
+            self._text(f"and {len(free) - LISTED} more", Dark.MUTED, 6)
+
+    @staticmethod
+    def _describe(s: StagedImport, footprint) -> str:
+        sizes = s.plan.pad_sizes(footprint)
+        return footprint.name + (f"  ({sizes})" if sizes else "")
+
+    def _link(self, s: StagedImport, symbol, index: int) -> None:
+        self._pick("footprint", index)             # shown at once, its fixes follow
+        self.window.link_footprint(s, symbol, s.plan.footprints[index])
+
+    def _leave_out(self, s: StagedImport, footprint, out: bool) -> None:
+        self.window.leave_out(s, footprint, out)
 
     def _toggle_others(self) -> None:
         self.all_fixes = not self.all_fixes

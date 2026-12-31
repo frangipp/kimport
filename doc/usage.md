@@ -240,11 +240,26 @@ line says why, when:
 
 A component already in the library is not changed, unless you import it again.
 
+## Several footprints for one symbol
+
+Some archives give several footprints for one symbol. Ultra Librarian, for example, gives the same
+case with three sizes of pads: `X-L` (smaller, for dense boards), `X`, and `X-M` (larger, easier
+to solder by hand). The Standardize step then has a **Footprints** part, above the fixes:
+
+- **uses**: the footprint that KiCad gives to the symbol. It is always imported. kimport takes the
+  one that the symbol names, or else the only one whose name looks like the symbol. If it cannot
+  tell, the component is marked `⚠ to check` until you choose;
+- **Import too**: the others are imported as well, unless you untick them. Any imported footprint
+  can be chosen later in KiCad.
+
+The drawings show the footprint of the symbol first; the list next to its name shows the others. A
+3D model shared by several footprints is written once.
+
 ## Pins and pads
 
 KiCad links a pin to a pad by its number alone. kimport compares them as soon as an archive is
 added, and tells what does not match in the log of the Import step, under **To check** in the
-Standardize step, and in the Review step, where the component is marked `⚠ check the pins`:
+Standardize step, and in the Review step, where the component is marked `⚠ to check`:
 
 - **a pin without a pad**, or whose pad is a hole without copper: the signal would go nowhere on
   the board. It is almost always an error in the archive, or the wrong footprint;

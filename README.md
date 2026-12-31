@@ -115,7 +115,8 @@ Current limits:
 
 - Reopen the project in KiCad to see a newly created library.
 - In KiCad 10 the button only appears in the PCB editor.
-- If an archive offers several footprints for one symbol, you choose the link yourself.
+- If an archive has several footprints and none can be told to be the one of the symbol, you
+  choose it in the Standardize step.
 - The position of a 3D model is only checked for surface-mount parts.
 - A VRML (`.wrl`) model is only imported when the archive has no STEP model for the footprint.
   KiCad shows it in 3D but leaves it out of STEP exports, and its position is not checked.

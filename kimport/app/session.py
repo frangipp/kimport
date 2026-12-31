@@ -355,6 +355,16 @@ class Session:
         error = standardize.rename(staged.plan, kind, item, name)
         return error, [] if error else [self._standardize(staged)]
 
+    def link_footprint(self, staged: review.StagedImport, symbol, footprint) -> Updates:
+        """Another footprint for a symbol of a pending import."""
+        standardize.link(staged.plan, symbol, footprint)
+        return [self._standardize(staged)]
+
+    def leave_out(self, staged: review.StagedImport, footprint, out: bool) -> Updates:
+        """Import a footprint or not, when a pending import has several."""
+        return [self._standardize(staged)] if standardize.leave_out(
+            staged.plan, footprint, out) else []
+
     def _standardize(self, staged: review.StagedImport) -> Tuple[review.StagedImport, Job]:
         options = self.cfg.standard(self.cfg.profile(staged.library))
         self._updating[staged.id] = self._updating.get(staged.id, 0) + 1

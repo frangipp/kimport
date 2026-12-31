@@ -184,7 +184,7 @@ class ReviewPage(wx.Panel):
         rows = []
         for g in self._filtered():
             tag = "  ".join(filter(None, (GROUP_LABEL.get(g.change, ""),
-                                          "⚠ check the pins" if g.alerts else "")))
+                                          "⚠ to check" if g.alerts else "")))
             label = g.title + (f"    {tag}" if tag else "") + (
                 f"    · {g.subtitle}" if g.subtitle else "")
             change = g.change if g.change != review.IDENTICAL else review.UNCHANGED
@@ -257,7 +257,7 @@ class ReviewPage(wx.Panel):
                           Dark.CHANGES[review.CONFLICT]))
         doubts = review.to_check(self.groups)
         if doubts:
-            chips.append((f"⚠ {doubts} component{'s' if doubts > 1 else ''} with pins to check",
+            chips.append((f"⚠ {doubts} component{'s' if doubts > 1 else ''} to check",
                           Dark.WARN))
         preparing = self.session.preparing()
         if preparing:

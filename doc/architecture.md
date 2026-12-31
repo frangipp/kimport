@@ -63,7 +63,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `plan.py` | `ImportPlan`: the items read, their conflicts, the choices made; `ImportResult` | Read or write a library |
 | `reader.py` | `read_archive`: an archive becomes an `ImportPlan` | Look at the library |
 | `vrml.py` | The scale a VRML model needs in KiCad | Guess the scale of a file that has its own |
-| `pinout.py` | Pins without a pad and pads without a pin, for each symbol and its footprint | Block an import; change anything |
+| `pinout.py` | Checks the links: symbols without a footprint, pins without a pad, pads without a pin | Block an import; change anything |
 | `importer.py` | `Importer`: compares a plan with the library, then writes it | Write while analysing; apply a plan with an open conflict |
 | `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
@@ -211,7 +211,8 @@ hide the others.
 6. **Standardize** (always in the window, `--standardize` on the command line): each rule
    gives a fix or nothing. The items are rebuilt from their original state at every
    change, so any fix can be undone; then step 5 is done again. The names chosen by the user
-   are given last, and the links between the items follow them.
+   are given last, and the links between the items follow them. So do the footprint chosen for a
+   symbol, and the footprints left out (`engine.link`, `engine.leave_out`).
 7. **Write** the result using the chosen conflict policy, and add it to the history.
 
 Steps 1 to 6 produce an `ImportPlan` and leave the library untouched. In the window,

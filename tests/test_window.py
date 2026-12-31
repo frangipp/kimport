@@ -23,7 +23,7 @@ from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
 import window.main_window as mw  # noqa: E402
 from window.controls import drawings  # noqa: E402
-from window.controls.widgets import ScrolledPage  # noqa: E402
+from window.controls.widgets import DropDown, ScrolledPage  # noqa: E402
 
 
 @pytest.fixture
@@ -154,8 +154,8 @@ def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
     page = window.review_page
     page.shown_key = page.groups[0].key
     page.refresh()
-    assert "1 component with pins to check" in labels(page)
-    assert "check the pins" in page.rows[0][1]
+    assert "1 component to check" in labels(page)
+    assert "to check" in page.rows[0][1]
     assert "pin 3 (OUT) has no pad" in labels(page.inspector)
     assert page.apply_btn.IsEnabled()                     # the user decides
 
@@ -433,6 +433,58 @@ def test_names_in_the_standardize_step(window, tmp_path):
     field.SetValue(first.name)                            # taken
     page._rename("footprint")
     assert field.GetValue() == "SMALL" and "already a footprint" in page.log.GetValue()
+
+
+def test_choice_among_several_footprints(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.add_archives([fx.three_sizes(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    page = window.standardize_page
+    (staged,) = page.staged
+    small, large, normal = staged.plan.footprints
+    assert page.names["footprint"].GetValue() == "F"      # the one of the symbol, not the first
+
+    def controls(kind):
+        return [c for c in page.fixes.GetChildren() if type(c) is kind]
+
+    (choice,) = controls(DropDown)
+    boxes = [b for b in controls(wx.CheckBox) if b.GetLabel().startswith("F-")]
+    assert choice.GetStringSelection() == "F"
+    assert [b.GetLabel() for b in boxes] == ["F-L  (smaller pads)", "F-M  (larger pads)"]
+    boxes[0].SetValue(False)
+    event = wx.CommandEvent(wx.wxEVT_CHECKBOX, boxes[0].GetId())
+    event.SetInt(0)
+    boxes[0].ProcessEvent(event)
+    _wait(window)
+    assert small.left_out and not large.left_out
+    (choice,) = controls(DropDown)
+    choice._pick(1)
+    wx.GetApp().ProcessPendingEvents()
+    _wait(window)
+    assert staged.plan.linked() == [large] and page.names["footprint"].GetValue() == "F-M"
+    window.go(mw.REVIEW)
+    assert [p.name for p in window.review_page.groups[0].parts] == ["X", "F-M", "F", "F.step"]
+
+
+def test_resolve_all_the_conflicts_with_a_3d_model(window, tmp_path):
+    _configure(window, tmp_path, "Lib")
+    import_archive(fx.generic(tmp_path), window.session.active_library())
+    lib = window.session.active_library()
+    path = lib.fp_dir / "SOT-23-3.kicad_mod"
+    path.write_text(path.read_text(encoding="utf-8").replace("1.1)", "1.2)"), encoding="utf-8")
+    window.session.reload()
+    window.add_archives([tmp_path / "MYPART.zip"])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    window.go(mw.REVIEW)
+    page = window.review_page
+    assert any(p.kind == "model" for g in page.groups for p in g.parts
+               if p.change == "conflict")
+    page.resolve_all("replace")
+    assert window.session.conflicts() == 0 and page.apply_btn.IsEnabled()
 
 
 def test_settings_of_the_standard(window, tmp_path):
