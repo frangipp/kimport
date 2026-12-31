@@ -20,7 +20,9 @@ from kimport.importing import pinout
 from kimport.importing.review import StagedImport
 from kimport.standard import engine as standardize
 from kimport.standard.rules import BY_ID
+from window.controls.cover import Cover
 from window.controls.drawings import SvgView
+from window.controls.sorting import ColumnSort
 from window.controls.theme import Dark, dress
 from window.controls.widgets import LogView, ScrolledPage
 from window.pages.standard_panel import StandardPanel
@@ -32,39 +34,6 @@ PAPER, BOARD = wx.Colour(236, 236, 232), wx.Colour(0, 0, 0)   # like in KiCad
 KINDS = (("symbol", "Symbol", PAPER), ("footprint", "Footprint", BOARD),
          ("model", "3D model, from above", BOARD))
 KIND_TITLE = {"symbol": "Symbol", "footprint": "Footprint", "model": "3D model"}
-
-
-class Cover(wx.Panel):
-    """What is behind the settings: a dimmed picture of the page. A click closes them."""
-
-    def __init__(self, parent, on_click: Callable[[], None]):
-        super().__init__(parent)
-        self.picture: Optional[wx.Bitmap] = None
-        self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
-        self.Bind(wx.EVT_PAINT, self._paint)
-        self.Bind(wx.EVT_SIZE, lambda e: (self.Refresh(), e.Skip()))
-        self.Bind(wx.EVT_LEFT_DOWN, lambda e: on_click())
-        self.Hide()
-
-    def take(self, page: wx.Window) -> None:
-        """Picture of ``page`` as it is on the screen. Without it, the cover is plain."""
-        self.picture = None
-        size = page.GetClientSize()
-        if not page.IsShownOnScreen() or size.width < 1 or size.height < 1:
-            return
-        bitmap = wx.Bitmap(size.width, size.height)
-        dc = wx.MemoryDC(bitmap)
-        origin = page.ClientToScreen((0, 0))
-        dc.Blit(0, 0, size.width, size.height, wx.ScreenDC(), origin.x, origin.y)
-        dc.SelectObject(wx.NullBitmap)
-        self.picture = wx.Bitmap(bitmap.ConvertToImage().AdjustChannels(0.45, 0.45, 0.45))
-
-    def _paint(self, _) -> None:
-        dc = wx.AutoBufferedPaintDC(self)
-        dc.SetBackground(wx.Brush(Dark.INPUT))
-        dc.Clear()
-        if self.picture is not None:
-            dc.DrawBitmap(self.picture, 0, 0)
 
 
 class StandardizePage(wx.Panel):
@@ -79,11 +48,7 @@ class StandardizePage(wx.Panel):
         self.main = main = wx.Panel(self)
         self.cover = Cover(self, self.close_settings)
         self.settings = StandardPanel(self.cover, session, window, self.close_settings)
-        middle = wx.BoxSizer(wx.HORIZONTAL)
-        middle.AddStretchSpacer(1)
-        middle.Add(self.settings, 14, wx.EXPAND | wx.TOP | wx.BOTTOM, self.FromDIP(14))
-        middle.AddStretchSpacer(1)
-        self.cover.SetSizer(middle)
+        self.cover.hold(self.settings)
 
         v = wx.BoxSizer(wx.VERTICAL)
         h = wx.BoxSizer(wx.HORIZONTAL)
@@ -93,6 +58,7 @@ class StandardizePage(wx.Panel):
         self.list.InsertColumn(1, "Fixes", width=self.FromDIP(110))
         self.list.SetMinSize(self.FromDIP(wx.Size(280, 110)))
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_select)
+        self.sorter = ColumnSort(self.list, lambda: self.refresh())
         left.Add(self.list, 1, wx.EXPAND | wx.BOTTOM, 10)
         self.standard = wx.StaticText(main, label="", style=wx.ST_ELLIPSIZE_END)
         left.Add(self.standard, 0, wx.EXPAND | wx.BOTTOM, 6)
@@ -171,7 +137,7 @@ class StandardizePage(wx.Panel):
     def refresh(self) -> None:
         """Redraw everything from the session. Keeps the component shown if it is still
         there, or shows the first one."""
-        self.staged = self.session.staged()
+        self.staged = self.sorter.sort(self.session.staged(), self._texts)
         before = self.shown
         if self.selected() is None:
             self.shown = self.staged[0].id if self.staged else None
@@ -183,18 +149,23 @@ class StandardizePage(wx.Panel):
         self._fill_list()
         self._show(changed=self.shown != before)
 
+    @staticmethod
+    def _texts(s: StagedImport):
+        """The two columns of a pending import."""
+        fixes = s.plan.standard.fixes
+        done = sum(f.applied for f in fixes)
+        doubts = sum(not f.applied and not f.sure for f in fixes) + len(pinout.check(s.plan))
+        return (s.reference or s.archive, f"{done} applied" + (f", {doubts} ?" if doubts else "")
+                if fixes or doubts else "nothing to fix")
+
     def _fill_list(self) -> None:
         self.list.Freeze()
         try:
             self.list.DeleteAllItems()
             for i, s in enumerate(self.staged):
-                fixes = s.plan.standard.fixes
-                done = sum(f.applied for f in fixes)
-                doubts = sum(not f.applied and not f.sure for f in fixes) + len(
-                    pinout.check(s.plan))
-                self.list.InsertItem(i, s.reference or s.archive)
-                self.list.SetItem(i, 1, f"{done} applied" + (f", {doubts} ?" if doubts else "")
-                                  if fixes or doubts else "nothing to fix")
+                name, fixes = self._texts(s)
+                self.list.InsertItem(i, name)
+                self.list.SetItem(i, 1, fixes)
                 if s.id == self.shown:
                     self.list.Select(i)
             for row in self.session.preparing():           # shown here as soon as it is ready

@@ -6,6 +6,7 @@ import threading
 import time
 import webbrowser
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -519,8 +520,8 @@ def test_search_by_part_number(window, online):
     wait()
     assert online == ["https://www.snapeda.com/search/?q=NE555P"]
     assert page.watch.GetValue() and window.watcher is not None
-    results.online.SetValue(False)
-    window.set_online_search(False)
+    window.set_source("easyeda", False)
+    window.sources_closed()
     wait()
     assert len(results.results) == 1 and not Config.load().online_search
     page.show_archives()
@@ -559,6 +560,74 @@ def test_buttons_of_a_result(window, online):
     assert window.page == mw.STANDARDIZE and row.status == catalog.STAGED
 
 
+def test_page_of_the_sources(window, online, tmp_path, monkeypatch):
+    page, panel = window.import_page, window.import_page.sources
+
+    def tick(box, on):
+        box.SetValue(on)
+        event = wx.CommandEvent(wx.wxEVT_CHECKBOX, box.GetId())
+        event.SetInt(on)
+        box.ProcessEvent(event)
+
+    def write(path):
+        panel.new.SetValue(str(path))
+        _click(panel.add_btn)
+        _wait_search(window)
+
+    page.search.SetValue("KX4812-ADJ")
+    _click(page.search_btn)
+    _wait_search(window)
+    assert not page.results.results
+    symbols = tmp_path / "KiCad" / "symbols"
+    symbols.mkdir(parents=True)
+    monkeypatch.setattr(window.session.finder.kicad, "symbols", symbols)
+    _click(page.sources_btn)
+    assert page.cover.IsShown() and not page.main.IsShown()
+    if window.session.finder.kicad.available:
+        assert panel.kicad_paths[0].GetValue() == str(symbols)    # can be read and copied
+    tick(panel.boxes["easyeda"], False)
+    assert not Config.load().online_search and not panel.add_btn.IsEnabled()
+
+    team = str(fx.personal_libraries(tmp_path / "R&D"))
+    write("R&D")
+    assert "Not a full path" in panel.hint.GetLabel() and panel.new.GetValue() == "R&D"
+    page.close_sources()                                  # stays open: the path is wrong
+    assert page.cover.IsShown()
+    write(team + "x")                                     # accepted: the drive may be off
+    (line,) = panel.lines
+    assert "was not found" in line.state.GetLabel() and not panel.new.GetValue()
+    line.field.SetValue(team)
+    assert panel.change(line) and panel.lines == [line]
+    _wait_search(window)
+    assert line.state.GetLabel().startswith("1 symbol file, ")
+    assert Config.load().search_folders == {team: True}
+    assert not page.results.results                       # searched again once, at the end
+    page.close_sources()
+    _wait_search(window)
+    (found,) = page.results.results
+    assert found.origin == "R&D: Power" and page.main.IsShown()
+    page.results.on_row_button(0, 0)
+    _wait_search(window)
+    assert "KX4812-ADJ was added to the archives" in page.log.GetValue()
+
+    page.open_sources()
+    tick(panel.lines[0].box, False)
+    window.libraries_page.save()                          # does not bring old sources back
+    assert Config.load().search_folders == {team: False}
+    panel.new.SetValue("not finished")
+    window.go(mw.LIBRARIES)                               # another step closes the panel
+    assert not page.cover.IsShown()
+    window.go(mw.IMPORT)
+    _wait_search(window)
+    assert not page.results.results
+    page.open_sources()
+    assert not panel.new.GetValue()
+    panel.remove(panel.lines[0])
+    assert not panel.lines and not Config.load().search_folders and Path(team).is_dir()
+    page.close_sources()
+    _wait_search(window)
+
+
 def test_the_button_under_the_mouse_is_found(window, online):
     window.Show()
     page = window.import_page
@@ -582,8 +651,8 @@ def test_no_trace_of_the_archives_on_the_results(window, online):
     wx.Yield()
     calls = []
     for name in ("Freeze", "Layout", "Thaw", "Refresh"):
-        real = getattr(page, name)
-        setattr(page, name, lambda *args, n=name, f=real: calls.append(n) or f(*args))
+        real = getattr(page.main, name)
+        setattr(page.main, name, lambda *args, n=name, f=real: calls.append(n) or f(*args))
     page._show_results(True)
     assert calls == ["Freeze", "Layout", "Thaw", "Refresh"]
 
@@ -654,3 +723,31 @@ def test_kimport_hides_and_closes_with_kicad(window, monkeypatch):
     kicad.windows, kicad.process = None, False  # not Windows: only the process is known
     window.on_kicad_timer(None)
     assert ends == ["closed"] * 2
+
+
+def test_work_is_shown_and_lists_can_be_sorted(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.go(mw.IMPORT)
+    hold = threading.Event()
+    window.worker.submit(hold.wait, lambda ok, res: None, label="Writing the changes to One…")
+    window.activity.update()
+    assert window.activity.spinner.running
+    assert window.tasks() == ["Writing the changes to One…"]
+    hold.set()
+    _wait(window)
+    window.activity.update()
+    assert not window.activity.spinner.running
+
+    window.add_archives([fx.samacsys(tmp_path), fx.generic(tmp_path)])
+    assert any(t.startswith("Analysing") for t in window.tasks())
+    _wait(window)
+    page = window.import_page
+    names = lambda: [page.list.GetItemText(i, 0) for i in range(page.list.GetItemCount())]  # noqa: E731
+    page.sorter.set(0)
+    assert names() == ["LIB_TPS62130RGTR.zip", "MYPART.zip"]
+    page.sorter.set(0, descending=True)
+    assert names() == ["MYPART.zip", "LIB_TPS62130RGTR.zip"]
+    for i in range(page.list.GetItemCount()):
+        page.list.Select(i, on=i == 0)                    # the selection follows its row
+    page.sorter.set(0)
+    assert [r.archive for r in page.selected()] == ["MYPART.zip"]
