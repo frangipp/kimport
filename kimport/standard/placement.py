@@ -18,11 +18,17 @@ from kimport.kicad.geometry import Box, Pad, union
 from kimport.standard.step_model import IDENTITY, Matrix, Point, apply, multiply
 
 Triple = Tuple[float, float, float]
+Corner = Tuple[float, float, float, int]          # x, y, z, and the solid it belongs to
 
 CONTACT = 0.03          # height above the lowest point that still touches the board
 REACH = 0.05            # a contact this far outside a pad still counts
 GOOD = 0.9              # share of the pads to reach for a placement to be trusted
 POOR = 0.6              # below this, nothing is proposed
+NEAR = 0.12             # the leads of a part are not all at the same height
+EQUAL = 0.2             # two shares this close are as good
+KEPT = 0.05             # an origin that moved less than this is the same
+CLEARER = 0.1           # what tells two angles apart: share of the drawing found in the model
+LARGER = 2              # a contact face up to this many times its pad may be the one of the pad
 FLOATING = 0.05         # height error that is worth correcting
 SAME = 0.5              # two placements this close to the outline are as good
 PIN = 0.3               # a pin goes at least this far below the board
@@ -89,6 +95,7 @@ class _Fit(NamedTuple):
     level: float                     # height of the board in the model
     tip: float                       # height of the end of the shortest pin
     shift: Tuple[float, float]       # what would centre the pins in the holes
+    own: float                       # share of the pads touched by a solid that touches no other
 
 
 class _Pads:
@@ -102,6 +109,7 @@ class _Pads:
         flat = [p for p in pads if not p.hole and p.kind != "np_thru_hole"
                 and not any(_within(p.box, *h.box.center) for h in holes)]
         self.holes, self.count = len(holes), len(holes) + len(flat)     # then the bare holes
+        self.names = [p.number or str(i) for i, p in enumerate(holes + flat)]
         self.boxes = [Box(b.x1, -b.y2, b.x2, -b.y1).grown(REACH)
                       for b in (p.box for p in holes + flat + bare)]
         self.drills = [Box(h.x1, -h.y2, h.x2, -h.y1).grown(REACH) for h in (p.hole for p in holes)]
@@ -115,13 +123,17 @@ class _Pads:
         return [i for i in self.cells.get((int(x // self.CELL), int(y // self.CELL)), ())
                 if _within(self.boxes[i], x, y)]
 
-    def fit(self, points: Sequence[Point], dx: float, dy: float, tight: bool = False) -> _Fit:
-        """``points``: those of the model, the lowest first. ``tight``: what is over the copper
+    def fit(self, corners: Sequence[Corner], dx: float, dy: float, tight: bool = False) -> _Fit:
+        """``corners``: those of the model, the lowest first. ``tight``: what is over the copper
         of a hole, such as the shoulder of a pin, rests on the board."""
-        level, below, contacts = None, {}, {}
-        for x, y, z in points:
+        level: Optional[float] = None
+        below: Dict[int, List[Point]] = {}
+        contacts: Dict[Tuple[float, float], List[int]] = {}
+        faces: Dict[int, List[Tuple[float, float]]] = {}
+        near: Dict[int, set] = {}                   # pads that each solid touches, or nearly
+        for x, y, z, solid in corners:
             x, y = x + dx, y + dy
-            if level is not None and z > level + CONTACT:
+            if level is not None and z > level + NEAR:
                 break
             pads = self.under(x, y)
             hole = next((i for i in pads if i >= self.count or i < self.holes
@@ -130,19 +142,40 @@ class _Pads:
                 below.setdefault(hole, []).append((x, y, z))
                 continue
             level = z if level is None else level
-            contacts[round(x, 2), round(y, 2)] = [i for i in pads if i < self.count]
+            pads = [i for i in pads if i < self.count]
+            near.setdefault(solid, set()).update(pads)
+            if z <= level + CONTACT:
+                contacts[round(x, 2), round(y, 2)] = pads
+                faces.setdefault(solid, []).append((x, y))
         if level is None:                    # all of it is over the holes
-            level = points[-1][2]
+            level = corners[-1][2]
+        hits = list(contacts.values())
+        for solid, face in faces.items():
+            larger = self._larger(face) if len(face) > 2 else None
+            if larger is not None:
+                hits.append(larger)
+                near[solid].update(larger)
         deep = {i: [p for p in part if p[2] < level - PIN] for i, part in below.items()}
         pins = {i: part for i, part in deep.items() if part and i < self.holes}
         moves = [_between(Box.around(p[:2] for p in part), self.boxes[i].center)
                  for i, part in pins.items()] or [(0.0, 0.0)]
-        inside = sum(map(bool, contacts.values())) / max(1, len(contacts))
-        return _Fit(round(len(set(pins).union(*contacts.values())) / self.count, 3),
+        inside = sum(map(bool, hits)) / max(1, len(hits))
+        own = [part for part in near.values() if len({self.names[i] for i in part}) == 1]
+        return _Fit(round(len(set(pins).union(*near.values())) / self.count, 3),
                     round(len(pins) / max(1, self.holes), 3),
                     round(inside, 2) if self.count > self.holes else 1.0, level,
                     max((part[0][2] for part in pins.values()), default=0.0),
-                    (sum(m[0] for m in moves) / len(moves), sum(m[1] for m in moves) / len(moves)))
+                    (sum(m[0] for m in moves) / len(moves), sum(m[1] for m in moves) / len(moves)),
+                    round(len(set(pins).union(*own)) / self.count, 3))
+
+    def _larger(self, face: Sequence[Tuple[float, float]]) -> Optional[List[int]]:
+        """The pad under the middle of a contact whose corners are all beside it."""
+        box = Box.around(face)
+        if min(box.width, box.height) <= CONTACT or any(self.under(x, y) for x, y in face):
+            return None
+        return [i for i in self.under(*box.center) if i < self.count
+                and box.width <= LARGER * self.boxes[i].width
+                and box.height <= LARGER * self.boxes[i].height]
 
 
 def _within(b: Box, x: float, y: float) -> bool:
@@ -154,8 +187,9 @@ def _between(box: Box, center: Tuple[float, float]) -> Tuple[float, float]:
     return center[0] - box.center[0], center[1] - box.center[1]
 
 
-def _lowest_first(m: Matrix, points: Sequence[Point]) -> List[Point]:
-    return sorted((apply(m, p) for p in points), key=lambda p: p[2])
+def _lowest_first(m: Matrix, solids: Sequence[Sequence[Point]]) -> List[Corner]:
+    return sorted({(*apply(m, p), i) for i, s in enumerate(solids) for p in s},
+                  key=lambda p: p[2])
 
 
 def _volume(solid: Sequence[Point]) -> float:
@@ -163,29 +197,39 @@ def _volume(solid: Sequence[Point]) -> float:
 
 
 def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional[Box],
-          current: Placement) -> Verdict:
+          current: Placement, drawn: Sequence[Tuple[float, float]] = ()) -> Verdict:
     """Is the model well placed? If not, where should it be? ``body``: outline of the
     component on the fabrication layer, if the footprint has one."""
-    points = sorted({p for s in solids for p in s})
     target = _Pads(pads)
-    if not target.count or not points:
+    if not target.count or not any(solids):
         return Verdict(0, 0, None, note="no pad to compare with")
     outline = Box(body.x1, -body.y2, body.x2, -body.y1) if body else None
-    now = target.fit(_lowest_first(current.matrix, points), 0, 0)
+    # The outline on the fabrication layer is the one of the case, or of the whole component.
+    case = max(solids, key=_volume)
+
+    def turn(m: Matrix) -> Tuple[List[Corner], List[Box]]:
+        corners = _lowest_first(m, solids)
+        return corners, [Box.around(apply(m, p)[:2] for p in case),
+                         Box.around(c[:2] for c in corners)]
+
+    def far(parts: Sequence[Box], dx: float, dy: float) -> float:
+        """Distance between the outline that is drawn and the one of the model."""
+        return min(outline.farthest_side(Box(b.x1 + dx, b.y1 + dy, b.x2 + dx, b.y2 + dy))
+                   for b in parts) if outline else 0.0
+
+    placed, parts = turn(current.matrix)
+    now, now_far = target.fit(placed, 0, 0), far(parts, 0, 0)
     # Pins may hold the component above the board, as long as they go through it.
-    height_ok = abs(now.level) <= FLOATING or (now.filled == 1 and now.level > 0
+    height_ok = -NEAR <= now.level <= FLOATING or (now.filled == 1 and now.level > 0
                                                and now.tip < -PIN)
 
-    # The outline on the fabrication layer is the one of the case, without the leads.
-    case = max(solids, key=_volume)
     centers = [union(*target.boxes[:target.count]).center]
-    if target.holes:
-        centers.append(Box.around(b.center for b in target.boxes[:target.holes]).center)
+    centers += [Box.around(b.center for b in part).center
+                for part in (target.boxes[:target.holes], target.boxes[target.count:]) if part]
     found: List[Tuple[Tuple[float, ...], Placement]] = []
-    for rotate in _rotations():
-        m = Placement(rotate=rotate).matrix
-        turned = _lowest_first(m, points)
-        parts = [Box.around(apply(m, p)[:2] for p in part) for part in (case, points)]
+    order = {rotate: i for i, rotate in enumerate(_rotations())}
+    for rotate in order:
+        turned, parts = turn(Placement(rotate=rotate).matrix)
         touch = Box.around(p[:2] for p in turned if p[2] <= turned[0][2] + CONTACT)
         moves = [current.offset[:2]] + [_between(p, outline.center) for p in parts if outline]
         moves += [_between(touch, c) for c in centers]
@@ -199,15 +243,21 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
             tight = target.fit(turned, dx, dy, True) if fit.filled else fit
             passes = tight[:3] == fit[:3]        # the pins are thin enough for the holes
             fit = tight if passes else fit
-            far = min(outline.farthest_side(Box(p.x1 + dx, p.y1 + dy, p.x2 + dx, p.y2 + dy))
-                      for p in parts) if outline and target.holes else 0
             offset = (round(dx, 3) + 0.0, round(dy, 3) + 0.0, round(-fit.level, 3) + 0.0)
-            found.append(((*fit[:3], passes, -far), Placement(offset, rotate)))
-    found.sort(key=lambda f: f[0], reverse=True)
+            found.append(((fit.touched, fit.filled, passes, -far(parts, dx, dy), fit.inside,
+                           fit.own), Placement(offset, rotate)))
+    # A solid that touches several pads is the case, not a lead: such contacts count for half.
+    found.sort(key=lambda f: (f[0][0] >= POOR, f[0][0] + f[0][5], *f[0][1:5]), reverse=True)
     top = found[0][0]                        # the outline only tells equal ones apart
-    best = [p for score, p in found if score[:4] == top[:4] and score[4] >= top[4] - SAME]
+    same = min(SAME, outline.longest / 10) if outline else 0
+    good = [f for f in found if f[0][:3] == top[:3] and f[0][5] == top[5]
+            and f[0][3] >= top[3] - same]
+    inside = max(score[4] for score, _ in good)
+    best = [p for score, p in good if score[4] >= inside - EQUAL]
+    best.sort(key=lambda p: order[p.rotate])
     if (now.touched >= top[0] - 0.02 and now.touched >= POOR and now.filled >= top[1] - 0.02
-            and now.inside >= top[2] - 0.2 and height_ok):
+            and (now.inside >= inside - 0.2 or outline and now_far <= same - top[3])
+            and height_ok):
         return Verdict(now.touched, now.touched, None)
     if target.holes and now[:2] >= top[:2]:
         x, y, z = current.offset
@@ -218,17 +268,50 @@ def check(solids: Sequence[Sequence[Point]], pads: Sequence[Pad], body: Optional
     if top[1] < 1 and top[0] < (POOR if top[1] or not target.holes else GOOD):
         return Verdict(now.touched, top[0], None, note="not checked: the contacts of the model do "
                                                        "not match the pads")
-    # A square package fits in four ways: only its marks, or the current angle, can tell.
-    same_angle = [p for p in best if p.rotate == current.rotate]
-    chosen, note = (same_angle or best)[0], ""
-    sure = top[0] >= GOOD
-    if not same_angle and len({p.rotate for p in best}) > 1:
-        marked = [p for p in best if _mark_is_at_pin_1(solids, pads, p)]
-        if len({p.rotate for p in marked}) == 1:
-            chosen = marked[0]
-        else:
-            sure, note = False, "several angles fit: check where pin 1 is"
-    return Verdict(now.touched, top[0], chosen, sure, note)
+    chosen, clear = _choose(best, solids, pads, drawn, current)
+    return Verdict(now.touched, top[0], chosen, clear and top[0] >= GOOD,
+                   "" if clear else "several angles fit: check where pin 1 is")
+
+
+def _choose(best: Sequence[Placement], solids, pads: Sequence[Pad],
+            drawn: Sequence[Tuple[float, float]], current: Placement) -> Tuple[Placement, bool]:
+    """The right one among the placements that fit as well, and whether it is clear."""
+    ways = list({p.rotate: p for p in reversed(best)}.values())[::-1]
+    if len(ways) == 1:
+        return ways[0], True
+    # Most models only miss a rotation: their origin is already the one of the footprint.
+    ways = [p for p in ways if math.dist(p.offset, current.offset) <= KEPT] or ways
+    if len(ways) == 1:
+        return ways[0], True
+    looks = [{(round(x, 1), round(y, 1), round(z, 1))
+              for x, y, z, _ in _lowest_first(p.matrix, solids)} for p in ways]
+    if all(_alike(looks[0], look) for look in looks[1:]):
+        return ways[0], True
+    shares = [_share_drawn(look, drawn) for look in looks]
+    first, second = sorted(shares, reverse=True)[:2]
+    if first >= second + CLEARER:
+        return ways[shares.index(first)], True
+    marked = [p for p in ways if _mark_is_at_pin_1(solids, pads, p)]
+    if len(marked) == 1:
+        return marked[0], True
+    same_angle = [p for p in ways if p.rotate == current.rotate]
+    return (same_angle or ways)[0], False
+
+
+def _alike(a, b) -> bool:
+    """The same corners, give or take the rounding."""
+    near = [(i / 10, j / 10, k / 10) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)]
+    return all(any((round(x + i, 1), round(y + j, 1), round(z + k, 1)) in b for i, j, k in near)
+               for x, y, z in a)
+
+
+def _share_drawn(look, drawn: Sequence[Tuple[float, float]]) -> float:
+    """Share of the corners drawn on the footprint that are corners of the model."""
+    seen = {(x, y) for x, y, _ in look}
+    near = [(i / 10, j / 10) for i in (-2, -1, 0, 1, 2) for j in (-2, -1, 0, 1, 2)]
+    corners = {(round(x, 1), round(-y, 1)) for x, y in drawn}
+    return sum(any((round(x + i, 1), round(y + j, 1)) in seen for i, j in near)
+               for x, y in corners) / max(1, len(corners))
 
 
 def _mark_is_at_pin_1(solids, pads: Sequence[Pad], placement: Placement) -> bool:

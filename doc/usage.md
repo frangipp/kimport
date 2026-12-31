@@ -201,25 +201,19 @@ stays `GND` and the number is visible. Grounds and supplies are ticked for you. 
 tick them. Pins marked as not connected are never stacked. The place of the removed pins stays
 empty.
 
-**3D model position.** The fix is not ticked for you when kimport is not sure: less than 90 %
-of the pads are under a contact, or the part fits at several angles and nothing shows where
-pin 1 is. Look at the drawing from above, then tick it. The position is not checked, and a
-line says why, when:
-
-- the footprint has through-hole pads;
-- the model is a VRML file, or has a scale in the footprint;
-- the contacts of the model do not match the pads: it may be the model of another part.
-
 **3D model position.** Works for surface mount parts, through-hole parts, and parts with both.
 The fix is ticked when one place clearly fits. It is not ticked when you have to decide:
 
-- "several angles fit: check where pin 1 is": the pins also go in the other way round (DIP,
-  capacitor, terminal block). Compare the model with the pin 1 mark or the + sign.
+- "several angles fit: check where pin 1 is": the pins also go in the other way round, and
+  neither the model nor the drawing of the footprint tells which way is right. Compare the
+  model with the pin 1 mark or the + sign.
+- Less than 90 % of the pads have a contact or a pin.
 - "only the height looks wrong: check it": the pins are in the right holes, but the part is
   above or below the board.
 
 "Not checked" means that no place was found, for example a connector sunk in a cutout of the
-board: the model stays as it was in the archive. How it works, and its limits:
+board, or the model of another part: the model stays as it was in the archive. A VRML model, or
+one with a scale in the footprint, is never checked. How it works, and its limits:
 [Position of the 3D models](model-placement.md).
 
 A component already in the library is not changed, unless you import it again.

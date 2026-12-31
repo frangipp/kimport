@@ -63,8 +63,10 @@ def place_model(plan: ImportPlan, state: State, options, item: FootprintItem, na
         state.notes.append(f"{item.model.name}: position not checked (the model is scaled)")
         return fp
     if id(item) not in state.verdicts:         # slow: the pads and the model never change
+        drawn = [p for layer in ("F.Fab", "F.SilkS") for shape in geo.shapes(fp, layer)
+                 for p in geo.points_of(shape)]
         state.verdicts[id(item)] = placement.check(
-            solids, geo.pads(fp), geo.body_box(fp), current)
+            solids, geo.pads(fp), geo.body_box(fp), current, drawn)
     verdict = state.verdicts[id(item)]
     if verdict.placement is None:
         state.notes.append(f"{item.model.name}: " + (

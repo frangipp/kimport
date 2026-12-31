@@ -224,9 +224,10 @@ the same kind of plan from an existing library.
   there, on a pin of the same name. It uses the notation of KiCad 10, `[1,2,5-7]`, that
   connects one pin to several pads.
 - **The place of a 3D model is found from its contacts.** Each way of laying the model on one
-  of its faces is tried, with a few moves (centred on the body, on the pads). The score is the
-  share of the pads under a corner of the model that touches the board, or under the centre of
-  a contact larger than its pad. From 90 %, the fix is sure; under 60 %, nothing is proposed.
+  of its faces is tried, with a few moves (centred on the body, on the pads, on the holes). The
+  score is the share of the pads that have a contact of the model or a pin in their hole, then
+  the distance to the outline that is drawn. From 90 %, the fix is sure if one angle is clearly
+  right; under 60 %, nothing is proposed.
 - **Configurations are flat.** One value per rule and per setting (`rules.py`), kept in the
   settings file next to the libraries, which only name the one they follow. A missing or
   unusable value is replaced by the one of kimport.
