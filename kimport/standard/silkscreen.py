@@ -20,12 +20,12 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from kimport.kicad import geometry as geo
 from kimport.kicad import items as ki
 from kimport.kicad.geometry import Box, fmt
+from kimport.kicad.pins import pad_numbers, pin_text, pins_of
 from kimport.kicad.sexpr import Node, QStr, dumps, find, find_all
 from kimport.standard.drawing import add_shape, line_style, new_format
 from kimport.standard.fixes import Context, noted, original_symbols, unsure
 from kimport.standard.outline import (Circle, Outline, Point, Segment, between, case_outline, depth, grown,
                                       inside, lines_of, to_box, to_segment)
-from kimport.standard.pins import pad_numbers, pin_text, pins_of
 from kimport.standard.rules import DOT, NO_MARK, TRIANGLE
 
 LAYER = "F.SilkS"

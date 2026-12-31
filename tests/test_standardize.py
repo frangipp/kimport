@@ -11,10 +11,10 @@ from kimport.importing.plan import FootprintItem, ImportPlan, SymbolItem
 from kimport.importing.sources import SourceInfo
 from kimport.kicad import geometry as geo
 from kimport.kicad import items as ki
+from kimport.kicad.pins import pin_ends, pin_text, pins_of
 from kimport.kicad.sexpr import dumps, find, find_all, parse
 from kimport.standard import engine as st
 from kimport.standard import outline
-from kimport.standard.pins import pin_ends, pin_text, pins_of
 from kimport.standard.placement import Placement, check
 from kimport.standard.silkscreen import is_mark
 from kimport.standard.rules import (BUILT_IN, DOT, KEEP_REFERENCES, KIMPORT, KLC, MERGE, NO_MARK,

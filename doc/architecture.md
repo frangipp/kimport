@@ -39,6 +39,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- | --- |
 | `sexpr.py` | Lossless S-expression parser and writer | Interpret or round numbers |
 | `items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or drawings |
+| `pins.py` | Units and pins of a symbol, pad numbers of a pin | Change anything |
 | `geometry.py` | Positions and sizes of pads and drawings; outline of the part (`body_box`), without the marks beside it | Change anything |
 | `tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
 | `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
@@ -62,6 +63,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `plan.py` | `ImportPlan`: the items read, their conflicts, the choices made; `ImportResult` | Read or write a library |
 | `reader.py` | `read_archive`: an archive becomes an `ImportPlan` | Look at the library |
 | `vrml.py` | The scale a VRML model needs in KiCad | Guess the scale of a file that has its own |
+| `pinout.py` | Checks the links: symbols without a footprint, pins without a pad, pads without a pin | Block an import; change anything |
 | `importer.py` | `Importer`: compares a plan with the library, then writes it | Write while analysing; apply a plan with an open conflict |
 | `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
@@ -88,7 +90,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model, or a VRML one |
 | `silkscreen.py` | The rule on the silkscreen: the line around the case, the pin 1 mark | Guess pin 1: a doubt leaves the fix unticked |
 | `outline.py` | The outline of the case on the fabrication layer, distances to it | Know the silkscreen |
-| `pins.py`, `drawing.py` | Read the pins; write positions, texts and lines | |
+| `drawing.py` | Writes positions, texts and lines | |
 | `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 
@@ -205,11 +207,14 @@ hide the others.
 4. **Link** each footprint to its 3D model (path already in the footprint, then same
    name, then the only one left, then a close name) and each symbol to its footprint. STEP
    files first, then VRML ones for the footprints that still have no model.
-5. **Compare** with the target library to find duplicates and conflicts.
+5. **Compare** with the target library to find duplicates and conflicts. The pins of each
+   symbol are compared with the pads of its footprint too (`pinout.py`), each time they are
+   shown: the fixes and the choices made for the conflicts change the answer.
 6. **Standardize** (always in the window, `--standardize` on the command line): each rule
    gives a fix or nothing. The items are rebuilt from their original state at every
    change, so any fix can be undone; then step 5 is done again. The names chosen by the user
-   are given last, and the links between the items follow them.
+   are given last, and the links between the items follow them. So do the footprint chosen for a
+   symbol, and the footprints left out (`engine.link`, `engine.leave_out`).
 7. **Write** the result using the chosen conflict policy, and add it to the history.
 
 Steps 1 to 6 produce an `ImportPlan` and leave the library untouched. In the window,

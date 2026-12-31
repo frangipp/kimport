@@ -382,10 +382,10 @@ class Session:
         self.cfg.save()
         return [self._standardize(s) for s in self.changes.imports if s.library in libraries]
 
-    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool
-                ) -> Updates:
-        """Apply or leave out one fix of a pending import."""
-        staged.plan.standard.choices[fix.key] = on
+    def set_fixes(self, staged: review.StagedImport, fixes: List[standardize.Fix], on: bool
+                  ) -> Updates:
+        """Apply or leave out some fixes of a pending import."""
+        staged.plan.standard.choices.update({f.key: on for f in fixes})
         return [self._standardize(staged)]
 
     def rename_item(self, staged: review.StagedImport, kind: str, item, name: str
@@ -396,6 +396,16 @@ class Session:
             return "", []
         error = standardize.rename(staged.plan, kind, item, name)
         return error, [] if error else [self._standardize(staged)]
+
+    def link_footprint(self, staged: review.StagedImport, symbol, footprint) -> Updates:
+        """Another footprint for a symbol of a pending import."""
+        standardize.link(staged.plan, symbol, footprint)
+        return [self._standardize(staged)]
+
+    def leave_out(self, staged: review.StagedImport, footprint, out: bool) -> Updates:
+        """Import a footprint or not, when a pending import has several."""
+        return [self._standardize(staged)] if standardize.leave_out(
+            staged.plan, footprint, out) else []
 
     def _standardize(self, staged: review.StagedImport) -> Tuple[review.StagedImport, Job]:
         options = self.cfg.standard(self.cfg.profile(staged.library))

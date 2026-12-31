@@ -44,6 +44,8 @@ registers the library in KiCad.
   [KiCad Library Convention](https://klc.kicad.org/) (fields, texts, line widths,
   courtyard), and a misplaced 3D model is laid on its pads. Every fix is shown before
   and after, and can be left out.
+- **Pins checked against pads**: a pin without a pad, or a pad without a pin, is told in red
+  before the import: the footprint is to correct by hand.
 - **Review before writing**: imports and removals wait in the Review step, where the
   whole library is shown as a tree (symbols, footprints, 3D models) with what will
   change, a small drawing of the selected part, and a filter. Nothing is written
@@ -115,7 +117,8 @@ Current limits:
 
 - Reopen the project in KiCad to see a newly created library.
 - In KiCad 10 the button only appears in the PCB editor.
-- If an archive offers several footprints for one symbol, you choose the link yourself.
+- If an archive has several footprints and none can be told to be the one of the symbol, you
+  choose it in the Standardize step.
 - The position of a 3D model is only checked for surface-mount parts.
 - A VRML (`.wrl`) model is only imported when the archive has no STEP model for the footprint.
   KiCad shows it in 3D but leaves it out of STEP exports, and its position is not checked.

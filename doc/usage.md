@@ -51,8 +51,9 @@ has nothing to do for now.
    archive is no longer there.
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
-   then tick them. What to check comes first, then the main changes; the others are listed
-   on request. The names of the symbol, footprint and 3D model can be changed above the
+   then tick them. Below the drawings come, in this order, the pins that do not match the pads
+   (in red), what to check, then the main changes; the others are listed on request. One line
+   stands for all the footprints that get the same fix. The names of the symbol, footprint and 3D model can be changed above the
    drawings. **Settings…** shows the configuration that the library follows. Click a
    drawing to enlarge it. See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
@@ -247,6 +248,40 @@ line says why, when:
 - the contacts of the model do not match the pads: it may be the model of another part.
 
 A component already in the library is not changed, unless you import it again.
+
+## Several footprints for one symbol
+
+Some archives give several footprints for one symbol. Ultra Librarian, for example, gives the same
+case with three sizes of pads: `X-L` (smaller, for dense boards), `X`, and `X-M` (larger, easier
+to solder by hand). The Standardize step then has a **Footprints** part, on the right of the fixes:
+
+- **uses**: the footprint that KiCad gives to the symbol. It is always imported. kimport takes the
+  one that the symbol names, or else the only one whose name looks like the symbol. If it cannot
+  tell, the component is marked `⚠ footprint to choose` until you choose;
+- **Import too**: the others are imported as well, unless you untick them. Any imported footprint
+  can be chosen later in KiCad.
+
+The drawings show the footprint of the symbol first; the list next to its name shows the others. A
+3D model shared by several footprints is written once.
+
+## Pins and pads
+
+KiCad links a pin to a pad by its number alone. kimport compares them as soon as an archive is
+added, and tells **in red** what does not match: in the log of the Import step, before the fixes in
+the Standardize step, and in the Review step, where the component is marked `✗ pins do not match`.
+It means that the footprint is not reliable as it is: compare it with the datasheet, and correct it
+by hand in KiCad.
+
+- **a pin without a pad**, or whose pad is a hole without copper: the signal would go nowhere on
+  the board. It is almost always an error in the archive, or the wrong footprint;
+- **a pad without a pin**: a contact that the symbol forgot, but also one that is not used (NC),
+  or a tab that only holds the part. Check in the datasheet.
+
+The import stays possible. If you keep the existing footprint or symbol in a
+conflict, that one is compared. Nothing is said about what is normal: several pads with the same
+number, pads without a number, holes without copper, vias under a thermal pad, pins of the type
+"no connect", and mounting tabs with a name such as `MP` or `SH1` when the pins only have
+numbers. A symbol whose footprint is not in the archive cannot be checked.
 
 ## Command line
 

@@ -154,6 +154,7 @@ class Pad:
     kind: str          # smd | thru_hole | np_thru_hole | connect
     shape: str
     box: Box
+    layers: Tuple[str, ...] = ()
 
 
 def pads(fp: Node) -> List[Pad]:
@@ -167,7 +168,8 @@ def pads(fp: Node) -> List[Pad]:
         half_w = (abs(w * math.cos(a)) + abs(h * math.sin(a))) / 2
         half_h = (abs(w * math.sin(a)) + abs(h * math.cos(a))) / 2
         out.append(Pad(str(p[1]), str(p[2]), str(p[3]),
-                       Box(at[0] - half_w, at[1] - half_h, at[0] + half_w, at[1] + half_h)))
+                       Box(at[0] - half_w, at[1] - half_h, at[0] + half_w, at[1] + half_h),
+                       tuple(map(str, (find(p, "layers") or [])[1:]))))
     return out
 
 

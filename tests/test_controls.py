@@ -17,6 +17,7 @@ def test_log_line_colours():
     assert line_colour("  + footprint A:B") == Dark.OK
     assert line_colour("  ! 3D model x is not linked") == Dark.WARN
     assert line_colour("✗ x.zip: unreadable archive") == Dark.ERROR
+    assert line_colour("  ✗ Symbol: the footprint has no pad for pin 2") == Dark.ALERT
     assert line_colour("  = symbol A (already present, identical)") == Dark.MUTED
     assert line_colour("Reference  : X") == Dark.FG
 

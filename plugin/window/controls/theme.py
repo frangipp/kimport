@@ -53,6 +53,7 @@ class Dark:
     OK = wx.Colour(125, 195, 140)
     WARN = wx.Colour(215, 180, 100)
     ERROR = wx.Colour(230, 125, 115)
+    ALERT = wx.Colour(255, 85, 75)       # not subtle: the footprint cannot be trusted
     # Row background in the list, by state.
     ROWS = {
         "Ready": wx.Colour(36, 56, 84),

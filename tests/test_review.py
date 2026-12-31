@@ -234,3 +234,26 @@ def test_copy_of_a_derived_symbol_brings_its_parent(cfg):
     a.write_symbols([*ki.top_symbols(parse(fx.sym("BASE"))), _derived("LEAF", "BASE")], "20241209")
     plan = Importer(b).plan_from_library(a, Component(["LEAF"]), "LEAF")
     assert [s.name for s in plan.symbols] == ["BASE", "LEAF"]
+
+
+def test_a_shared_3d_model_is_shown_once(cfg, dl):
+    lib = cfg.library("A")
+    changes = review.ChangeSet()
+    s = _stage(changes, lib, fx.three_sizes(dl))
+
+    def models():
+        (group, *_) = review.build_review(lib, [], changes)
+        return [(p.name, p.change) for p in group.parts if p.kind == "model"]
+
+    assert models() == [("F.step", review.ADD)]
+    review.apply_changes(lib, Importer(lib), [s], {})
+    changes.unstage(s)
+    (lib.model_dir / "F.step").write_text("another one")
+    node = parse((lib.fp_dir / "F.kicad_mod").read_text(encoding="utf-8"))
+    ki.set_property(node, "Value", "other")
+    lib.begin()
+    lib.write_footprint(node, "F")
+    s = _stage(changes, lib, fx.three_sizes(dl))
+    assert [f.name for f in s.plan.unresolved()] == ["F"]
+    (group, *_) = review.build_review(lib, [], changes)
+    assert [p.name for p in group.conflicts] == ["F"]     # the model is not a choice to make

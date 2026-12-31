@@ -21,10 +21,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from kimport.importing import pinout
 from kimport.importing.catalog import IMPORTED, Entry
 from kimport.importing.importer import Importer, free_item_name
 from kimport.importing.plan import ImportPlan, ImportResult
 from kimport.kicad import items as ki
+from kimport.kicad.geometry import Pad, pads
 from kimport.kicad.sexpr import SExprError, parse_file
 from kimport.libraries.library import Component, Library
 
@@ -91,10 +93,13 @@ class Group:
     subtitle: str = ""        # archive and source
     entry: Optional[Entry] = None
     staged: Optional[StagedImport] = None
+    unlinked: List[str] = field(default_factory=list)     # symbols whose footprint is to choose
+    pin_errors: List[str] = field(default_factory=list)   # pins without a pad, pads without a pin
 
     @property
     def conflicts(self) -> List[Part]:
-        return [p for p in self.parts if p.change == CONFLICT]
+        """The parts that wait for a choice. A 3D model follows its footprint."""
+        return [p for p in self.parts if p.change == CONFLICT and p.item is not None]
 
     @property
     def changed(self) -> bool:
@@ -189,12 +194,16 @@ class LibraryContent:
     footprints: Dict[str, List[str]] = field(default_factory=dict)    # footprint -> 3D file names
     models: List[str] = field(default_factory=list)
     extends: Dict[str, Optional[str]] = field(default_factory=dict)   # symbol -> parent symbol
+    pins: Dict[str, pinout.Contacts] = field(default_factory=dict)    # symbol -> its pins
+    pads: Dict[str, List[Pad]] = field(default_factory=dict)          # footprint -> its pads
 
     @classmethod
     def read(cls, lib: Library) -> "LibraryContent":
         out = cls()
         if lib.sym_file.exists():
-            for s in ki.top_symbols(lib.load_symbols()):
+            symbols = ki.top_symbols(lib.load_symbols())
+            out.pins = pinout.pins_by_number(symbols)
+            for s in symbols:
                 link = ki.get_property(s, "Footprint") or ""
                 nick, _, fp = link.rpartition(":")
                 out.symbols[ki.symbol_name(s)] = fp if fp and nick in ("", lib.name) else None
@@ -202,7 +211,9 @@ class LibraryContent:
         if lib.fp_dir.is_dir():
             for p in sorted(lib.fp_dir.glob("*.kicad_mod")):
                 try:
-                    models = [ki.model_basename(m) for m in ki.footprint_models(parse_file(p))]
+                    node = parse_file(p)
+                    models = [ki.model_basename(m) for m in ki.footprint_models(node)]
+                    out.pads[p.stem] = pads(node)
                 except (OSError, ValueError, SExprError, UnicodeDecodeError):
                     models = []
                 out.footprints[p.stem] = models
@@ -274,8 +285,10 @@ def _existing_groups(lib: Library, entries: Iterable[Entry],
         if e.library != lib.name or e.status != IMPORTED:
             continue
         comp = e.component
+        linked = {content.symbols.get(s) for s in comp.symbols}
+        footprints = sorted(comp.footprints, key=lambda f: f not in linked)   # shown first
         parts = (take("symbol", [s for s in comp.symbols if s in content.symbols])
-                 + take("footprint", [f for f in comp.footprints if f in content.footprints])
+                 + take("footprint", [f for f in footprints if f in content.footprints])
                  + take("model", [models[m.lower()] for m in comp.models if m.lower() in models]))
         if parts:
             key = "kimport:" + "|".join(sorted(comp.symbols) + sorted(comp.footprints))
@@ -325,29 +338,57 @@ def _staged_group(lib: Library, staged: StagedImport, content: LibraryContent) -
     origin = f"copied from {plan.from_library}" if plan.from_library else staged.archive
     g = Group(staged.key, plan.reference or staged.archive, STAGED,
               subtitle=" · ".join(x for x in (origin, src) if x), staged=staged)
+    g.unlinked, g.pin_errors = pinout.unlinked(plan), pinout.errors(plan, content)
     models = {m.lower(): m for m in content.models}
     for s in plan.symbols:
         change, note = _conflict_change(s, set(content.symbols))
         g.parts.append(Part("symbol", s.name, change, note, item=s))
-    for f in plan.footprints:
+    linked = plan.linked()
+    footprints = [f for f in plan.footprints if not f.left_out]
+    several = len(footprints) > 1
+    files: List[Part] = []
+    for f in linked + [f for f in footprints if all(f is not x for x in linked)]:
         change, note = _conflict_change(f, set(content.footprints))
-        g.parts.append(Part("footprint", f.name, change, note, item=f))
-        if f.model is None:
-            continue
-        name = f.model_name
-        if change in (KEEP, CONFLICT):  # nothing is written yet / at all
-            mchange, mnote = (KEEP, "") if change == KEEP else (CONFLICT, "follows its footprint")
-        elif name.lower() not in models:
-            mchange, mnote = ADD, ""
-        elif _same_file(f.model, lib.model_dir / models[name.lower()]):
-            mchange, mnote = IDENTICAL, "already in the library"
-        elif change == REPLACE:
-            mchange, mnote = REPLACE, "replaces the existing one"
-        else:
-            mchange, mnote = RENAME, "a different file has this name: added as " + _free_file(
-                name, set(content.models))
-        g.parts.append(Part("model", name, mchange, mnote))
+        g.parts.append(Part("footprint", f.name, change, note or _users(plan, f, several), item=f))
+        if f.model is not None:
+            files.append(_model_part(lib, f, change, models, content))
+    g.parts += _once(files)
     return g
+
+
+def _users(plan: ImportPlan, footprint, several: bool) -> str:
+    """Which symbols use a footprint, when the import has several."""
+    names = [s.name for s in plan.symbols if plan.footprint_of(s) is footprint] if several else []
+    return "used by " + ", ".join(names) if names else ""
+
+
+def _model_part(lib: Library, f, change: str, models: Dict[str, str],
+                content: LibraryContent) -> Part:
+    """What happens to the 3D file of a footprint."""
+    name = f.model_name
+    if change == KEEP:                 # nothing is written
+        return Part("model", name, KEEP)
+    if change == CONFLICT:             # nothing is decided yet
+        return Part("model", name, CONFLICT, "follows its footprint")
+    if name.lower() not in models:
+        return Part("model", name, ADD)
+    if _same_file(f.model, lib.model_dir / models[name.lower()]):
+        return Part("model", name, IDENTICAL, "already in the library")
+    if change == REPLACE:
+        return Part("model", name, REPLACE, "replaces the existing one")
+    return Part("model", name, RENAME, "a different file has this name: added as " + _free_file(
+        name, set(content.models)))
+
+
+def _once(files: List[Part]) -> List[Part]:
+    """One part for a 3D file that several footprints share: it is written once. What a footprint
+    writes counts more than what another one does not write."""
+    written = {p.name for p in files if p.change not in (KEEP, CONFLICT)}
+    out: Dict[Tuple[str, str], Part] = {}
+    for p in files:
+        if p.change not in (KEEP, CONFLICT) or p.name not in written:
+            out.setdefault((p.name, p.change), p)
+    return list(out.values())
 
 
 def _same_file(a, b) -> bool:
@@ -400,6 +441,16 @@ def filter_groups(groups: List[Group], text: str = "", mode: str = "all") -> Lis
 def totals(groups: List[Group]) -> Counter:
     """Number of parts by (change, kind)."""
     return Counter((p.change, p.kind) for g in groups for p in g.parts)
+
+
+def unlinked(groups: List[Group]) -> int:
+    """Imports with a footprint to choose."""
+    return sum(bool(g.unlinked) for g in groups)
+
+
+def pin_errors(groups: List[Group]) -> int:
+    """Imports whose pins and pads do not match."""
+    return sum(bool(g.pin_errors) for g in groups)
 
 
 def unresolved(groups: List[Group]) -> int:

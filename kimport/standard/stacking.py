@@ -8,11 +8,11 @@ import re
 from collections import Counter
 from typing import List, Optional, Tuple
 
+from kimport.kicad.pins import (base_name, natural, over_a_pin, pad_numbers, pin_ends, pin_lines,
+                                pin_text, pins_of, units_of)
 from kimport.kicad.sexpr import Node, QStr, find, find_all, head
 from kimport.standard.drawing import is_hidden, set_font
 from kimport.standard.fixes import Fix, State, untouchable
-from kimport.standard.pins import (base_name, over_a_pin, pad_numbers, pin_ends, pin_lines,
-                                   pin_text, pins_of, units_of)
 from kimport.standard.rules import MERGE
 
 ROOM = 7.62                 # mm around a stacked pin, enough for a number on several lines
@@ -55,11 +55,6 @@ def _signal(suffix: str, pin: Node) -> Optional[Tuple[str, str]]:
     return suffix, base
 
 
-def _natural(text: str) -> List:
-    """Sort key: A2 before A10."""
-    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", text)]
-
-
 def _same_signal(name: str, numbered: bool) -> Tuple[bool, bool, str]:
     """``sure``, ``applied`` and ``note`` of a fix. Two outputs or two inputs of the same name
     may belong to two channels: only grounds and supplies are sure."""
@@ -97,7 +92,7 @@ def _stack(sym: Node, pins: List[Node], name: str, options) -> str:
     kinds = [str(p[1]) for p in pins]
     first[1] = min(kinds, key=lambda k: {"power_in": 0, "power_out": 1, "passive": 3,
                                          "unspecified": 4}.get(k, 2))
-    numbers = sorted({n for p in pins for n in pad_numbers(p)}, key=_natural)
+    numbers = sorted({n for p in pins for n in pad_numbers(p)}, key=natural)
     name += f"[{len(numbers)}]" if options["stack_count"] else ""
     find(first, "name")[1] = QStr(name)
     find(first, "number")[1] = QStr(f"[{','.join(numbers)}]")

@@ -520,8 +520,15 @@ class MainFrame(wx.Frame):
         self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
         self._update_fixes(jobs)
 
-    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool) -> None:
-        self._update_fixes(self.session.set_fix(staged, fix, on))
+    def set_fixes(self, staged: review.StagedImport, fixes: List[standardize.Fix],
+                  on: bool) -> None:
+        self._update_fixes(self.session.set_fixes(staged, fixes, on))
+
+    def link_footprint(self, staged: review.StagedImport, symbol, footprint) -> None:
+        self._update_fixes(self.session.link_footprint(staged, symbol, footprint))
+
+    def leave_out(self, staged: review.StagedImport, footprint, out: bool) -> None:
+        self._update_fixes(self.session.leave_out(staged, footprint, out))
 
     def rename_item(self, staged: review.StagedImport, kind: str, item, name: str) -> str:
         """Returns why it is refused, if it is."""

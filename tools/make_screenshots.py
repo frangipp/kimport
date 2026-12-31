@@ -179,7 +179,7 @@ def take() -> None:
         page = frame.standardize_page
         for fix in page.selected().plan.standard.fixes:
             if fix.rule == "model":                  # not sure: a symmetrical package
-                frame.set_fix(page.selected(), fix, True)
+                frame.set_fixes(page.selected(), [fix], True)
         yield
         grab("kimport_standardize.png")
         page.open_settings()

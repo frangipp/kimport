@@ -188,7 +188,7 @@ def test_standardize_step(session, tmp_path):
     assert "Manufacturer_Name" in str(symbol.node)
     _update(session, session.set_value("fields", True))
     fix = next(f for f in staged.plan.standard.fixes if f.rule == "fields")
-    _update(session, session.set_fix(staged, fix, False))
+    _update(session, session.set_fixes(staged, [fix], False))
     assert "Manufacturer_Name" in str(symbol.node)
     session.applied(session.apply_job()())
     assert "Manufacturer_Name" in session.libraries["A"].sym_file.read_text()
@@ -209,16 +209,16 @@ def test_only_the_last_click_counts(session, tmp_path):
     _stage(session, _add(session, fx.generic(tmp_path)))
     (staged,) = session.staged()
     fix = next(f for f in staged.plan.standard.fixes if f.applied)
-    ((_, first),) = session.set_fix(staged, fix, False)
+    ((_, first),) = session.set_fixes(staged, [fix], False)
     old = first()
-    ((_, second),) = session.set_fix(staged, fix, True)
+    ((_, second),) = session.set_fixes(staged, [fix], True)
     revision = staged.plan.standard.revision
     session.standardized(staged, True, old)                # overtaken: not shown
     assert staged.plan.standard.revision == revision and session.updating
     session.standardized(staged, *_run(second))
     assert next(f for f in staged.plan.standard.fixes if f.key == fix.key).applied
 
-    ((_, late),) = session.set_fix(staged, fix, False)
+    ((_, late),) = session.set_fixes(staged, [fix], False)
     session.unstage([staged])                              # cancelled before the result
     assert session.standardized(staged, *_run(late)) == "" and not session.updating
 
@@ -293,3 +293,59 @@ def test_a_name_that_is_free_solves_a_conflict(session, tmp_path):
     session.review_groups()
     assert [x.name for x in staged.plan.unresolved()] == [staged.plan.symbols[0].name]
     assert footprint.conflict is None              # the symbol now has another link
+
+
+def test_the_footprints_of_an_import_are_chosen(session, tmp_path):
+    """Several footprints: the one of the symbol, and which of the others are imported."""
+    _stage(session, _add(session, fx.three_sizes(tmp_path)))
+    (staged,) = session.staged()
+    plan, (symbol,) = staged.plan, staged.plan.symbols
+    small, large, normal = plan.footprints
+    assert plan.linked() == [normal]
+    assert [plan.pad_sizes(f) for f in plan.footprints] == ["smaller pads", "larger pads", ""]
+    assert session.leave_out(staged, normal, True) == []           # its symbol needs it
+    _update(session, session.leave_out(staged, large, True))
+    assert not any(f.item == "F-M" for f in plan.standard.fixes)   # nothing left to look at
+    (group,) = session.review_groups()
+    assert [(p.kind, p.name) for p in group.parts] == [
+        ("symbol", "X"), ("footprint", "F"), ("footprint", "F-L"), ("model", "F.step")]
+    assert "used by X" in group.parts[1].note and not group.parts[2].note
+
+    _update(session, session.link_footprint(staged, symbol, large))    # so it is imported
+    assert plan.linked() == [large] and not large.left_out
+    _update(session, session.rename_item(staged, "footprint", large, "BIG")[1])
+    assert plan.linked() == [large] and symbol.footprint == "BIG"
+    _update(session, session.leave_out(staged, normal, True))
+    report = session.apply_job()()
+    session.applied(report)
+    lib = session.active_library()
+    assert lib.footprint_names() == ["BIG", "F-L"]
+    assert ki.get_property(ki.top_symbols(lib.load_symbols())[0], "Footprint") == "A:BIG"
+    assert report.text().count("3D model F.step") == 1
+    (group,) = session.review_groups()                             # the same order afterwards
+    assert [p.name for p in group.parts] == ["X", "BIG", "F-L", "F.step"]
+
+
+def test_a_symbol_without_a_footprint_gets_one(session, tmp_path):
+    _stage(session, _add(session, fx.two_variants(tmp_path)))
+    (staged,) = session.staged()
+    plan, (symbol,) = staged.plan, staged.plan.symbols
+    (group,) = session.review_groups()
+    assert "footprint to choose" in group.unlinked[0] and not group.pin_errors
+    _update(session, session.link_footprint(staged, symbol, plan.footprints[1]))
+    (group,) = session.review_groups()
+    assert symbol.footprint == "B" and group.unlinked == []
+
+
+def test_an_import_keeps_at_least_one_item(session, tmp_path):
+    folder = tmp_path / "part"
+    folder.mkdir()
+    for name in "AB":
+        (folder / f"{name}.kicad_mod").write_text(fx.fp(name))
+    _stage(session, _add(session, folder))
+    (staged,) = session.staged()
+    first, second = staged.plan.footprints
+    _update(session, session.leave_out(staged, first, True))
+    assert first.left_out and session.leave_out(staged, second, True) == []
+    _update(session, session.leave_out(staged, first, False))
+    assert not first.left_out
