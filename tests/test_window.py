@@ -270,7 +270,8 @@ def test_resolve_every_conflict_at_once(window, tmp_path):
     window.go(mw.REVIEW)
     page = window.review_page
     (group,) = [g for g in page.groups if g.conflicts]
-    assert any(p.kind == "model" and p.item is None for p in group.conflicts)
+    assert any(p.kind == "model" and p.item is None and p.change == "conflict"
+               for p in group.parts)
     assert page.resolve_btn.IsEnabled() and not page.apply_btn.IsEnabled()
     page.resolve_all("replace")
     assert page.apply_btn.IsEnabled() and not page.resolve_btn.IsEnabled()
