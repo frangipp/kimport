@@ -45,6 +45,7 @@ _FUNCTIONS = {
     "glViewport": (_I,) * 4, "glClearColor": (_F,) * 4, "glClear": (_I,),
     "glEnable": (_I,), "glDisable": (_I,), "glBlendFunc": (_I, _I), "glDepthMask": (ctypes.c_ubyte,),
     "glMatrixMode": (_I,), "glLoadIdentity": (), "glFrustum": (_D,) * 6,
+    "glOrtho": (_D,) * 6,
     "glTranslatef": (_F,) * 3, "glRotatef": (_F,) * 4, "glScalef": (_F,) * 3,
     "glMultMatrixf": (_P,), "glPushMatrix": (), "glPopMatrix": (),
     "glLightfv": (_I, _I, _P), "glLightModelfv": (_I, _P), "glLightModeli": (_I, _I),
@@ -99,6 +100,7 @@ class ModelView(wx.Panel):
         self.on_fail = on_fail
         self.scene: Optional[Scene] = None
         self.drawn = False                     # the scene was drawn at least once
+        self.orthographic = False                      # orthographic: no perspective
         self._lists: List[int] = []            # what is solid, then each clear mesh, bottom first
         self._context = None
         self._drag: Optional[wx.Point] = None
@@ -144,6 +146,11 @@ class ModelView(wx.Panel):
         self.zoom, self.shift = 1.0, (0.0, 0.0)
         if hasattr(self, "canvas"):
             self.canvas.Refresh(False)
+
+    def set_orthographic(self, on: bool) -> None:
+        """Orthographic view, or perspective."""
+        self.orthographic = on
+        self.canvas.Refresh(False)
 
     def _press(self, evt):
         self._drag = evt.GetPosition()
@@ -218,12 +225,15 @@ class ModelView(wx.Panel):
         radius = max(1e-9, math.dist(low, high) / 2)
         # The eye does not move: the zoom narrows what it sees. So it never enters the model.
         near, far = EYE - 1.5, EYE + 1.5
-        half = 1.05 * near / math.sqrt(EYE * EYE - 1) / self.zoom
+        half = 1.05 / self.zoom
+        if not self.orthographic:                      # what is seen at ``near`` widens behind it
+            half *= near / math.sqrt(EYE * EYE - 1)
         x, y = half * width / min(width, height), half * height / min(width, height)
         dx, dy = self.shift[0] * half, self.shift[1] * half
         gl.glMatrixMode(PROJECTION)
         gl.glLoadIdentity()
-        gl.glFrustum(-x - dx, x - dx, -y - dy, y - dy, near, far)
+        (gl.glOrtho if self.orthographic else gl.glFrustum)(
+            -x - dx, x - dx, -y - dy, y - dy, near, far)
         gl.glMatrixMode(MODELVIEW)
         gl.glLoadIdentity()
         for light, place, strength in ((LIGHT0, (-0.4, 0.8, 1.0, 0.0), 0.62),
@@ -282,7 +292,8 @@ class ModelDialog(wx.Dialog):
     """Large window with the 3D view, and the drawing from above on request. It opens at once:
     ``show_scene`` or ``show_error`` is called when the 3D model is ready."""
 
-    HELP = "Drag: turn     Right button: move     Wheel: zoom     Double click: reset"
+    HELP = "Drag: turn    Right button: move    Wheel: zoom"
+    orthographic = False                       # the last choice, for the next window
 
     def __init__(self, parent, title: str, svg: Optional[bytes], card: wx.Colour):
         super().__init__(parent, title=title, style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER
@@ -298,7 +309,15 @@ class ModelDialog(wx.Dialog):
         self.buttons = {}
         for name, angles in VIEWS:
             self._button(row, name, lambda e, a=angles: self._look(a))
+        self.buttons["3D"].SetToolTip("Back to the first view. A double click does it too.")
         self._button(row, "2D drawing", lambda e: self._swap(self.flat))
+        self.ortho = wx.CheckBox(self, label="Orthographic")
+        self.ortho.SetToolTip("Without perspective: parallel lines stay parallel, and the sizes "
+                              "can be compared")
+        self.ortho.SetValue(ModelDialog.orthographic)
+        self.model.set_orthographic(ModelDialog.orthographic)
+        self.ortho.Bind(wx.EVT_CHECKBOX, self._set_ortho)
+        row.Add(self.ortho, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 6)
         self.help = wx.StaticText(self, label=self.HELP)
         row.Add(self.help, 0, wx.ALIGN_CENTER_VERTICAL | wx.LEFT, 8)
         box = wx.BoxSizer(wx.VERTICAL)
@@ -311,6 +330,7 @@ class ModelDialog(wx.Dialog):
         self.SetBackgroundColour(Dark.BG)
         self.message.SetForegroundColour(Dark.FG)
         self.help.SetForegroundColour(Dark.MUTED)
+        self.ortho.SetForegroundColour(Dark.FG)
         self.SetEscapeId(wx.ID_CANCEL)
         self._swap(self.message)
         self.SetClientSize(self.FromDIP(wx.Size(900, 680)))
@@ -322,6 +342,10 @@ class ModelDialog(wx.Dialog):
         button.Bind(wx.EVT_BUTTON, action)
         row.Add(button, 0, wx.RIGHT, 6)
 
+    def _set_ortho(self, evt) -> None:
+        ModelDialog.orthographic = evt.IsChecked()
+        self.model.set_orthographic(evt.IsChecked())
+
     def _look(self, angles) -> None:
         self.model.look(angles)
         self._swap(self.model)
@@ -330,6 +354,7 @@ class ModelDialog(wx.Dialog):
         for win in (self.message, self.model, self.flat):
             win.Show(win is shown)
         self.help.Show(shown is self.model)
+        self.ortho.Show(shown is self.model)
         self.update_buttons()
         self.Layout()
 

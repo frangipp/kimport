@@ -12,7 +12,7 @@ import pytest
 import fixtures as fx
 from kimport.kicad import geometry as geo
 from kimport.kicad import items as ki
-from kimport.kicad.scene import SceneError, board_around, read_glb
+from kimport.kicad.scene import SceneError, board_around, board_edge, read_glb
 from kimport.kicad.sexpr import dumps, find, parse
 
 
@@ -72,6 +72,21 @@ def test_the_board_holds_the_footprint_as_it_is():
     (x1, y1), (x2, y2) = geo.numbers(find(edge, "start")), geo.numbers(find(edge, "end"))
     assert all(x1 < p.box.x1 and y1 < p.box.y1 and x2 > p.box.x2 and y2 > p.box.y2
                for p in geo.pads(fp))
+
+
+def test_the_four_sides_of_the_board_are_drawn():
+    board = board_around(parse(fx.fp("SOT")), Path("x.step"))
+    edge = board_edge(board)
+    points = list(zip(*[iter(struct.unpack("<48f", edge.points))] * 3))
+    normals = list(zip(*[iter(struct.unpack("<48f", edge.normals))] * 3))
+    corners = list(zip(*[iter(struct.unpack("<24I", edge.corners))] * 3))
+    middle = [sum(axis) / len(points) for axis in zip(*points)]
+    for a, b, c in corners:                                  # turned to the outside
+        (ux, uy, uz), (vx, vy, vz) = ([q - p for p, q in zip(points[a], points[i])] for i in (b, c))
+        facing = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
+        assert sum(f * n for f, n in zip(facing, normals[a])) > 0
+        assert sum((p - m) * n for p, m, n in zip(points[a], middle, normals[a])) > 0
+    assert len(set(normals)) == 4 and edge.colour[3] == 1
 
 
 # ------------------------------------------------------------------ the window
@@ -135,7 +150,25 @@ def _pixel(gl, x, y):
     return tuple(found[:3])
 
 
-def test_the_scene_is_drawn(dialog):
+def test_the_orthographic_view_is_kept_for_the_next_window(dialog, monkeypatch):
+    import wx
+    from window.controls.model_view import ModelDialog
+    monkeypatch.setattr(ModelDialog, "orthographic", False)
+    assert not dialog.model.orthographic and not dialog.ortho.IsShown()
+    dialog.show_scene(read_glb(glb([{"mesh": 0}])))
+    assert dialog.ortho.IsShown()
+    dialog.ortho.SetValue(True)
+    event = wx.CommandEvent(wx.wxEVT_CHECKBOX, dialog.ortho.GetId())
+    event.SetInt(1)
+    dialog.ortho.ProcessEvent(event)
+    assert dialog.model.orthographic
+    following = ModelDialog(dialog.GetParent(), "Other", None, wx.BLACK)
+    assert following.model.orthographic and following.ortho.GetValue()
+    following.Destroy()
+
+
+@pytest.mark.parametrize("orthographic", [False, True])
+def test_the_scene_is_drawn(dialog, orthographic):
     """Asked for directly: the Windows machines of GitHub have no visible screen. No window is
     painted there, and no pixel can be read, but OpenGL takes the orders."""
     import wx
@@ -149,6 +182,7 @@ def test_the_scene_is_drawn(dialog):
     dialog.show_scene(read_glb(glb([{"mesh": 0}], colour=(1, 0, 0, 1))))
     model, gl = dialog.model, model_view._opengl()
     model.look((0.0, 0.0))
+    model.set_orthographic(orthographic)
     end = time.time() + 2
     while not (painted and model.drawn) and time.time() < end:
         wx.GetApp().Yield()

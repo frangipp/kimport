@@ -18,7 +18,7 @@ from typing import Dict, List, Optional, Tuple
 from kimport.importing.plan import FootprintItem, ImportPlan
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
-from kimport.kicad.scene import Scene, board_around, read_glb
+from kimport.kicad.scene import Scene, board_around, board_edge, read_glb
 from kimport.kicad.sexpr import dumps
 from kimport.libraries.library import Library
 from kimport.standard import engine as standardize
@@ -119,9 +119,10 @@ class Previewer:
         folder = self._out_dir()
         folder.mkdir(parents=True)
         try:
-            board = folder / "view.kicad_pcb"
-            board.write_text(dumps(board_around(node, item.model)), encoding="utf-8")
-            scene = read_glb(self.cli.export_glb(board, folder / "view.glb").read_bytes())
+            board, file = board_around(node, item.model), folder / "view.kicad_pcb"
+            file.write_text(dumps(board), encoding="utf-8")
+            scene = read_glb(self.cli.export_glb(file, folder / "view.glb").read_bytes())
+            scene.meshes.append(board_edge(board))
         finally:
             shutil.rmtree(folder, ignore_errors=True)
         self._scene = (key, scene)

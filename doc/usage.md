@@ -363,6 +363,8 @@ In the Standardize step, click the drawing of the 3D model, before or after the 
 shows the model on a small board, with the pads and the silkscreen of the footprint. Drag to
 turn, drag with the right button to move, use the wheel to zoom, double click to reset the view. The
 buttons give the usual views, and **2D drawing** the drawing from above.
+**Orthographic** removes the perspective, to compare sizes and alignments; the choice is kept
+until kimport closes.
 
 KiCad prepares the view (`kicad-cli` is needed): about a second, up to ten for a very detailed model.
 A VRML model cannot be shown, because KiCad does not convert it. The texts of the footprint are

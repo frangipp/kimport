@@ -17,12 +17,16 @@ from typing import Dict, List, Sequence, Tuple
 
 from kimport.kicad import geometry as geo
 from kimport.kicad import items as ki
-from kimport.kicad.sexpr import Node, QStr, head
+from kimport.kicad.sexpr import Node, QStr, find, head
 
 Colour = Tuple[float, float, float, float]         # red, green, blue, opacity: 0 to 1
 Matrix = Tuple[float, ...]                         # 16 numbers, column by column
 IDENTITY: Matrix = (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
 THICKNESS, THINNEST = 1.6, 0.4                     # of the board, in mm
+# KiCad lays the solder mask at these heights, from the bottom and from the thickness of the
+# board, and leaves a gap between it and the board.
+MASK_BOTTOM, MASK_TOP = -0.05, -0.04
+EDGE_COLOUR = (0.67, 0.70, 0.57, 1.0)              # like the board
 LAYERS = ((0, "F.Cu", "signal"), (2, "B.Cu", "signal"), (5, "F.SilkS", "user"),
           (7, "B.SilkS", "user"), (1, "F.Mask", "user"), (3, "B.Mask", "user"),
           (25, "Edge.Cuts", "user"), (35, "F.Fab", "user"))
@@ -70,6 +74,27 @@ class Scene:
     meshes: List[Mesh]
     low: Tuple[float, float, float]
     high: Tuple[float, float, float]
+
+
+def board_edge(board: Node) -> Mesh:
+    """The four sides of a board made by ``board_around``, up to the solder mask. Without them,
+    the mask of a small board seems to float over nothing."""
+    rect = find(board, "gr_rect")
+    out = 0.005                                    # just in front of the sides made by KiCad
+    (x1, y1), (x2, y2) = (geo.numbers(find(rect, end)) for end in ("start", "end"))
+    x1, y1, x2, y2 = x1 - out, y1 - out, x2 + out, y2 + out
+    low = MASK_BOTTOM
+    high = geo.numbers(find(find(board, "general"), "thickness"))[0] + MASK_TOP
+    points, normals, corners = array("f"), array("f"), array("I")
+    for (ax, ay), (bx, by), normal in (((x1, y2), (x2, y2), (0, 0, 1)), ((x2, y2), (x2, y1), (1, 0, 0)),
+                                       ((x2, y1), (x1, y1), (0, 0, -1)), ((x1, y1), (x1, y2), (-1, 0, 0))):
+        first = len(points) // 3
+        for x, y, z in ((ax, low, ay), (bx, low, by), (bx, high, by), (ax, high, ay)):
+            points.extend((x / 1000, y / 1000, z / 1000))      # metres, like KiCad
+            normals.extend(normal)
+        corners.extend(first + i for i in (0, 1, 2, 0, 2, 3))
+    return Mesh(EDGE_COLOUR, IDENTITY, points.tobytes(), normals.tobytes(), corners.tobytes(),
+                (low + high) / 2000)
 
 
 def read_glb(data: bytes) -> Scene:

@@ -1,5 +1,6 @@
 """Conversions and drawings made by the real kicad-cli (skipped if KiCad is not installed)."""
 
+import struct
 import zipfile
 
 import pytest
@@ -155,6 +156,10 @@ def test_3d_view_of_a_pending_footprint(lib, dl, tmp_path):
         (item,) = good.footprints
         flat = previewer.scene(good, item)
         assert previewer.scene(good, item) is flat
+        *_, edge = flat.meshes                            # joins the two sheets of solder mask
+        heights = [y * 1000 for y in struct.unpack(f"<{len(edge.points) // 4}f", edge.points)[1::3]]
+        sheets = [m.height * 1000 for m in flat.meshes if 0.8 < m.colour[3] < 0.85]
+        assert [min(heights), max(heights)] == pytest.approx([min(sheets), max(sheets)], abs=0.001)
         ki.place_model(item.node, "F.step", (0, 0, 50), (0, 0, 0))
         previewer.forget(good)
         high = previewer.scene(good, item)
