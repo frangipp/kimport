@@ -136,4 +136,7 @@ def test_the_scene_is_drawn(dialog):
     while not dialog.model.drawn and time.time() < end:
         wx.GetApp().Yield()
         time.sleep(0.01)
-    assert dialog.model.drawn and dialog.model.IsShown()
+    canvas, context = dialog.model.canvas, dialog.model._context
+    assert dialog.model.drawn and dialog.model.IsShown(), (
+        dialog.message.GetLabel(), dialog.IsShown(), dialog.model.IsShown(),
+        canvas.IsShownOnScreen(), tuple(canvas.GetSize()), context and context.IsOK())
