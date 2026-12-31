@@ -260,6 +260,7 @@ def test_resolve_every_conflict_at_once(window, tmp_path):
     import_archive(fx.generic(tmp_path), lib)
     lib.write_symbols(ki.top_symbols(parse(fx.sym("MYPART", extra_props='(property "A" "b")'))),
                       "20241209", replace=["MYPART"])
+    lib.write_footprint(parse(fx.fp("SOT-23-3", descr="other")), "SOT-23-3")
     (lib.model_dir / "SOT-23-3.step").write_text("other")
     window.reload()
     window.add_archives([fx.generic(tmp_path)])
