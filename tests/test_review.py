@@ -1,5 +1,6 @@
 """Staged changes, review tree, conflict choices and one row per archive."""
 
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -7,7 +8,7 @@ import pytest
 
 import fixtures as fx
 from kimport.app.config import Config
-from kimport.importing import catalog, review
+from kimport.importing import catalog, restore, review
 from kimport.importing.importer import Importer, import_archive
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import parse
@@ -234,3 +235,40 @@ def test_copy_of_a_derived_symbol_brings_its_parent(cfg):
     a.write_symbols([*ki.top_symbols(parse(fx.sym("BASE"))), _derived("LEAF", "BASE")], "20241209")
     plan = Importer(b).plan_from_library(a, Component(["LEAF"]), "LEAF")
     assert [s.name for s in plan.symbols] == ["BASE", "LEAF"]
+
+
+def test_what_was_removed_outside_kimport_is_missing(lib, dl):
+    """Even if the history of the library began after."""
+    import_archive(fx.generic(dl), lib)
+    import_archive(fx.samacsys(dl), lib)
+    shutil.rmtree(lib.meta_dir / "versions")               # imported by a former kimport
+    (lib.fp_dir / "SOT-23-3.kicad_mod").unlink()
+
+    def parts():
+        groups = review.build_review(lib, catalog.history_entries({lib.name: lib}),
+                                     review.ChangeSet())
+        return {(p.kind, p.name): p.change for g in groups for p in g.parts}, groups
+
+    changes, groups = parts()
+    assert changes["footprint", "SOT-23-3"] == review.MISSING
+    assert list(changes.values()).count(review.MISSING) == 1
+    (group,) = [g for g in groups if g.change == review.MISSING]
+    assert group.component.footprints == [] and not group.changed
+    # What kimport removed is not missing.
+    lib.remove(Component(footprints=["QFN50P300X300X100-17N"]))
+    assert ("footprint", "QFN50P300X300X100-17N") not in parts()[0]
+    # Imported again: nothing is missing any more.
+    import_archive(fx.generic(dl), lib)
+    assert parts()[0]["footprint", "SOT-23-3"] == review.UNCHANGED
+
+
+def test_put_back_then_removed_outside_kimport(lib, dl):
+    component = import_archive(fx.generic(dl), lib).component
+    lib.remove(component)
+    imp = Importer(lib)
+    res = restore.undo(imp, lib.versions.all()[-1])
+    review.apply_changes(imp, [review.StagedImport(lib.name, p) for p in res.plans], {})
+    (lib.fp_dir / "SOT-23-3.kicad_mod").unlink()
+    (group,) = review.build_review(lib, catalog.history_entries({lib.name: lib}),
+                                   review.ChangeSet())
+    assert group.change == review.MISSING

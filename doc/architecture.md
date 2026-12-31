@@ -240,6 +240,11 @@ Everything written inside `with library.change(...)` is one version. Before it, 
 compared with its last version: what differs was done outside kimport, and is kept as a version of
 its own. If that fails, nothing is written.
 
+The Review step looks at the library again when it opens and when the window becomes active
+(`Session.look_job`): first the name, size and date of its files, then their content if one is
+different. A part that kimport imported and did not remove, but is not there any more, is found
+from the history of the imports (`Entry.removed` in `catalog.py`), so without any version.
+
 The name of the library (in the link of a symbol to its footprint) and the path of its 3D models
 are replaced by a mark in the contents: a library that is renamed or moved has not changed.
 `relocate` and `relink_models` only write these names and paths, so they make no version, and copy

@@ -27,7 +27,7 @@ from window.controls.dialogs import ask
 from window.controls.drawings import SvgView, tree_icons
 from window.controls.theme import Dark, dress, set_enabled
 from window.controls.widgets import DropDown, LogView, ScrolledPage
-from window.pages.history_panel import HistoryPanel
+from window.pages.history_panel import HistoryPanel, contents
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -50,6 +50,7 @@ CHANGE_LABEL = {
     review.IN_USE: "kept",
     review.KEEP: "= existing one kept",
     review.IDENTICAL: "= already there",
+    review.MISSING: "⚠ missing: removed outside kimport",
     review.UNCHANGED: "",
 }
 GROUP_LABEL = {
@@ -58,6 +59,7 @@ GROUP_LABEL = {
     review.IDENTICAL: "= nothing new",
     review.REMOVE: "− removal",
     review.REPLACED: "↻ partly replaced",
+    review.MISSING: "⚠ incomplete",
     review.UNCHANGED: "",
 }
 CHOICES = (("replace", "Replace the existing one"),
@@ -93,6 +95,10 @@ class ReviewPage(wx.Panel):
         self.others = wx.StaticText(self, label="")
         self.others.SetForegroundColour(Dark.MUTED)
         v.Add(self.others, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.outside = wx.StaticText(self, label="", style=wx.ST_ELLIPSIZE_END)
+        self.outside.SetForegroundColour(Dark.WARN)
+        self.outside.Hide()
+        v.Add(self.outside, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
 
         filters = wx.BoxSizer(wx.HORIZONTAL)
         self.search = wx.SearchCtrl(self)
@@ -175,8 +181,20 @@ class ReviewPage(wx.Panel):
         self.by_key = {g.key: g for g in self.groups}
         self._fill_tree()
         self._fill_totals()
+        self._show_outside()
         self.update_buttons()
         self.show_inspector()
+
+    def _show_outside(self) -> None:
+        """Tell what KiCad or the user changed since the last version."""
+        look = self.session.looks.get(self.lib_name)
+        version = look.outside if look else None
+        text = (f"⚠ Changed outside kimport: {contents(version)}. \"History…\" shows it, and can "
+                f"undo it." if version else "")
+        if text != self.outside.GetLabel():
+            self.outside.SetLabel(text)
+            self.outside.Show(bool(text))
+            self.Layout()
 
     # ================================================================ history
     def open_history(self) -> None:
@@ -194,7 +212,8 @@ class ReviewPage(wx.Panel):
         try:
             self.history_panel.Show(on)
             self.GetSizer().Show(self.main, not on, recursive=True)
-            self.others.Show(not on and bool(self.others.GetLabel()))
+            for text in (self.others, self.outside):
+                text.Show(not on and bool(text.GetLabel()))
             self.Layout()
         finally:
             self.Thaw()
@@ -466,7 +485,8 @@ class ReviewPage(wx.Panel):
 
         previews = wx.BoxSizer(wx.HORIZONTAL)
         for kind in ("symbol", "footprint"):
-            part = next((p for p in g.parts if p.kind == kind), None)
+            part = next((p for p in g.parts if p.kind == kind and p.change != review.MISSING),
+                        None)
             if part is None:
                 continue
             # Like in KiCad: symbols on paper, footprints on a dark board.
@@ -533,7 +553,7 @@ class ReviewPage(wx.Panel):
             head.SetForegroundColour(Dark.CHANGES[review.REMOVE])
             sizer.Add(head, 0, wx.LEFT | wx.RIGHT, 10)
         for p in g.parts:
-            if marked:
+            if marked and p.change != review.MISSING:
                 box = wx.CheckBox(panel, label=f"{KIND_LABEL[p.kind]}  {p.name}")
                 box.SetValue(p.name in getattr(marked, p.kind + "s"))
                 box.Bind(wx.EVT_CHECKBOX, lambda e, part=p: self._tick(g, part, e.IsChecked()))
@@ -550,6 +570,16 @@ class ReviewPage(wx.Panel):
                 t = wx.StaticText(panel, label=text)
                 t.SetForegroundColour(Dark.CHANGES.get(p.change, Dark.FG))
                 sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        missing = [p for p in g.parts if p.change == review.MISSING]
+        look = self.session.looks.get(self.lib_name)
+        if missing and look:
+            known = all((p.kind, p.name) in look.known for p in missing)
+            t = wx.StaticText(panel, label=(
+                "\"History…\" can bring it back." if known else "No version of the history has it: "
+                "import its archive again to bring it back."))
+            t.SetForegroundColour(Dark.MUTED)
+            t.Wrap(self.FromDIP(330))
+            sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
         if marked:
             btn = wx.Button(panel, label="Keep this component")
             btn.Bind(wx.EVT_BUTTON, lambda e: self.keep([g]))

@@ -238,6 +238,52 @@ def test_changes_outside_kimport_and_old_versions(window, tmp_path):
     assert lib.symbol_names() == ["MYPART"] and lib.footprint_names() == ["HAND", "SOT-23-3"]
 
 
+def _come_back(frame):
+    """The user was in KiCad, and clicks on the window."""
+    frame.ProcessEvent(wx.ActivateEvent(wx.wxEVT_ACTIVATE, True))
+    end = time.time() + 10
+    while (frame._looking or frame.busy) and time.time() < end:
+        time.sleep(0.01)
+        wx.GetApp().ProcessPendingEvents()
+    assert not frame._looking
+
+
+def test_a_footprint_deleted_outside_kimport_is_seen(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    window.go(mw.REVIEW)
+    page = window.review_page
+    import_archive(fx.generic(tmp_path), lib)
+    window.reload()
+    _come_back(window)
+    assert not page.outside.IsShown()
+    page.shown_key = page.groups[0].key
+    (lib.fp_dir / "SOT-23-3.kicad_mod").unlink()          # the window stays open
+    _come_back(window)
+    assert page.outside.IsShown() and "1 removed" in page.outside.GetLabel()
+    (group,) = page.groups
+    assert [(p.kind, p.change) for p in group.parts] == [
+        ("symbol", "unchanged"), ("model", "unchanged"), ("footprint", "missing")]
+    assert "incomplete" in page.rows[0][1]
+    assert any("can bring it back" in c.GetLabel() for c in page.inspector.GetChildren())
+
+    panel = _history(window)
+    assert _texts(panel.change_list) == [
+        ("SOT-23-3", "Footprint", "removed", "as after this change")]
+    _select(panel.version_list, 1)
+    (lib.model_dir / "SOT-23-3.step").unlink()            # with the history on display
+    _come_back(window)
+    assert _texts(panel.version_list)[0][3] == "2 removed" and panel.version.number == 2
+    _select(panel.version_list, 0)
+    _click(panel.undo_btn)
+    _wait(window)
+    _click(page.apply_btn)
+    _wait(window)
+    _come_back(window)
+    assert lib.footprint_names() == ["SOT-23-3"] and not page.outside.IsShown()
+    assert [p.change for g in page.groups for p in g.parts] == ["unchanged"] * 3
+
+
 def test_unreadable_history(window, tmp_path):
     _configure(window, tmp_path, "One")
     lib = window.session.active_library()

@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import Callable, List, Optional, Set
+from typing import Callable, List, Optional, Set, Tuple
 
 import wx
 
@@ -80,6 +80,7 @@ class MainFrame(wx.Frame):
         self.search_worker = Worker(threads=4)     # searches and downloads
         self._fetching: Set[Found] = set()         # results being downloaded
         self._search_note = ""                     # what was done with a result, for the log
+        self._looking = False                      # at the active library, for outside changes
         self._new_sources = False                  # the user changed where to search
         self.previewer = Previewer(self.session.kicad_cli())
         self.session.on_plan_dropped = self.previewer.forget
@@ -138,6 +139,7 @@ class MainFrame(wx.Frame):
         if self.kicad:
             self.kicad_timer.Start(KICAD_CHECK)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_ACTIVATE, self.on_activate)
         self.activity.watch(self.tasks)
         self.reload()
         fit_on_screen(self, 1060, 760)
@@ -207,6 +209,8 @@ class MainFrame(wx.Frame):
         """A background task was added or has ended: some buttons depend on it."""
         if self.page in (LIBRARIES, IMPORT, REVIEW):
             self.book.GetPage(self.page).update_buttons()
+        if self.page == REVIEW and self.session.active_name() not in self.session.looks:
+            self.look()                            # kimport was writing, or has just written
 
     def _update_steps(self) -> None:
         name = self.session.active_name()
@@ -247,6 +251,7 @@ class MainFrame(wx.Frame):
         self.book.ChangeSelection(index)
         self.steps.select(index)
         self.refresh()
+        self.look()
 
     def _discard_settings(self, index: int) -> None:
         self.libraries_page.load(self.session.cfg)
@@ -267,6 +272,7 @@ class MainFrame(wx.Frame):
         self.review_page.close_history()
         self.review_page.clear_selection()
         self.refresh()
+        self.look()
 
     def ensure_registered(self, lib: Library) -> None:
         """A library that receives a component must be in KiCad the way its profile
@@ -585,6 +591,33 @@ class MainFrame(wx.Frame):
         self.preview_worker.submit(wanted, done, label="Drawing…")
 
     # ================================================================ step 4: review
+    def on_activate(self, evt) -> None:
+        """The user comes back to the window, from KiCad maybe."""
+        evt.Skip()
+        if evt.GetActive():
+            self.look()
+
+    def look(self) -> None:
+        """Look if the active library was changed outside kimport, and show it. Not while kimport
+        writes: it is done again after."""
+        if self.page != REVIEW or not self.configured or self.worker.busy or self._looking:
+            return
+        self._looking = True
+        asked = (self.session.active_name(), self.session.reads)
+        self.search_worker.submit(self.session.look_job(),
+                                  lambda ok, res: self._looked(asked, ok, res))
+
+    def _looked(self, asked: Tuple[str, int], ok: bool, res) -> None:
+        self._looking = False
+        if asked != (self.session.active_name(), self.session.reads):
+            self.look()                            # another library, or kimport has written
+        elif ok and res is not None and not self.worker.busy:
+            self.session.looked(res)
+            self.refresh()
+            panel = self.review_page.history_panel
+            if panel.IsShown() and panel.is_old(res.outside):
+                self.read_history()
+
     def request_preview(self, group: review.Group, part: review.Part, view) -> None:
         """Draw ``part`` in the background, then show it in ``view`` (an SvgView)."""
         lib = self.session.active_library()

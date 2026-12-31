@@ -140,10 +140,20 @@ class HistoryPanel(wx.Panel):
 
     def received(self, library: str, history: Optional[History]) -> None:
         if library == self.library:                # another one may have been chosen since
+            if self.waiting:                       # a click not followed yet: not lost
+                self.on_version()
             self.history, self.state = history, UNREADABLE
-            if history is not None:
-                self.version = history.current or history.versions[-1]
+            if history is not None:                # the same row, if it is read again
+                rows = [*([history.current] if history.current else []), *history.versions[::-1]]
+                self.version = next((v for v in rows if self.version is not None
+                                     and v.number == self.version.number), rows[0])
             self.refresh()
+
+    def is_old(self, outside: Optional[Version]) -> bool:
+        """The library changed since the history was read. ``outside``: its changes that are in no
+        version."""
+        h = self.history
+        return h is not None and h.now != (outside or h.versions[-1]).tree
 
     def refresh(self) -> None:
         h = self.history

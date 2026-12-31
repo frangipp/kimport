@@ -42,6 +42,8 @@ REMOVE = "remove"        # removed from the library
 REPLACED = "replaced"    # existing item that a staged import will overwrite
 IN_USE = "in use"        # marked for removal but kept: another part still needs it
 
+MISSING = "missing"      # imported, then removed outside kimport
+
 CHANGES = (ADD, REPLACE, RENAME, CONFLICT, REMOVE, REPLACED)  # something will be written
 KINDS = ("symbol", "footprint", "model")
 
@@ -104,9 +106,11 @@ class Group:
 
     @property
     def component(self) -> Component:
+        """What the library holds of it."""
         comp = Component()
         for p in self.parts:
-            getattr(comp, p.kind + "s").append(p.name)
+            if p.change != MISSING:
+                getattr(comp, p.kind + "s").append(p.name)
         return comp
 
     @property
@@ -121,7 +125,7 @@ class Group:
             return REMOVE
         if REPLACED in changes:
             return REPLACED
-        return UNCHANGED
+        return MISSING if MISSING in changes else UNCHANGED
 
 
 class ChangeSet:
@@ -286,6 +290,7 @@ def _existing_groups(lib: Library, entries: Iterable[Entry],
                  + take("footprint", [f for f in comp.footprints if f in content.footprints])
                  + take("model", [models[m.lower()] for m in comp.models if m.lower() in models]))
         if parts:
+            parts += _missing(e, content, used, models)
             key = "kimport:" + "|".join(sorted(comp.symbols) + sorted(comp.footprints))
             src = e.source.display if e.source.source != "generic" else ""
             title = e.reference or e.archive or parts[0].name
@@ -311,6 +316,21 @@ def _existing_groups(lib: Library, entries: Iterable[Entry],
             groups.append(Group("manual:model:" + m, m, MANUAL, take("model", [m]),
                                 subtitle="3D model used by no footprint"))
     return groups
+
+
+def _missing(entry: Entry, content: LibraryContent, used: Dict[str, set],
+             models: Dict[str, str]) -> List[Part]:
+    """What a component has lost without kimport: a file deleted, or an item renamed."""
+    there = {"symbol": content.symbols, "footprint": content.footprints, "model": models}
+    parts = []
+    for kind in KINDS:
+        for n in getattr(entry.component, kind + "s"):
+            if ((n.lower() if kind == "model" else n) in there[kind] or n in used[kind]
+                    or n in getattr(entry.removed, kind + "s")):
+                continue
+            used[kind].add(n)                  # told once, for the latest import
+            parts.append(Part(kind, n, MISSING))
+    return parts
 
 
 def _conflict_change(item, taken: set) -> Tuple[str, str]:

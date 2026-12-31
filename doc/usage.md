@@ -109,6 +109,11 @@ comparing the library with its last version. They are shown at the top of the li
 version of their own at the next **Apply**, before anything is written. A change of KiCad undone
 in KiCad before that is not seen.
 
+The Review step tells it too. It looks at the library again when you open the step and when you
+come back to the window. A component imported with kimport that lost its symbol, its footprint or
+its 3D model is marked **incomplete**, even if that was before the history began: then no version
+has the missing part, and its archive must be imported again.
+
 The history starts at the first **Apply**, or the first time you open it. The backups made by the
 former versions of kimport are read then, and become its first versions. It follows a library that
 is renamed or moved.

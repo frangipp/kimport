@@ -187,6 +187,14 @@ class Versions:
             atomic_write(self.index_file, json.dumps(index))
         return tree
 
+    def stamp(self) -> List[Tuple[str, int, int]]:
+        """Name, size and date of each file of the library: another stamp, another content."""
+        sym_file, *folders = self.lib.paths()
+        files = [sym_file] if sym_file.is_file() else []
+        for folder in folders:
+            files += [p for p in folder.iterdir() if p.is_file()] if folder.is_dir() else []
+        return sorted((str(p), p.stat().st_size, p.stat().st_mtime_ns) for p in files)
+
     def symbols(self, lib: Node, store: bool) -> Dict[str, str]:
         return {ki.symbol_name(s): self._keep(self.symbol_content(s), store)
                 for s in ki.top_symbols(lib)}

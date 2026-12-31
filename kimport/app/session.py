@@ -53,6 +53,16 @@ class History(NamedTuple):
         return (self.current or self.versions[-1]).tree
 
 
+class Look(NamedTuple):
+    """What was found by looking at a library again: KiCad or the user may have changed it."""
+    library: str
+    stamp: list
+    content: review.LibraryContent
+    entries: List[catalog.Entry]                   # history of every library
+    outside: Optional[Version]                     # changes made outside kimport, not kept yet
+    known: Set[Key]                                # the items that are in a version
+
+
 class Session:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -66,6 +76,8 @@ class Session:
         # Called with each plan that leaves the change set (its drawings can be dropped).
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
         self._content: Dict[str, review.LibraryContent] = {}
+        self.looks: Dict[str, Look] = {}           # library -> the last look at it
+        self.reads = 0                             # a look begun before the last one is too old
         self._stale: Set[int] = set()    # pending imports whose conflicts must be checked
         self._updating: Dict[int, int] = {}    # pending import -> updates not received yet
 
@@ -103,13 +115,39 @@ class Session:
         return [] if lib is None else review.build_review(lib, self.entries, self.changes,
                                                           self.content(lib))
 
-    def reload(self) -> None:
-        """Read the histories and the libraries again. What is known of the archives of
-        this session (analysis, task in progress, pending import) is kept."""
+    def look_job(self) -> Job:
+        """Job that looks if the active library was changed outside kimport. It returns None if
+        nothing moved since the last look."""
+        lib, libraries = self.active_library(), self.libraries
+        last = self.looks.get(lib.name)
+
+        def job() -> Optional[Look]:
+            stamp = lib.versions.stamp()
+            if last is not None and stamp == last.stamp:
+                return None
+            return Look(lib.name, stamp, review.LibraryContent.read(lib),
+                        catalog.history_entries(libraries), lib.versions.current(),
+                        {k for v in lib.versions.all() for k in v.tree})
+
+        return job
+
+    def looked(self, look: Look) -> None:
+        """The library was changed: show it as it is now."""
+        self.reload(look.entries)
+        self._content[look.library] = look.content
+        self.looks[look.library] = look
+        self._stale.update(s.id for s in self.changes.imports_for(look.library))
+
+    def reload(self, entries: Optional[List[catalog.Entry]] = None) -> None:
+        """Read the histories (unless ``entries`` are given) and the libraries again. What is
+        known of the archives of this session (analysis, task in progress, pending import) is
+        kept."""
         self._content.clear()
+        self.looks.clear()
+        self.reads += 1
         self.history_error = ""
         try:
-            self.entries = catalog.history_entries(self.libraries)
+            self.entries = catalog.history_entries(self.libraries) if entries is None else entries
         except (OSError, ValueError) as e:
             self.entries = []
             self.history_error = f"{ERROR_MARK}Unreadable history: {e}"

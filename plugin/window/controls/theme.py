@@ -75,6 +75,7 @@ class Dark:
         "replaced": wx.Colour(225, 165, 85),
         "conflict": wx.Colour(240, 200, 80),
         "remove": wx.Colour(230, 125, 115),
+        "missing": wx.Colour(215, 180, 100),
         "in use": wx.Colour(150, 150, 158),
         "keep": wx.Colour(150, 150, 158),
         "identical": wx.Colour(150, 150, 158),
