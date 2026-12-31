@@ -340,10 +340,10 @@ class Session:
         self.cfg.save()
         return [self._standardize(s) for s in self.changes.imports if s.library in libraries]
 
-    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool
-                ) -> Updates:
-        """Apply or leave out one fix of a pending import."""
-        staged.plan.standard.choices[fix.key] = on
+    def set_fixes(self, staged: review.StagedImport, fixes: List[standardize.Fix], on: bool
+                  ) -> Updates:
+        """Apply or leave out some fixes of a pending import."""
+        staged.plan.standard.choices.update({f.key: on for f in fixes})
         return [self._standardize(staged)]
 
     def rename_item(self, staged: review.StagedImport, kind: str, item, name: str

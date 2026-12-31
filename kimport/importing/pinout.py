@@ -43,11 +43,17 @@ class Mismatch:
     pins: List[str]         # pins without a pad: number, and name in brackets
     pads: List[str]         # numbers of the pads without a pin
 
-    @property
-    def texts(self) -> List[str]:
-        return [f"No {missing} for {kind}{'s' if len(names) > 1 else ''} {_some(names)}"
-                for missing, kind, names in (("pad", "pin", self.pins), ("pin", "pad", self.pads))
-                if names]
+    def texts(self, named: bool = False) -> List[str]:
+        """One line for the symbol, one for the footprint. ``named``: with their names."""
+        symbol, footprint = (f" {self.symbol}", f" {self.footprint}") if named else ("", "")
+        out = []
+        if self.pins:
+            out.append(f"Symbol{symbol}: the footprint{footprint} has no pad for "
+                       f"pin{'s' if len(self.pins) > 1 else ''} {_some(self.pins)}")
+        if self.pads:
+            out.append(f"Footprint{footprint}: the symbol{symbol} has no pin for "
+                       f"pad{'s' if len(self.pads) > 1 else ''} {_some(self.pads)}")
+        return out
 
 
 def _some(names: List[str]) -> str:
@@ -98,21 +104,25 @@ def _is_contact(pad: Pad) -> bool:
         and not any(layer.endswith(".Mask") for layer in pad.layers))
 
 
-def unlinked(plan) -> List[str]:
-    """The symbols without a footprint, though the import has some: a choice to make, nothing is
-    wrong in the archive."""
-    names = [f.name for f in plan.footprints if not f.left_out]
-    return [f"{s.name}: footprint to choose, in the Standardize step or in KiCad ({_some(names)})"
-            for s in plan.symbols if names and s.footprint is None
+def without_footprint(plan) -> List[str]:
+    """Names of the symbols without a footprint, though the import has some: a choice to make,
+    nothing is wrong in the archive."""
+    return [s.name for s in plan.symbols if s.footprint is None
+            and any(not f.left_out for f in plan.footprints)
             and ki.symbol_extends(s.node) is None]      # a derived symbol has the one of its parent
 
 
+def unlinked(plan) -> List[str]:
+    """What :func:`without_footprint` finds, as texts."""
+    names = _some([f.name for f in plan.footprints if not f.left_out])
+    return [f"{name}: footprint to choose, in the Standardize step or in KiCad ({names})"
+            for name in without_footprint(plan)]
+
+
 def errors(plan, library=None) -> List[str]:
-    """What :func:`check` finds, as short texts, to show in red under ``TITLE``. The symbol is
-    named only when there are several."""
-    several = len(plan.symbols) > 1
-    return [(f"{m.symbol}: " if several else "") + text
-            for m in check(plan, library) for text in m.texts]
+    """What :func:`check` finds, as short texts, to show in red under ``TITLE``. The names
+    are given only when there are several symbols."""
+    return [text for m in check(plan, library) for text in m.texts(len(plan.symbols) > 1)]
 
 
 def check(plan, library=None) -> List[Mismatch]:

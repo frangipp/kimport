@@ -47,8 +47,9 @@ has nothing to do for now.
    found by its part number, see [Search by part number](#search-by-part-number).
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
-   then tick them. What to check comes first, then the main changes; the others are listed
-   on request. The names of the symbol, footprint and 3D model can be changed above the
+   then tick them. Below the drawings come, in this order, the pins that do not match the pads
+   (in red), what to check, then the main changes; the others are listed on request. One line
+   stands for all the footprints that get the same fix. The names of the symbol, footprint and 3D model can be changed above the
    drawings. **Settings…** shows the configuration that the library follows. Click a
    drawing to enlarge it. See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
@@ -244,7 +245,7 @@ A component already in the library is not changed, unless you import it again.
 
 Some archives give several footprints for one symbol. Ultra Librarian, for example, gives the same
 case with three sizes of pads: `X-L` (smaller, for dense boards), `X`, and `X-M` (larger, easier
-to solder by hand). The Standardize step then has a **Footprints** part, above the fixes:
+to solder by hand). The Standardize step then has a **Footprints** part, on the right of the fixes:
 
 - **uses**: the footprint that KiCad gives to the symbol. It is always imported. kimport takes the
   one that the symbol names, or else the only one whose name looks like the symbol. If it cannot

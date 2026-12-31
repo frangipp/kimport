@@ -1,14 +1,15 @@
 """Third step of the window: make the pending imports follow the standard.
 
 On the left, the pending imports of the active library. On the right, the selected component
-before and after, then what deserves a look: in red, the pins that do not match the pads, the fixes to check, the warnings and the main
-changes. The other fixes are listed on request. Untick a fix to leave that point as it came.
+before and after. Below, by order of importance: in red, the pins that do not match the pads, then
+what to check, then the main changes. The other fixes are listed on request. Untick a fix to leave
+that point as it came; one line stands for all the items that get the same fix.
 The names are typed over the drawings. When the import has several footprints, the one of the
-symbol and the ones to import are chosen above the fixes.
+symbol and the ones to import are chosen on the right of the fixes.
 "Settings…" shows the configuration of the library in a panel over the page
 (``standard_panel``). Nothing is written before "Apply" in the Review step.
 
-The page reads the session and calls the window (set_fix, rename_item, link_footprint,
+The page reads the session and calls the window (set_fixes, rename_item, link_footprint,
 leave_out, draw_item, draw_model).
 """
 
@@ -180,10 +181,13 @@ class StandardizePage(wx.Panel):
         """The two columns of a pending import."""
         fixes = s.plan.standard.fixes
         done = sum(f.applied for f in fixes)
-        doubts = sum(not f.applied and not f.sure for f in fixes) + len(pinout.unlinked(s.plan))
-        text = (f"{done} applied" + (f", {doubts} ?" if doubts else "") if fixes or doubts
-                else "nothing to fix")
-        return s.reference or s.archive, ("✗ pins, " if pinout.check(s.plan) else "") + text
+        doubts = (sum(not f.applied and not f.sure for f in fixes)
+                  + len(pinout.without_footprint(s.plan)))
+        if pinout.check(s.plan):                   # the rest matters less, and room is scarce
+            text = "✗ pins"
+        else:
+            text = f"{done} applied" if fixes or doubts else "nothing to fix"
+        return s.reference or s.archive, text + (f", {doubts} ?" if doubts else "")
 
     def _fill_list(self) -> None:
         self.list.Freeze()
@@ -312,7 +316,7 @@ class StandardizePage(wx.Panel):
             panel.DestroyChildren()
             panel.GetSizer().Clear()
             if s is not None:
-                self._fill_fixes(s)
+                self._fill(s)
             dress(panel)
             panel.Layout()
             panel.FitInside()
@@ -320,47 +324,82 @@ class StandardizePage(wx.Panel):
         finally:
             panel.Thaw()
 
+    def _fill(self, s: StagedImport) -> None:
+        """What was found and changed, and on its right the choices, if there are some."""
+        width = self.fixes.GetClientSize().width
+        columns = wx.BoxSizer(wx.HORIZONTAL)
+        self.fixes.GetSizer().Add(columns, 0, wx.EXPAND)
+        side = max(self.FromDIP(200), width // 3) if len(s.plan.footprints) > 1 else 0
+        self.width = max(self.FromDIP(300), width - side - self.FromDIP(20))
+        self.column = wx.BoxSizer(wx.VERTICAL)
+        columns.Add(self.column, 1, wx.RIGHT, self.FromDIP(12) if side else 0)
+        self._fill_fixes(s)
+        if side:
+            self.width = side - self.FromDIP(8)
+            self.column = wx.BoxSizer(wx.VERTICAL)
+            self.column.SetMinSize((side, -1))
+            columns.Add(self.column, 0)
+            self._fill_footprints(s)
+
     def _fill_fixes(self, s: StagedImport) -> None:
         errors = pinout.errors(s.plan)
         if errors:                                 # first: nothing matters more
             self._head(pinout.TITLE, Dark.ALERT)
             for text in errors:
                 self._text(text, Dark.ALERT, 6)
-        if len(s.plan.footprints) > 1:
-            self._fill_footprints(s)
         state = s.plan.standard
-        check = [f for f in state.fixes if f.note or not f.sure]
-        main = [f for f in state.fixes if f not in check and BY_ID[f.rule].major]
-        others = [f for f in state.fixes if f not in check and f not in main]
-        good = [n for n in state.notes if "well placed" in n]
-        warnings = pinout.unlinked(s.plan) + [n for n in state.notes if n not in good]
+        check, main, others = [], [], []           # lists of fixes that share a line
+        for same in self._lines(s):
+            fix = same[0]
+            (check if fix.note or not fix.sure else main if BY_ID[fix.rule].major
+             else others).append(same)
+        notes = list(dict.fromkeys(state.notes))   # once for a model that several footprints share
+        good = [n for n in notes if "well placed" in n]
+        warnings = [f"{name}: footprint to choose" for name in pinout.without_footprint(s.plan)]
+        warnings += [n for n in notes if n not in good]
         if check or warnings:
             self._head("To check", Dark.WARN)
-            for fix in check:
-                self._fix_line(s, fix)
             for note in warnings:
                 self._text("! " + note, Dark.WARN, 6)
+            for same in check:
+                self._fix_line(s, same)
         if main:
             self._head("Main changes")
-            for fix in main:
-                self._fix_line(s, fix)
+            for same in main:
+                self._fix_line(s, same)
         if others:
-            names = ", ".join(dict.fromkeys(BY_ID[f.rule].label for f in others))
+            names = ", ".join(dict.fromkeys(BY_ID[same[0].rule].label for same in others))
             count = f"{len(others)} other change" + ("s" if len(others) > 1 else "")
             if not (check or warnings or main):
                 self._head("Small changes only")
             toggle = wx.Button(self.fixes, label=f"{'Hide' if self.all_fixes else 'Show'} {count}")
             toggle.Bind(wx.EVT_BUTTON, lambda e: wx.CallAfter(self._toggle_others))
-            self.fixes.GetSizer().Add(toggle, 0, wx.TOP, 10)
+            self.column.Add(toggle, 0, wx.TOP, 10)
             if self.all_fixes:
-                for fix in others:
-                    self._fix_line(s, fix)
+                for same in others:
+                    self._fix_line(s, same)
             else:
                 self._text(names, Dark.MUTED, 4)
         for note in good:
             self._text("✓ " + note, Dark.OK, 6)
         if not state.fixes:
             self._text("Nothing to fix: this component already follows the standard.", Dark.OK, 6)
+
+    def _lines(self, s: StagedImport) -> List[List[standardize.Fix]]:
+        """The fixes, together when several items get the same one. The footprint of the symbol
+        shown comes before the others."""
+        symbol = self._item(s, "symbol")
+        first = s.plan.footprint_of(symbol) if symbol is not None else None
+        lines: dict = {}
+        for fix in sorted(s.plan.standard.fixes, key=lambda f: (
+                f.kind != "symbol" and first is not None and f.item != first.name)):
+            lines.setdefault((fix.kind, fix.rule, fix.part, fix.text, fix.note, fix.sure,
+                              self._ticked(s, fix)), []).append(fix)
+        return list(lines.values())
+
+    @staticmethod
+    def _ticked(s: StagedImport, fix: standardize.Fix) -> bool:
+        return s.plan.standard.choices.get(fix.key, fix.sure)
 
     # ----------------------------------------------------------- several footprints
     def _fill_footprints(self, s: StagedImport) -> None:
@@ -369,36 +408,39 @@ class StandardizePage(wx.Panel):
         self._head("Footprints")
         linked = plan.footprint_of(symbol) if symbol is not None else None
         if symbol is not None:
-            row = wx.BoxSizer(wx.HORIZONTAL)
-            label = wx.StaticText(self.fixes,
-                                  label=f"{symbol.name} uses".replace("&", "&&"))
-            label.SetForegroundColour(Dark.FG)
-            row.Add(label, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+            self._text(f"{symbol.name} uses:", Dark.MUTED, 0)
             choice = DropDown(self.fixes, [self._describe(s, f) for f in plan.footprints])
             choice.SetToolTip("The footprint that KiCad gives to this symbol. It is always "
                               "imported.")
-            if linked is None:
-                choice.SetLabel("choose…" + DropDown.ARROW)
-            else:
+            if linked is not None:
                 choice.SetSelection(next(i for i, f in enumerate(plan.footprints) if f is linked))
+            name = self._describe(s, linked) if linked is not None else "choose…"
+            choice.SetLabel(self._cut(name, self.FromDIP(40)) + DropDown.ARROW)
+            choice.SetMinSize((self.width, -1))        # not wider for a long name in the list
             choice.Bind(wx.EVT_CHOICE, lambda e: wx.CallAfter(
                 self._link, s, symbol, choice.GetSelection()))
-            row.Add(choice, 0, wx.ALIGN_CENTER_VERTICAL)
-            self.fixes.GetSizer().Add(row, 0, wx.LEFT | wx.TOP, 6)
+            self.column.Add(choice, 0, wx.TOP, 4)
         used = plan.linked()
         free = [f for f in plan.footprints if all(f is not x for x in used)]
         if free:
-            self._text("Import too:" if used else "Import:", Dark.MUTED, 6)
+            self._text("Import too:" if used else "Import:", Dark.MUTED, 0)
         for f in free[:LISTED]:
-            box = wx.CheckBox(self.fixes, label=self._describe(s, f).replace("&", "&&"))
+            name = self._describe(s, f)
+            box = wx.CheckBox(self.fixes,
+                              label=self._cut(name, self.FromDIP(30)).replace("&", "&&"))
             box.SetValue(not f.left_out)
-            box.SetToolTip("Untick a footprint that you do not need. You can choose any imported "
-                           "footprint later in KiCad.")
+            box.SetToolTip(f"{name}\nUntick a footprint that you do not need. You can choose any "
+                           "imported footprint later in KiCad.")
             box.SetForegroundColour(Dark.FG)
             box.Bind(wx.EVT_CHECKBOX, lambda e, f=f: self._leave_out(s, f, not e.IsChecked()))
-            self.fixes.GetSizer().Add(box, 0, wx.LEFT | wx.TOP, 6)
+            self.column.Add(box, 0, wx.TOP, 4)
         if len(free) > LISTED:
-            self._text(f"and {len(free) - LISTED} more", Dark.MUTED, 6)
+            self._text(f"and {len(free) - LISTED} more", Dark.MUTED, 0)
+
+    def _cut(self, text: str, margin: int) -> str:
+        """A text without its middle, when it is too long for the column."""
+        return wx.Control.Ellipsize(text, wx.ClientDC(self.fixes), wx.ELLIPSIZE_MIDDLE,
+                                    self.width - margin, wx.ELLIPSIZE_FLAGS_NONE)
 
     @staticmethod
     def _describe(s: StagedImport, footprint) -> str:
@@ -420,27 +462,36 @@ class StandardizePage(wx.Panel):
         head = wx.StaticText(self.fixes, label=text)
         head.SetFont(head.GetFont().Bold())
         head.SetForegroundColour(colour)
-        self.fixes.GetSizer().Add(head, 0, wx.TOP, 8)
+        self.column.Add(head, 0, wx.TOP, 8)
 
     def _text(self, text: str, colour: wx.Colour, indent: int) -> None:
         line = wx.StaticText(self.fixes, label=text.replace("&", "&&"))
         line.SetForegroundColour(colour)
-        line.Wrap(max(self.FromDIP(300), self.fixes.GetClientSize().width - self.FromDIP(50)))
+        line.Wrap(self.width - self.FromDIP(indent))
         row = wx.BoxSizer(wx.VERTICAL)
         row.Add(line, 0, wx.LEFT, self.FromDIP(indent))
-        self.fixes.GetSizer().Add(row, 0, wx.TOP, 3)
+        self.column.Add(row, 0, wx.TOP, 3)
 
-    def _fix_line(self, s: StagedImport, fix: standardize.Fix) -> None:
+    def _fix_line(self, s: StagedImport, same: List[standardize.Fix]) -> None:
+        fix = same[0]
         rule = BY_ID[fix.rule]
         label = f"{KIND_TITLE[fix.kind]}: {rule.label.lower() if fix.kind != 'model' else 'position'}"
         if fix.part:
             label += f", {fix.part}"
+        names = ", ".join(f.item for f in same)
+        room = self.FromDIP(40)                    # for the margin and the check box
         if len(s.plan.items) > 2:                  # several symbols or footprints
-            label += f"  ({fix.item})"
+            named = f"{label}  ({names})"
+            if len(same) > 2 or len(same) > 1 and self._cut(named, room) != named:
+                named = (f"{label}  ({len(same)} "
+                         f"{'symbols' if fix.kind == 'symbol' else 'footprints'})")
+            label = self._cut(named, room)
         box = wx.CheckBox(self.fixes, label=label.replace("&", "&&"))
-        box.SetValue(s.plan.standard.choices.get(fix.key, fix.sure))
-        box.SetToolTip(rule.help)
+        box.SetValue(self._ticked(s, fix))
+        box.SetToolTip(rule.help + (f"\n{names}" if len(s.plan.items) > 2 else ""))
         box.SetForegroundColour(Dark.FG if fix.sure and not fix.note else Dark.WARN)
-        box.Bind(wx.EVT_CHECKBOX, lambda e: self.window.set_fix(s, fix, e.IsChecked()))
-        self.fixes.GetSizer().Add(box, 0, wx.LEFT | wx.TOP, 6)
-        self._text(fix.text + (f"\n⚠ {fix.note}" if fix.note else ""), Dark.MUTED, 24)
+        box.Bind(wx.EVT_CHECKBOX, lambda e: self.window.set_fixes(s, same, e.IsChecked()))
+        self.column.Add(box, 0, wx.LEFT | wx.TOP, 6)
+        if fix.note:
+            self._text(f"⚠ {fix.note}", Dark.WARN, 24)
+        self._text(fix.text, Dark.MUTED, 24)

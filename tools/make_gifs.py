@@ -256,7 +256,7 @@ def use() -> None:
         box = next(c for c in page.fixes.GetChildren()
                    if isinstance(c, wx.CheckBox) and c.GetLabel().startswith("3D model"))
         film.click(*middle(box, 12))
-        frame.set_fix(page.selected(), fix, True)
+        frame.set_fixes(page.selected(), [fix], True)
         yield
         film.take()
         film.hold(2000)

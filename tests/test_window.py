@@ -21,6 +21,7 @@ from kimport.kicad.kicadcli import KicadCli  # noqa: E402
 from kimport.search import converter, web  # noqa: E402
 from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
+from kimport.standard.rules import RULES  # noqa: E402
 import window.main_window as mw  # noqa: E402
 from window.controls import drawings  # noqa: E402
 from window.controls.theme import Dark  # noqa: E402
@@ -109,7 +110,7 @@ def test_first_start_to_applied_import(window, tmp_path):
     window.go(mw.STANDARDIZE)
     (staged,) = window.standardize_page.staged
     fix = staged.plan.standard.fixes[0]
-    window.set_fix(staged, fix, not fix.applied)          # computed in the background
+    window.set_fixes(staged, [fix], not fix.applied)          # computed in the background
     window.go(mw.REVIEW)
     assert window.busy and not window.review_page.apply_btn.IsEnabled()
     window.apply_changes()                                # refused: not up to date yet
@@ -141,7 +142,7 @@ def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
         z.writestr("F.kicad_mod", fx.fp("F").replace('(pad "3"', '(pad "4"'))
     window.add_archives([path])
     _wait(window)
-    assert "No pad for pin 3 (OUT)" in window.session.rows[0].detail
+    assert "has no pad for pin 3 (OUT)" in window.session.rows[0].detail
     window.import_page.on_import(None)
     _wait(window)
 
@@ -149,7 +150,8 @@ def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
         return " ".join(" ".join(c.GetLabel().split()) for c in panel.GetChildren())
 
     page = window.standardize_page
-    assert "No pad for pin 3 (OUT)" in labels(page.fixes) and "No pin for pad 4" in labels(page.fixes)
+    assert "the footprint has no pad for pin 3 (OUT)" in labels(page.fixes)
+    assert "the symbol has no pin for pad 4" in labels(page.fixes)
     assert page.list.GetItemText(0, 1).startswith("✗ pins")
     assert page.list.GetItemTextColour(0) == Dark.ALERT
     red = [c.GetLabel() for c in page.fixes.GetChildren() if c.GetForegroundColour() == Dark.ALERT]
@@ -161,7 +163,7 @@ def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
     assert "1 pin mismatch" in labels(page)
     assert "✗ pins do not match" in page.rows[0][1] and page.rows[0][3] == Dark.ALERT
     assert "to choose" not in labels(page) + page.rows[0][1]
-    assert "No pad for pin 3 (OUT)" in labels(page.inspector)
+    assert "has no pad for pin 3 (OUT)" in labels(page.inspector)
     assert page.apply_btn.IsEnabled()                     # the user decides
 
 
@@ -470,11 +472,23 @@ def test_choice_among_several_footprints(window, tmp_path):
     boxes = [b for b in controls(wx.CheckBox) if b.GetLabel().startswith("F-")]
     assert choice.GetStringSelection() == "F"
     assert [b.GetLabel() for b in boxes] == ["F-L  (smaller pads)", "F-M  (larger pads)"]
-    boxes[0].SetValue(False)
-    event = wx.CommandEvent(wx.wxEVT_CHECKBOX, boxes[0].GetId())
-    event.SetInt(0)
-    boxes[0].ProcessEvent(event)
-    _wait(window)
+
+    def click(box, on):
+        box.SetValue(on)
+        event = wx.CommandEvent(wx.wxEVT_CHECKBOX, box.GetId())
+        event.SetInt(int(on))
+        box.ProcessEvent(event)
+        _wait(window)
+
+    staged.plan.standard.notes[:] = ["F.step: not checked"] * 3
+    page._toggle_others()
+    assert sum("F.step: not checked" in c.GetLabel() for c in page.fixes.GetChildren()) == 1
+    shared = next(b for b in controls(wx.CheckBox) if "(3 footprints)" in b.GetLabel())
+    rule = next(r.id for r in RULES if r.label.lower() in shared.GetLabel())
+    click(shared, False)                                  # one line for the same fix three times
+    assert [f.applied for f in staged.plan.standard.fixes if f.rule == rule] == [False] * 3
+    boxes = [b for b in controls(wx.CheckBox) if b.GetLabel().startswith("F-")]
+    click(boxes[0], False)
     assert small.left_out and not large.left_out
     (choice,) = controls(DropDown)
     choice._pick(1)

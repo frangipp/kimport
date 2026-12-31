@@ -34,7 +34,7 @@ def _check(tmp_path, symbol=None, pads=PAD_3):
                                  fx.fp("F").replace(PAD_3, pads)), KicadCli(None))
     try:
         found = pinout.check(plan)
-        assert all(text in plan.summary() for m in found for text in m.texts)
+        assert all(text in plan.summary() for m in found for text in m.texts(len(plan.symbols) > 1))
         return [(m.pins, m.pads) for m in found]
     finally:
         plan.cleanup()
@@ -94,15 +94,17 @@ def test_a_derived_symbol_has_the_pins_of_its_parent(tmp_path):
 
 
 def test_long_lists_are_cut():
-    texts = pinout.Mismatch("X", "F", [], [str(n) for n in range(1, 13)]).texts
-    assert texts == ["No pin for pads 1, 2, 3, 4, 5, 6, 7, 8 and 4 more"]
+    texts = pinout.Mismatch("X", "F", [], [str(n) for n in range(1, 13)]).texts()
+    assert texts == ["Footprint: the symbol has no pin for pads 1, 2, 3, 4, 5, 6, 7, 8 and 4 more"]
 
 
-def test_the_symbol_is_named_only_when_there_are_several(tmp_path):
+def test_the_names_are_given_only_when_there_are_several(tmp_path):
     one = fx.sym("X", "L:F").rstrip()
     two = one[:-1] + one[one.index('(symbol "X"'):].replace('"X', '"Y')
-    for symbols, texts in ((one, ["No pad for pin 3 (OUT)"]),
-                           (two, ["X: No pad for pin 3 (OUT)", "Y: No pad for pin 3 (OUT)"])):
+    for symbols, texts in ((one, ["Symbol: the footprint has no pad for pin 3 (OUT)"]),
+                           (two, [
+                               f"Symbol {n}: the footprint F has no pad for pin 3 (OUT)"
+                               for n in "XY"])):
         archive = _archive(tmp_path / str(len(texts)), symbols, fx.fp("F").replace(PAD_3, ""))
         plan = read_archive(archive, KicadCli(None))
         assert pinout.errors(plan) == texts

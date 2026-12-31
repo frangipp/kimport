@@ -114,7 +114,7 @@ def test_standardize_step(session, tmp_path):
     assert "Manufacturer_Name" in str(symbol.node)
     _update(session, session.set_value("fields", True))
     fix = next(f for f in staged.plan.standard.fixes if f.rule == "fields")
-    _update(session, session.set_fix(staged, fix, False))
+    _update(session, session.set_fixes(staged, [fix], False))
     assert "Manufacturer_Name" in str(symbol.node)
     session.applied(session.apply_job()())
     assert "Manufacturer_Name" in session.libraries["A"].sym_file.read_text()
@@ -135,16 +135,16 @@ def test_only_the_last_click_counts(session, tmp_path):
     _stage(session, _add(session, fx.generic(tmp_path)))
     (staged,) = session.staged()
     fix = next(f for f in staged.plan.standard.fixes if f.applied)
-    ((_, first),) = session.set_fix(staged, fix, False)
+    ((_, first),) = session.set_fixes(staged, [fix], False)
     old = first()
-    ((_, second),) = session.set_fix(staged, fix, True)
+    ((_, second),) = session.set_fixes(staged, [fix], True)
     revision = staged.plan.standard.revision
     session.standardized(staged, True, old)                # overtaken: not shown
     assert staged.plan.standard.revision == revision and session.updating
     session.standardized(staged, *_run(second))
     assert next(f for f in staged.plan.standard.fixes if f.key == fix.key).applied
 
-    ((_, late),) = session.set_fix(staged, fix, False)
+    ((_, late),) = session.set_fixes(staged, [fix], False)
     session.unstage([staged])                              # cancelled before the result
     assert session.standardized(staged, *_run(late)) == "" and not session.updating
 
