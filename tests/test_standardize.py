@@ -183,7 +183,8 @@ def _two(name="FP", silk="", y=1.0, pads=(1, 2)):
 
 def _silk(plan, options=None):
     """The fix of the silkscreen, the lines and the mark."""
-    fix = _fixes(plan, {**(options or {}), "round_pads": False}).get("silkscreen")
+    fix = _fixes(plan, {"silkscreen": True, **(options or {}),
+                         "round_pads": False}).get("silkscreen")
     drawings = geo.shapes(plan.footprints[0].node, "F.SilkS")
     marks = [n for n in drawings if is_mark(n) or str(n[0]) == "fp_circle"]
     return fix, [n for n in drawings if n not in marks], marks
@@ -214,7 +215,7 @@ def test_the_silkscreen_follows_the_case_and_shows_pin_1():
     assert box.y2 < pads[0].box.y1 and pads[0].box.x1 < box.center[0] < pads[0].box.x2
     assert box.x2 < -1.95                          # beside the case, not under it
     again = _plan(footprints=[node])
-    assert "silkscreen" not in _fixes(again)       # nothing left to do
+    assert "silkscreen" not in _fixes(again, {"silkscreen": True})       # nothing left to do
 
 
 def test_the_mark_can_be_chosen():
@@ -229,6 +230,18 @@ def test_the_mark_can_be_chosen():
     box = geo.shapes_box(lines)
     assert box.x1 < -3 and box.x2 == pytest.approx(2.06)          # over pad 1 only
     assert not made[NO_MARK][2] and geo.shapes_box(made[NO_MARK][1]).x1 == pytest.approx(-2.06)
+
+
+def test_the_silkscreen_stays_until_the_rule_is_turned_on():
+    """An experimental rule."""
+    for name in (KIMPORT, KLC):
+        assert [r.id for r in RULES if not BUILT_IN[name][r.id]] == ["silkscreen"]
+        plan = _plan(footprints=[_drawn(SOIC, LONG, "(fp_line (start -9 -9) (end 9 9) LINE)")])
+        assert "silkscreen" not in _fixes(plan, BUILT_IN[name])
+        (line,) = geo.shapes(plan.footprints[0].node, "F.SilkS")
+        assert geo.points_of(line) == [(-9, -9), (9, 9)]
+    old = {k: v for k, v in BUILT_IN[KIMPORT].items() if not k.startswith("silk")}
+    assert clean(old)["silkscreen"] is False       # a configuration made before this rule
 
 
 @pytest.mark.parametrize("turn", range(4))

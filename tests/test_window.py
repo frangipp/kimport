@@ -433,8 +433,11 @@ def test_settings_of_the_standard(window, tmp_path):
     assert staged.plan.standard.options["silk_line"] == 0.2
 
     page.open_settings()
-    mark = panel.lists["silk_mark"]
-    assert mark.GetStringSelection() == "Triangle"
+    box, mark = panel.boxes["silkscreen"], panel.lists["silk_mark"]
+    assert box.GetLabel() == "Silkscreen (experimental)" and not box.GetValue()
+    assert mark.GetStringSelection() == "Triangle" and not mark.IsEnabled()
+    window.set_value("silkscreen", True)
+    assert box.GetValue() and mark.IsEnabled()
     mark._pick(1)
     assert window.session.standard_values()["silk_mark"] == "dot"
     window.set_value("lines", False)
