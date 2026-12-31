@@ -53,6 +53,7 @@ registers the library in KiCad.
 - **Conflict handling, item by item**: replace, keep both, or keep the existing one.
   Files are backed up before they are changed.
 - **Archive history**: one row per archive, with every library that holds it.
+  The archives not imported yet are still there the next time you open kimport.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
@@ -106,7 +107,8 @@ Version 0.10.7, under development. What changed: see the
 | Step | State |
 | --- | --- |
 | Archive import, library management, KiCad integration | Working |
-| Standardize: fields, texts, names, line widths, courtyard, silkscreen, pin 1 mark, 3D model position | Working |
+| Standardize: fields, texts, names, line widths, courtyard, 3D model position | Working |
+| Standardize: silkscreen, pin 1 mark | Experimental, off by default |
 | Standardize: pins on the grid, KiCad symbols for simple parts | Planned |
 | Component search by part number | New, to be tested more |
 | Packaging for the KiCad Plugin and Content Manager | Planned |

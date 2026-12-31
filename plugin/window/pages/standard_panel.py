@@ -92,7 +92,8 @@ class StandardPanel(wx.Panel):
         for rule in RULES:
             if rule.kind not in kinds:
                 continue
-            col.Add(self._box(rule.id, rule.label, rule.help), 0, wx.TOP, 8)
+            label = f"{rule.label} (experimental)" if rule.experimental else rule.label
+            col.Add(self._box(rule.id, label, rule.help), 0, wx.TOP, 8)
             under = wx.BoxSizer(wx.VERTICAL)       # its values, further to the right
             grid = wx.FlexGridSizer(cols=4, vgap=3, hgap=6)
             for s in rule.settings:

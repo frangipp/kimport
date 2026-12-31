@@ -545,8 +545,11 @@ def test_settings_of_the_standard(window, tmp_path):
     assert staged.plan.standard.options["silk_line"] == 0.2
 
     page.open_settings()
-    mark = panel.lists["silk_mark"]
-    assert mark.GetStringSelection() == "Triangle"
+    box, mark = panel.boxes["silkscreen"], panel.lists["silk_mark"]
+    assert box.GetLabel() == "Silkscreen (experimental)" and not box.GetValue()
+    assert mark.GetStringSelection() == "Triangle" and not mark.IsEnabled()
+    window.set_value("silkscreen", True)
+    assert box.GetValue() and mark.IsEnabled()
     mark._pick(1)
     assert window.session.standard_values()["silk_mark"] == "dot"
     window.set_value("lines", False)
@@ -835,6 +838,35 @@ def test_kimport_hides_and_closes_with_kicad(window, monkeypatch):
     kicad.windows, kicad.process = None, False  # not Windows: only the process is known
     window.on_kicad_timer(None)
     assert ends == ["closed"] * 2
+
+
+def test_archives_are_still_listed_at_the_next_start(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    ready, waiting = fx.generic(tmp_path), fx.samacsys(tmp_path)
+    window.add_archives([ready])
+    _wait(window)
+    window.session.add_archives([waiting])               # closed before its analysis
+    window.Close(force=True)
+    wx.GetApp().ProcessPendingEvents()
+
+    frame = mw.MainFrame()
+    try:
+        page = frame.import_page
+        assert frame.page == mw.IMPORT and page.list.GetItemCount() == 2
+        end = time.time() + 10
+        while time.time() < end and (frame.search_worker.busy or frame.busy):
+            time.sleep(0.01)
+            wx.GetApp().ProcessPendingEvents()
+        assert [(r.reference, r.status) for r in frame.session.rows] == [
+            ("MYPART", catalog.PENDING), ("TPS62130RGTR", catalog.PENDING)]
+        assert frame.steps.badges[mw.IMPORT] == "2"
+        for i in range(2):
+            page.list.Select(i, on=i == 0)
+        _click(page.import_btn)                          # from its archive, read again
+        _wait(frame)
+        assert [s.reference for s in frame.session.staged()] == ["MYPART"]
+    finally:
+        frame.Close(force=True)
 
 
 def test_work_is_shown_and_lists_can_be_sorted(window, tmp_path):

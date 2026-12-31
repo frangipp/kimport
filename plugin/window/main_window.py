@@ -143,6 +143,10 @@ class MainFrame(wx.Frame):
         self.go(IMPORT if self.configured else LIBRARIES)
         if self.session.cfg.problem:
             self.tell("⚠ " + self.session.cfg.problem)
+        missing = self.session.missing_job()       # archives of the last time
+        if missing is not None:
+            self.search_worker.submit(missing, self._archives_checked,
+                                      label="Looking for the archives…")
 
     # ================================================================ display
     @property
@@ -209,8 +213,7 @@ class MainFrame(wx.Frame):
         conflicts = self.session.conflicts()
         self.steps.set_badge(REVIEW, f"⚠ {conflicts}" if conflicts else str(count) if count
                              else "")
-        new = sum(1 for r in self.session.rows
-                  if r.status == catalog.PENDING and r.plan is not None)
+        new = sum(1 for r in self.session.rows if r.status == catalog.PENDING)
         self.steps.set_badge(IMPORT, str(new) if new else "")
         preparing = len(self.session.preparing())
         self.steps.set_badge(STANDARDIZE, str(preparing) if preparing else "")
@@ -287,6 +290,13 @@ class MainFrame(wx.Frame):
             self.import_page.say(f"Analysing {names}…")
             self.import_page.refresh(select=[row for row, _ in jobs])
             self._update_steps()
+
+    def _archives_checked(self, ok: bool, res) -> None:
+        """The archives of the last time were looked for on the disk."""
+        todo = self.session.checked(res) if ok else []
+        if todo and self.configured:
+            self.add_archives(todo)
+        self.refresh()
 
     def _analyzed(self, row: ArchiveRow, ok: bool, res) -> None:
         row = self.session.analyzed(row, ok, res)

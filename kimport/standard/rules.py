@@ -49,6 +49,7 @@ class Rule:
     help: str
     settings: Tuple[Setting, ...] = ()
     major: bool = False          # its fixes are always shown, not only on request
+    experimental: bool = False   # off until the user turns it on
 
 
 RULES = (
@@ -106,7 +107,7 @@ RULES = (
              Setting("silk_mark_line", "Line of the triangle", 0.1, 0.1, 0.05, 0.5),
              Setting("silk_clear", "Distance to the pads", 0.2, 0.2, 0, 2,
                      help="Down to the width of the line where there is not enough room")),
-         major=True),
+         major=True, experimental=True),
     Rule("lines", "footprint", "Line widths", "Width of the drawings, on each layer", (
         Setting("silk_line", "Silkscreen", 0.12, 0.12, 0.05, 1),
         Setting("fab_line", "Fabrication", 0.1, 0.1, 0.01, 1),
@@ -123,8 +124,10 @@ BY_ID = {r.id: r for r in RULES}
 SETTINGS = {s.id: s for r in RULES for s in r.settings}
 
 BUILT_IN: Dict[str, Values] = {
-    KIMPORT: {**{r.id: True for r in RULES}, **{i: s.default for i, s in SETTINGS.items()}},
-    KLC: {**{r.id: True for r in RULES}, **{i: s.klc for i, s in SETTINGS.items()}},
+    KIMPORT: {**{r.id: not r.experimental for r in RULES},
+              **{i: s.default for i, s in SETTINGS.items()}},
+    KLC: {**{r.id: not r.experimental for r in RULES},
+          **{i: s.klc for i, s in SETTINGS.items()}},
 }
 
 
