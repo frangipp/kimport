@@ -1,0 +1,139 @@
+"""3D view: the board given to KiCad, the triangles read from its answer, the window."""
+
+import copy
+import json
+import struct
+import time
+from pathlib import Path
+
+import pytest
+
+import fixtures as fx
+from kimport.kicad import geometry as geo
+from kimport.kicad import items as ki
+from kimport.kicad.scene import SceneError, board_around, read_glb
+from kimport.kicad.sexpr import dumps, find, parse
+
+
+def glb(nodes, colour=(1, 0.5, 0, 1), corners=(0, 1, 2)) -> bytes:
+    """A GLB file with one triangle, 1 wide along x and 2 high along y, in two faces."""
+    points = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 2, 0)
+    binary = points + struct.pack("<9f", *(0, 0, 1) * 3) + struct.pack("<3H", *corners) + b"\0\0"
+    face = {"attributes": {"POSITION": 0, "NORMAL": 1}, "indices": 2, "material": 0}
+    doc = json.dumps({
+        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": nodes, "meshes": [{"primitives": [face] * 2}],
+        "materials": [{"pbrMetallicRoughness": {"baseColorFactor": colour}}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+             "min": [0, 0, 0], "max": [1, 2, 0]},
+            {"bufferView": 0, "byteOffset": 36, "componentType": 5126, "count": 3, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}],
+        "bufferViews": [{"buffer": 0, "byteLength": 72, "byteStride": 12},
+                        {"buffer": 0, "byteOffset": 72, "byteLength": 6}]}).encode()
+    doc += b" " * (-len(doc) % 4)
+    return (struct.pack("<4sII", b"glTF", 2, 28 + len(doc) + len(binary))
+            + struct.pack("<I4s", len(doc), b"JSON") + doc
+            + struct.pack("<I4s", len(binary), b"BIN\0") + binary)
+
+
+def test_triangles_of_one_colour_are_put_together_and_placed():
+    half = 0.5 ** 0.5
+    scene = read_glb(glb([{"children": [1], "translation": [10, 0, 0]},
+                          {"mesh": 0, "rotation": [0, 0, half, half], "scale": [2, 2, 2]}]))
+    (mesh,) = scene.meshes
+    assert struct.unpack("<6I", mesh.corners) == (0, 1, 2, 3, 4, 5)
+    assert round(mesh.height, 6) == 1
+    assert len(mesh.points) == len(mesh.normals) == 6 * 12
+    assert mesh.colour[0] == 1 and 0.7 < mesh.colour[1] < 0.75 and mesh.colour[2] == 0
+    # Twice as large, a quarter of a turn around z, then moved.
+    assert [round(v, 6) for v in (*scene.low, *scene.high)] == [6, 0, 0, 10, 2, 0]
+
+
+@pytest.mark.parametrize("data", [
+    b"", b"rubbish" * 9, glb([{"mesh": 0}])[:-60], glb([{"mesh": 0}], corners=(0, 1, 3)),
+    glb([{"children": [0]}]), glb([{"name": "empty"}])])
+def test_a_damaged_file_is_refused(data):
+    """Its numbers go to the graphics card, which checks nothing."""
+    with pytest.raises(SceneError):
+        read_glb(data)
+
+
+def test_the_board_holds_the_footprint_as_it_is():
+    fp = parse(fx.fp("SOT", "x/old.step"))
+    before = copy.deepcopy(fp)
+    board = parse(dumps(board_around(fp, Path("/tmp/a b/new.step"))))
+    inside = find(board, "footprint")
+    assert fp == before and geo.pads(inside) == geo.pads(fp)
+    (old,), (new,) = ki.footprint_models(fp), ki.footprint_models(inside)
+    assert new[1] == "/tmp/a b/new.step" and new[2:] == old[2:]
+    assert find(inside, "property") is None and find(inside, "fp_line") is not None
+    edge = find(board, "gr_rect")
+    (x1, y1), (x2, y2) = geo.numbers(find(edge, "start")), geo.numbers(find(edge, "end"))
+    assert all(x1 < p.box.x1 and y1 < p.box.y1 and x2 > p.box.x2 and y2 > p.box.y2
+               for p in geo.pads(fp))
+
+
+# ------------------------------------------------------------------ the window
+SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>'
+
+
+@pytest.fixture
+def dialog():
+    wx = pytest.importorskip("wx")
+    from window.controls import model_view
+    if not model_view.available():
+        pytest.skip("no OpenGL")
+    app = wx.GetApp() or wx.App(False)
+    frame = wx.Frame(None)
+    dialog = model_view.ModelDialog(frame, "Part", SVG, wx.BLACK)
+    yield dialog
+    dialog.Destroy()
+    frame.Destroy()
+    app.ProcessPendingEvents()
+
+
+def _enabled(dialog):
+    return [name for name, button in dialog.buttons.items() if button.IsEnabled()]
+
+
+def test_the_3d_view_and_the_2d_drawing_are_both_there(dialog):
+    from window.controls.model_view import VIEWS
+    views = [name for name, _ in VIEWS]
+    assert dialog.message.IsShown() and _enabled(dialog) == ["2D drawing"]
+    dialog.show_scene(read_glb(glb([{"mesh": 0}])))
+    assert dialog.model.IsShown() and _enabled(dialog) == [*views, "2D drawing"]
+    dialog._swap(dialog.flat)
+    assert dialog.flat.IsShown() and not dialog.model.IsShown() and _enabled(dialog) == views
+    dialog._look((0.0, 90.0))
+    assert dialog.model.IsShown() and dialog.model.tilt == 90
+
+
+def test_no_3d_view_is_told_and_the_drawing_stays(dialog):
+    dialog.show_error("broken file")
+    assert "broken file" in dialog.message.GetLabel() and dialog.message.IsShown()
+    assert _enabled(dialog) == ["2D drawing"]
+
+
+def test_the_view_turns_moves_and_zooms(dialog):
+    model = dialog.model
+    model.look((0.0, 0.0))
+    model.drag(10, 10_000, turn=True)
+    assert model.turn > 0 and model.tilt == 90              # never upside down
+    model.zoom_at(2, 0.5, 0)
+    assert model.zoom == 2 and model.shift == (-0.5, 0)      # 0.5 stays under the mouse
+    model.zoom_at(1e9, 0, 0)
+    assert model.zoom < 100
+    model.look((0.0, 0.0))
+    assert model.zoom == 1 and model.shift == (0, 0)
+
+
+def test_the_scene_is_drawn(dialog):
+    import wx
+    dialog.GetParent().Show()
+    dialog.Show()
+    dialog.show_scene(read_glb(glb([{"mesh": 0}])))
+    end = time.time() + 5
+    while not dialog.model.drawn and time.time() < end:
+        wx.GetApp().Yield()
+        time.sleep(0.01)
+    assert dialog.model.drawn and dialog.model.IsShown()

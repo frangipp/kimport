@@ -43,7 +43,7 @@ registers the library in KiCad.
 - **Standardization**: symbols and footprints follow the
   [KiCad Library Convention](https://klc.kicad.org/) (fields, texts, line widths,
   courtyard), and a misplaced 3D model is laid on its pads. Every fix is shown before
-  and after, and can be left out.
+  and after, and can be left out. A click on the 3D model opens a 3D view on its pads.
 - **Pins checked against pads**: a pin without a pad, or a pad without a pin, is told in red
   before the import: the footprint is to correct by hand.
 - **Review before writing**: imports and removals wait in the Review step, where the

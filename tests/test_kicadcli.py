@@ -7,8 +7,10 @@ import pytest
 import fixtures as fx
 from kimport.app.preview import Previewer
 from kimport.importing.importer import Importer, import_archive
+from kimport.kicad import items as ki
 from kimport.kicad.env import find_kicad_cli
-from kimport.kicad.kicadcli import KicadCli
+from kimport.kicad.kicadcli import KicadCli, KicadCliError
+from kimport.kicad.scene import board_around
 from kimport.kicad.sexpr import QStr, dumps, find, find_all, parse
 from kimport.libraries.library import Library
 from kimport.libraries.profile import LibraryProfile
@@ -135,3 +137,29 @@ def test_two_symbol_files_of_the_same_name(lib, dl):
         "a/F.kicad_mod": fx.fp("F")})
     plan = Importer(lib, CLI).analyze(archive)
     assert [s.name for s in plan.symbols] == ["ONE", "TWO"] and not plan.warnings
+
+
+def test_3d_view_of_a_pending_footprint(lib, dl, tmp_path):
+    """KiCad reads the board, and its answer holds the model where the footprint puts it."""
+    fp = parse(fx.fp("F", "F.step"))
+    board = tmp_path / "part.kicad_pcb"                   # a real STEP file: another board
+    board.write_text(dumps(board_around(fp, tmp_path / "none.step")))
+    CLI._run(["pcb", "export", "step", "--board-only", "--output", str(tmp_path / "F.step"),
+              str(board)])
+    files = {"P.kicad_sym": fx.sym("P", "F"), "F.kicad_mod": fx.fp("F", "F.step")}
+    good = Importer(lib, CLI).analyze(fx._zip(dl / "good.zip", {
+        **files, "F.step": (tmp_path / "F.step").read_text()}))
+    bad = Importer(lib, CLI).analyze(fx._zip(dl / "bad.zip", {**files, "F.step": fx.step("F")}))
+    previewer = Previewer(CLI)
+    try:
+        (item,) = good.footprints
+        flat = previewer.scene(good, item)
+        assert previewer.scene(good, item) is flat
+        ki.place_model(item.node, "F.step", (0, 0, 50), (0, 0, 0))
+        previewer.forget(good)
+        high = previewer.scene(good, item)
+        assert high.high[1] - flat.high[1] > 0.04         # metres, y up
+        with pytest.raises(KicadCliError):
+            previewer.scene(bad, bad.footprints[0])
+    finally:
+        previewer.close()

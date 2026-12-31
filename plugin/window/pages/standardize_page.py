@@ -10,7 +10,7 @@ symbol and the ones to import are chosen on the right of the fixes.
 (``standard_panel``). Nothing is written before "Apply" in the Review step.
 
 The page reads the session and calls the window (set_fixes, rename_item, link_footprint,
-leave_out, draw_item, draw_model).
+leave_out, draw_item, draw_model, model_opener).
 """
 
 from __future__ import annotations
@@ -293,13 +293,15 @@ class StandardizePage(wx.Panel):
 
     def _draw(self, s: Optional[StagedImport], changed: bool) -> None:
         for (kind, original), view in self.views.items():
+            item = self._item(s, kind)
+            if kind == "model":
+                view.on_click = self.window.model_opener(s, item, original, view)
             if changed or s is None:
                 view.set_svg(None, "")
             elif original:
                 continue                           # never changes for a component
             if s is None:
                 continue
-            item = self._item(s, kind)
             if item is None:
                 view.set_svg(None, "none in the archive")
             elif kind == "model":

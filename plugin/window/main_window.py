@@ -39,6 +39,7 @@ from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
 from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
 from kimport.standard import model, placement
+from window.controls import model_view
 from window.controls.activity import ActivityIndicator
 from window.controls.dialogs import ask
 from window.controls.drawings import StepBar
@@ -563,6 +564,26 @@ class MainFrame(wx.Frame):
             return placement.top_view(solids, geo.pads(node), place) if solids and place else None
 
         self._draw(view, job, needs_cli=False)
+
+    def model_opener(self, staged, item, original: bool, view):
+        """What a click on the drawing of a 3D model does: open the 3D view. None where there is
+        nothing to show in 3D (KiCad does not convert the VRML models)."""
+        if (item is None or item.model is None or item.model.suffix.lower() == ".wrl"
+                or not self.previewer.available or not model_view.available()):
+            return None
+        return lambda: self.open_model(staged.plan, item, original, view)
+
+    def open_model(self, plan, item, original: bool, view) -> None:
+        """Show the 3D model of a pending footprint on its pads, in a window of its own."""
+        with model_view.ModelDialog(self, f"{item.model.stem}: {view.caption.split(', ')[-1]}",
+                                    view.svg, view.card) as dialog:
+            def done(ok, res):
+                if dialog:                     # not closed in the meantime
+                    dialog.show_scene(res) if ok else dialog.show_error(str(res))
+
+            self.preview_worker.submit(lambda: self.previewer.scene(plan, item, original), done,
+                                       label="Preparing the 3D view…")
+            dialog.ShowModal()
 
     def _draw(self, view, job, needs_cli: bool = True) -> None:
         """Run ``job`` in the background, then show the drawing it returns in ``view`` (an
