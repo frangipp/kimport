@@ -11,7 +11,7 @@ from kimport.app.config import Config
 from kimport.importing import catalog, restore, review
 from kimport.importing.importer import Importer, import_archive
 from kimport.kicad import items as ki
-from kimport.kicad.sexpr import parse
+from kimport.kicad.sexpr import dumps, parse
 from kimport.libraries.library import Component
 from kimport.libraries.profile import LibraryProfile
 
@@ -272,3 +272,77 @@ def test_put_back_then_removed_outside_kimport(lib, dl):
     (group,) = review.build_review(lib, catalog.history_entries({lib.name: lib}),
                                    review.ChangeSet())
     assert group.change == review.MISSING
+
+
+def _hand_made(lib):
+    """A library that was there before kimport: a whole component, and a footprint alone."""
+    lib.ensure()
+    lib.write_symbols(ki.top_symbols(parse(fx.sym("HAND", f"{lib.name}:F"))), "20241209")
+    lib.write_footprint(parse(fx.fp("F", "../libs/MyLib3D/F.step")), "F")
+    lib.write_footprint(parse(fx.fp("ALONE")), "ALONE")
+    (lib.model_dir / "F.step").write_text("model")
+    lib.versions.keep_outside()
+
+
+def _seen(lib):
+    content = review.LibraryContent.read(lib)
+    content.lost = review.Lost.read(lib)
+    groups = review.build_review(lib, catalog.history_entries({lib.name: lib}),
+                                 review.ChangeSet(), content)
+    return {g.title: (g.change, [(p.kind, p.name) for p in g.parts if p.change == review.MISSING])
+            for g in groups}, groups
+
+
+def test_what_a_hand_made_component_has_lost(lib, dl):
+    _hand_made(lib)
+    whole = {"HAND": (review.UNCHANGED, []), "ALONE": (review.UNCHANGED, [])}
+    assert _seen(lib)[0] == whole
+    footprint, model = lib.fp_dir / "F.kicad_mod", lib.model_dir / "F.step"
+    text = footprint.read_text()
+    footprint.unlink()                                     # no version has this yet
+    assert _seen(lib)[0]["HAND"] == (review.MISSING, [("footprint", "F")])
+    lib.versions.keep_outside()
+    model.unlink()
+    lib.versions.keep_outside()
+    import_archive(fx.generic(dl), lib)                    # it stays incomplete after an "Apply"
+    assert _seen(lib)[0]["HAND"] == (review.MISSING, [("footprint", "F"), ("model", "F.step")])
+    footprint.write_text(text)
+    lib.versions.keep_outside()
+    assert _seen(lib)[0]["HAND"] == (review.MISSING, [("model", "F.step")])
+    model.write_text("model")
+    assert _seen(lib)[0]["HAND"] == whole["HAND"]
+
+
+def test_a_hand_made_component_removed_outside_kimport(lib, dl):
+    """It is told until the next "Apply": it may be what the user wanted."""
+    _hand_made(lib)
+    import_archive(fx.generic(dl), lib)
+    (lib.fp_dir / "ALONE.kicad_mod").unlink()
+    lib.sym_file.write_text(dumps(ki.new_symbol_lib()))
+    lib.versions.keep_outside()
+    seen, groups = _seen(lib)
+    assert seen == {"F": (review.MISSING, [("symbol", "HAND")]),
+                    "ALONE": (review.MISSING, [("footprint", "ALONE")]),
+                    "MYPART": (review.MISSING, [("symbol", "MYPART")])}
+    alone = next(g for g in groups if g.title == "ALONE")
+    assert not alone.component and alone.origin == review.MANUAL
+    import_archive(fx.samacsys(dl), lib)
+    seen = _seen(lib)[0]
+    assert "ALONE" not in seen and seen["F"] == (review.UNCHANGED, [])
+
+
+def test_what_kimport_removed_is_not_missing(lib):
+    _hand_made(lib)
+    lib.remove(Component(footprints=["F", "ALONE"]))
+    assert _seen(lib)[0] == {"HAND": (review.UNCHANGED, []),
+                             "F.step": (review.UNCHANGED, [])}
+
+
+def test_an_imported_component_removed_whole(lib, dl):
+    component = import_archive(fx.generic(dl), lib).component
+    for f in component.footprints:
+        (lib.fp_dir / f"{f}.kicad_mod").unlink()
+    (lib.model_dir / "SOT-23-3.step").unlink()
+    lib.sym_file.write_text(dumps(ki.new_symbol_lib()))
+    ((title, (_, missing)),), (group,) = (lambda s, g: (s.items(), g))(*_seen(lib))
+    assert title == "MYPART" and len(missing) == 3 and group.origin == review.KIMPORT

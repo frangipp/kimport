@@ -249,6 +249,8 @@ class ReviewPage(wx.Panel):
         rows = []
         for g in self._filtered():
             tag = GROUP_LABEL.get(g.change, "")
+            if g.change == review.MISSING and not g.component:
+                tag = "⚠ removed outside kimport"
             label = g.title + (f"    {tag}" if tag else "") + (
                 f"    · {g.subtitle}" if g.subtitle else "")
             change = g.change if g.change != review.IDENTICAL else review.UNCHANGED
@@ -358,7 +360,7 @@ class ReviewPage(wx.Panel):
         set_enabled(self.resolve_btn, bool(conflicts))
         set_enabled(self.discard_btn, bool(count))
         set_enabled(self.history_btn, self.session.has_history())
-        set_enabled(self.remove_btn, any(g.origin != review.STAGED
+        set_enabled(self.remove_btn, any(g.origin != review.STAGED and g.component
                                          and not self.changes.marked(name, g.key)
                                          for g in self.selected_groups()))
         self.Layout()
@@ -579,6 +581,8 @@ class ReviewPage(wx.Panel):
             t.SetForegroundColour(Dark.MUTED)
             t.Wrap(self.FromDIP(330))
             sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        if not g.component:                        # nothing left to remove
+            return
         if marked:
             btn = wx.Button(panel, label="Keep this component")
             btn.Bind(wx.EVT_BUTTON, lambda e: self.keep([g]))

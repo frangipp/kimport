@@ -302,6 +302,23 @@ class Versions:
         return Version(0, "", OUTSIDE, OUTSIDE_TEXT, tree, last.tree, last.number,
                        self._symbol_format())
 
+    def removed_outside(self) -> Dict[Key, Tuple[str, bool]]:
+        """The items that went away outside kimport and did not come back: their last content,
+        and if kimport has changed nothing in the library since."""
+        gone: Dict[Key, Tuple[str, str, int]] = {}
+        versions, last = self.all(), self.current()
+        applied = 0
+        for i, v in enumerate(versions + ([last] if last else [])):
+            if v.kind == APPLY:
+                applied = i
+            for d in v.changes:
+                if d.after is None:
+                    gone[d.kind, d.name] = (d.before or "", v.kind, i)
+                else:
+                    gone.pop((d.kind, d.name), None)
+        return {k: (content, i > applied) for k, (content, kind, i) in gone.items()
+                if kind == OUTSIDE}
+
     # ------------------------------------------------------------ room on the disk
     def size(self) -> int:
         """Bytes taken by the contents of this library. Another one of the same folder may use

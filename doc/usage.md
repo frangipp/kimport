@@ -110,9 +110,11 @@ the Review step, and at **Apply**. They become a version of their own at once. W
 kimport was closed, or without coming back to it, is a single version. The Review step tells what
 was found.
 
-A component imported with kimport that lost its symbol, its footprint or its 3D model is marked
-**incomplete**, even if that was before the history began: then no version has the missing part,
-and its archive must be imported again.
+A component that lost its symbol, its footprint or its 3D model is marked **incomplete** in the
+Review step, whether it was imported with kimport or not. One that was removed whole is shown as
+**removed outside kimport** until the next **Apply**. For a component imported with kimport, this
+works even if the part was removed before the history began: then no version has it, and its archive
+must be imported again.
 
 The history starts the first time kimport looks at the library. It is written in the `.kimport`
 folder: the components do not change before **Apply**. The backups made by the former versions of

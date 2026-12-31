@@ -244,7 +244,8 @@ The window looks at the active library again when the Review step opens and when
 (`Session.look_job`): first the name, size and date of its files, then their content if one is
 different. What was changed outside kimport is then kept as a version (`Session.keep_job`), on the
 thread that writes, so never during an "Apply". A part that kimport imported and did not remove, but is not there any more, is found
-from the history of the imports (`Entry.removed` in `catalog.py`), so without any version.
+from the history of the imports (`Entry.removed` in `catalog.py`), so without any version. For the
+other components, `Lost` (`review.py`) reads in the versions what went away outside kimport.
 
 The name of the library (in the link of a symbol to its footprint) and the path of its 3D models
 are replaced by a mark in the contents: a library that is renamed or moved has not changed.

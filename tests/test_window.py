@@ -289,6 +289,31 @@ def test_a_footprint_deleted_outside_kimport_is_seen(window, tmp_path):
     assert [p.change for g in page.groups for p in g.parts] == ["unchanged"] * 3
 
 
+def test_a_hand_made_component_removed_outside_kimport(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    lib.write_footprint(parse(fx.fp("HAND")), "HAND")
+    window.reload()
+    window.go(mw.REVIEW)
+    _come_back(window)
+    page = window.review_page
+    (lib.fp_dir / "HAND.kicad_mod").unlink()
+    _come_back(window)
+    (row,) = page.rows
+    assert "HAND" in row[1] and "removed outside kimport" in row[1]
+    page.show_component(row[0])
+    assert not page.remove_btn.IsEnabled()                # nothing left to remove
+    texts = [c.GetLabel() for c in page.inspector.GetChildren()]
+    assert any("can bring it back" in x for x in texts) and "Remove this component" not in texts
+    _history(window)
+    _click(page.history_panel.undo_btn)
+    _wait(window)
+    _click(page.apply_btn)
+    _wait(window)
+    _come_back(window)
+    assert lib.footprint_names() == ["HAND"] and "removed" not in page.rows[0][1]
+
+
 def test_a_change_is_kept_whatever_the_step(window, tmp_path):
     _configure(window, tmp_path, "One")
     lib = window.session.active_library()

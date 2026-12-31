@@ -19,7 +19,7 @@ import filecmp
 import itertools
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from kimport.importing.catalog import IMPORTED, Entry
 from kimport.importing.importer import Importer, free_item_name
@@ -189,12 +189,42 @@ class ChangeSet:
 
 # ===================================================================== the tree
 @dataclass
+class Lost:
+    """What was removed from a library outside kimport, known from its versions."""
+    symbols: Dict[str, List[str]] = field(default_factory=dict)       # symbol -> its footprint
+    footprints: Dict[str, List[str]] = field(default_factory=dict)    # footprint -> 3D file names
+    models: Dict[str, List[str]] = field(default_factory=dict)
+    recent: Set[Tuple[str, str]] = field(default_factory=set)         # since the last "Apply"
+
+    @classmethod
+    def read(cls, lib: Library) -> "Lost":
+        out = cls()
+        for (kind, name), (content, recent) in lib.versions.removed_outside().items():
+            links: List[str] = []
+            try:
+                if kind == "symbol":
+                    link = ki.get_property(lib.versions.node(kind, content), "Footprint") or ""
+                    nick, _, fp = link.rpartition(":")
+                    links = [fp] if fp and nick in ("", lib.name) else []
+                elif kind == "footprint":
+                    links = [ki.model_basename(m) for m in ki.footprint_models(
+                        lib.versions.node(kind, content))]
+            except (OSError, ValueError):          # damaged: only its name is known
+                pass
+            getattr(out, kind + "s")[name] = links
+            if recent:
+                out.recent.add((kind, name))
+        return out
+
+
+@dataclass
 class LibraryContent:
     """What a library holds on disk."""
     symbols: Dict[str, Optional[str]] = field(default_factory=dict)   # symbol -> linked footprint
     footprints: Dict[str, List[str]] = field(default_factory=dict)    # footprint -> 3D file names
     models: List[str] = field(default_factory=list)
     extends: Dict[str, Optional[str]] = field(default_factory=dict)   # symbol -> parent symbol
+    lost: "Lost" = field(default_factory=lambda: Lost())              # see ``Lost.read``
 
     @classmethod
     def read(cls, lib: Library) -> "LibraryContent":
@@ -269,6 +299,7 @@ def build_review(lib: Library, entries: Iterable[Entry], changes: ChangeSet,
 
 def _existing_groups(lib: Library, entries: Iterable[Entry],
                      content: LibraryContent) -> List[Group]:
+    entries = list(entries)
     used = {k: set() for k in KINDS}
     groups: List[Group] = []
     models = {m.lower(): m for m in content.models}
@@ -300,17 +331,60 @@ def _existing_groups(lib: Library, entries: Iterable[Entry],
             groups.append(Group(key, title, KIMPORT, parts,
                                 subtitle=" · ".join(x for x in (e.archive, src) if x), entry=e))
 
+    lost = content.lost
+
+    def gone(kind: str, name: str) -> List[Part]:
+        if name in used[kind]:
+            return []
+        used[kind].add(name)
+        return [Part(kind, name, MISSING)]
+
+    def with_models(fp: str) -> List[Part]:
+        """A footprint and its 3D models, there or not."""
+        if fp in used["footprint"]:
+            return []
+        if fp in content.footprints:
+            parts, names = take("footprint", [fp]), content.footprints[fp]
+        elif fp in lost.footprints:
+            parts, names = gone("footprint", fp), lost.footprints[fp]
+        else:
+            return []
+        for m in names:
+            if m.lower() in models:
+                parts += take("model", [models[m.lower()]])
+            elif m in lost.models:
+                parts += gone("model", m)
+        return parts
+
+    users: Dict[str, List[str]] = {}               # footprint -> symbols removed recently
+    for sym, links in lost.symbols.items():
+        if ("symbol", sym) in lost.recent:
+            for fp in links:
+                users.setdefault(fp, []).append(sym)
+
     for sym, fp in content.symbols.items():   # added by hand: symbol, its footprint, its 3D
-        if sym in used["symbol"]:
-            continue
-        parts = take("symbol", [sym])
-        if fp and fp in content.footprints and fp not in used["footprint"]:
-            parts += take("footprint", [fp]) + take("model", content.models_of(fp))
-        groups.append(Group("manual:symbol:" + sym, sym, MANUAL, parts))
+        if sym not in used["symbol"]:
+            groups.append(Group("manual:symbol:" + sym, sym, MANUAL,
+                                take("symbol", [sym]) + (with_models(fp) if fp else [])))
     for fp in content.footprints:
         if fp not in used["footprint"]:
-            parts = take("footprint", [fp]) + take("model", content.models_of(fp))
-            groups.append(Group("manual:footprint:" + fp, fp, MANUAL, parts))
+            parts = [p for sym in users.get(fp, []) for p in gone("symbol", sym)]
+            groups.append(Group("manual:footprint:" + fp, fp, MANUAL, parts + with_models(fp)))
+    # Nothing left of it: told until the next "Apply".
+    imported = {(kind, n) for e in entries if e.library == lib.name
+                for kind in KINDS for n in getattr(e.component, kind + "s")}
+
+    def add_lost(kind: str, name: str, parts: List[Part]) -> None:
+        groups.append(Group(f"lost:{kind}:{name}", name,
+                            KIMPORT if (kind, name) in imported else MANUAL, parts))
+
+    for sym, links in lost.symbols.items():
+        if ("symbol", sym) in lost.recent and sym not in used["symbol"]:
+            parts = gone("symbol", sym) + [p for fp in links for p in with_models(fp)]
+            add_lost("symbol", sym, parts)
+    for fp in lost.footprints:
+        if ("footprint", fp) in lost.recent and fp not in used["footprint"]:
+            add_lost("footprint", fp, with_models(fp))
     for m in content.models:
         if m not in used["model"]:
             groups.append(Group("manual:model:" + m, m, MANUAL, take("model", [m]),

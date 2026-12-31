@@ -127,7 +127,9 @@ class Session:
             stamp = lib.versions.stamp()
             if last is not None and stamp == last.stamp:
                 return None
-            return Look(lib.name, stamp, review.LibraryContent.read(lib),
+            content = review.LibraryContent.read(lib)
+            content.lost = review.Lost.read(lib)
+            return Look(lib.name, stamp, content,
                         catalog.history_entries(libraries), lib.versions.current(),
                         {k for v in lib.versions.all() for k in v.tree}, lib.versions.exist())
 
