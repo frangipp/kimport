@@ -240,9 +240,10 @@ Everything written inside `with library.change(...)` is one version. Before it, 
 compared with its last version: what differs was done outside kimport, and is kept as a version of
 its own. If that fails, nothing is written.
 
-The Review step looks at the library again when it opens and when the window becomes active
+The window looks at the active library again when the Review step opens and when it becomes active
 (`Session.look_job`): first the name, size and date of its files, then their content if one is
-different. A part that kimport imported and did not remove, but is not there any more, is found
+different. What was changed outside kimport is then kept as a version (`Session.keep_job`), on the
+thread that writes, so never during an "Apply". A part that kimport imported and did not remove, but is not there any more, is found
 from the history of the imports (`Entry.removed` in `catalog.py`), so without any version.
 
 The name of the library (in the link of a symbol to its footprint) and the path of its 3D models

@@ -82,6 +82,19 @@ def test_a_file_changed_at_once_is_seen(lib, dl):
     assert _changes(lib.versions.current()) == [("model", "SOT-23-3.step", "changed")]
 
 
+def test_sizes(lib, dl):
+    import_archive(fx.generic(dl), lib)
+    other = Library(LibraryProfile("Other", str(lib.root)), lib.project_dir)   # same folder
+    import_archive(fx.samacsys(dl), other)
+    s = lib.sizes()
+    assert s.models == (lib.model_dir / "SOT-23-3.step").stat().st_size
+    assert s.files == s.models + s.footprints + s.symbols
+    everything = sum(p.stat().st_size for p in lib.versions.objects.glob("*/*"))
+    assert 0 < s.history < everything and s.leftovers == 0
+    other.delete_files()
+    assert lib.sizes().leftovers > 0 and lib.sizes().files == s.files
+
+
 def test_the_same_content_is_kept_once(lib, dl, tmp_path):
     import_archive(fx.generic(dl), lib)
     files = len(list(lib.versions.objects.glob("*/*")))

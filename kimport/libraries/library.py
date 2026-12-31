@@ -60,6 +60,20 @@ class Component:
 
 
 @dataclass
+class Sizes:
+    """Room taken on the disk by a library, in bytes."""
+    symbols: int = 0
+    footprints: int = 0
+    models: int = 0
+    history: int = 0                           # its versions
+    leftovers: int = 0                         # backups and trash, for the whole root folder
+
+    @property
+    def files(self) -> int:
+        return self.symbols + self.footprints + self.models
+
+
+@dataclass
 class Change:
     """What is written between two versions of the library."""
     text: str
@@ -93,6 +107,19 @@ class Library:
     def paths(self) -> Tuple[Path, Path, Path]:
         """Symbol file, footprint folder, 3D model folder."""
         return self.sym_file, self.fp_dir, self.model_dir
+
+    def sizes(self) -> Sizes:
+        def size(path: Path) -> int:
+            files = path.rglob("*") if path.is_dir() else [path]
+            return sum(p.stat().st_size for p in files if p.is_file())
+
+        def own(folder: Path) -> int:          # its files, not those of a library inside
+            return sum(p.stat().st_size for p in folder.iterdir() if p.is_file()
+                       ) if folder.is_dir() else 0
+
+        return Sizes(size(self.sym_file), own(self.fp_dir), own(self.model_dir),
+                     self.versions.size(),
+                     size(self.meta_dir / "backups") + size(self.meta_dir / "trash"))
 
     @property
     def meta_dir(self) -> Path:

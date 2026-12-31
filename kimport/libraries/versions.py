@@ -249,6 +249,13 @@ class Versions:
     def _write(self, versions: Iterable[Version]) -> None:
         atomic_write(self.file, "".join(map(self._line, versions)))
 
+    def keep_outside(self) -> Optional[Version]:
+        """Keep what was changed outside kimport as a version, and begin the history if there is
+        none. Not if the library is not there: its drive may be off."""
+        if not self.lib.sym_file.is_file():
+            return None
+        return self.save(OUTSIDE, OUTSIDE_TEXT)
+
     def save(self, kind: str, text: str) -> Optional[Version]:
         """Keep what the library holds now as a new version. None if nothing has changed."""
         versions = self.all() or self.start()
@@ -297,8 +304,10 @@ class Versions:
 
     # ------------------------------------------------------------ room on the disk
     def size(self) -> int:
-        """Bytes taken by the contents. Libraries in the same folder share them."""
-        return sum(p.stat().st_size for p in self.objects.glob("*/*"))
+        """Bytes taken by the contents of this library. Another one of the same folder may use
+        some of them too."""
+        names = {x for v in self.all() for x in v.tree.values()}
+        return sum(p.stat().st_size for p in map(self._object, names) if p.is_file())
 
     def forget_before(self, number: int) -> None:
         """Delete the versions older than ``number``, and the contents only they had."""

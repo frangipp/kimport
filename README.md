@@ -140,7 +140,7 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
   before you click **Apply**, and every change is listed first.
 - **There is a way back.** kimport keeps every version of a library in its `.kimport` folder: one
   before the first change, then one for each "Apply". What was changed outside kimport is kept as
-  well before kimport changes anything. **History…**, in the Review step, undoes a change or goes
+  well, as soon as kimport sees it. **History…**, in the Review step, undoes a change or goes
   back to a version, and asks before it replaces something that changed again since. If a write
   fails (disk full, for example), the file keeps its previous content.
 - **Pads and pins are protected.** After every fix, kimport compares the pads and the pins

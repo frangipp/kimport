@@ -105,21 +105,23 @@ If an item changed again after the change that you undo, it is a conflict: repla
 or keep the existing one. An item that was added, then changed, is not removed: kimport tells you.
 
 **Changes made outside kimport**, a symbol edited or drawn in KiCad for example, are found by
-comparing the library with its last version. They are shown at the top of the list, and become a
-version of their own at the next **Apply**, before anything is written. A change of KiCad undone
-in KiCad before that is not seen.
+comparing the active library with its last version, when you come back to the window, when you open
+the Review step, and at **Apply**. They become a version of their own at once. What you did while
+kimport was closed, or without coming back to it, is a single version. The Review step tells what
+was found.
 
-The Review step tells it too. It looks at the library again when you open the step and when you
-come back to the window. A component imported with kimport that lost its symbol, its footprint or
-its 3D model is marked **incomplete**, even if that was before the history began: then no version
-has the missing part, and its archive must be imported again.
+A component imported with kimport that lost its symbol, its footprint or its 3D model is marked
+**incomplete**, even if that was before the history began: then no version has the missing part,
+and its archive must be imported again.
 
-The history starts at the first **Apply**, or the first time you open it. The backups made by the
-former versions of kimport are read then, and become its first versions. It follows a library that
-is renamed or moved.
+The history starts the first time kimport looks at the library. It is written in the `.kimport`
+folder: the components do not change before **Apply**. The backups made by the former versions of
+kimport are read then, and become its first versions. It follows a library that is renamed or
+moved.
 
 Each content is kept once, compressed, and a symbol is kept without the rest of its file: the
-history usually takes less room than the library itself. Its size is written above the list.
+history usually takes less room than the library itself. Its size is written above the list, and in the Libraries step beside
+the size of the library.
 **Delete older versions…** forgets what comes before the selected version, for ever.
 
 ## Search by part number

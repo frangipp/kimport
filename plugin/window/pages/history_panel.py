@@ -1,7 +1,7 @@
 """The versions of the active library, shown in the Review step in place of its content.
 
 At the top, one row per version, the last one first; before them, what was changed outside
-kimport and is in no version yet. Under it, what the selected version changed, with a drawing
+kimport and could not be kept yet. Under it, what the selected version changed, with a drawing
 before and after. A change can be undone, whole or in part, and the library can go back to any
 version: both only make pending changes, reviewed and applied like the others.
 
@@ -21,6 +21,7 @@ from kimport.libraries.versions import MODEL, Difference, Key, Version
 from window.controls.drawings import SvgView
 from window.controls.sorting import ColumnSort
 from window.controls.theme import Dark, set_enabled
+from window.controls.widgets import readable_size
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -46,10 +47,6 @@ def contents(v: Version) -> str:
     changes = [change_of(d) for d in v.changes]
     return ", ".join(f"{changes.count(c)} {c}" for c in ("added", "changed", "removed")
                      if c in changes)
-
-
-def readable_size(size: int) -> str:
-    return f"{size / 1e6:.1f} MB" if size >= 1e5 else f"{max(1, round(size / 1e3))} kB"
 
 
 class HistoryPanel(wx.Panel):
@@ -148,12 +145,6 @@ class HistoryPanel(wx.Panel):
                 self.version = next((v for v in rows if self.version is not None
                                      and v.number == self.version.number), rows[0])
             self.refresh()
-
-    def is_old(self, outside: Optional[Version]) -> bool:
-        """The library changed since the history was read. ``outside``: its changes that are in no
-        version."""
-        h = self.history
-        return h is not None and h.now != (outside or h.versions[-1]).tree
 
     def refresh(self) -> None:
         h = self.history

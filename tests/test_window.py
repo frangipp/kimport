@@ -260,12 +260,15 @@ def test_a_footprint_deleted_outside_kimport_is_seen(window, tmp_path):
     page.shown_key = page.groups[0].key
     (lib.fp_dir / "SOT-23-3.kicad_mod").unlink()          # the window stays open
     _come_back(window)
-    assert page.outside.IsShown() and "1 removed" in page.outside.GetLabel()
+    assert [v.text for v in lib.versions.all()][2:] == ["Changes made outside kimport"]
+    assert page.outside.IsShown() and "1 removed, kept as version 3" in page.outside.GetLabel()
     (group,) = page.groups
     assert [(p.kind, p.change) for p in group.parts] == [
         ("symbol", "unchanged"), ("model", "unchanged"), ("footprint", "missing")]
     assert "incomplete" in page.rows[0][1]
     assert any("can bring it back" in c.GetLabel() for c in page.inspector.GetChildren())
+    _come_back(window)
+    assert len(lib.versions.all()) == 3                   # nothing new
 
     panel = _history(window)
     assert _texts(panel.change_list) == [
@@ -273,15 +276,57 @@ def test_a_footprint_deleted_outside_kimport_is_seen(window, tmp_path):
     _select(panel.version_list, 1)
     (lib.model_dir / "SOT-23-3.step").unlink()            # with the history on display
     _come_back(window)
-    assert _texts(panel.version_list)[0][3] == "2 removed" and panel.version.number == 2
-    _select(panel.version_list, 0)
-    _click(panel.undo_btn)
+    assert [r[0] for r in _texts(panel.version_list)] == ["4", "3", "2", "1"]
+    assert panel.version.number == 2
+    _select(panel.version_list, 2)
+    _click(panel.back_btn)
     _wait(window)
     _click(page.apply_btn)
     _wait(window)
     _come_back(window)
     assert lib.footprint_names() == ["SOT-23-3"] and not page.outside.IsShown()
     assert [p.change for g in page.groups for p in g.parts] == ["unchanged"] * 3
+
+
+def test_a_change_is_kept_whatever_the_step(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    window.go(mw.IMPORT)
+    hold = threading.Event()
+    window.worker.submit(hold.wait, lambda ok, res: None)
+    window.ProcessEvent(wx.ActivateEvent(wx.wxEVT_ACTIVATE, True))
+    assert not window._looking                            # not while kimport works
+    hold.set()
+    _come_back(window)
+    assert [v.text for v in lib.versions.all()] == ["Start of the history"]
+    for name in ("A", "B"):
+        lib.write_footprint(parse(fx.fp(name)), name)
+        _come_back(window)
+    assert [len(v.tree) for v in lib.versions.all()] == [0, 1, 2]
+    lib.sym_file.unlink()                                 # not there: a drive that is off
+    _come_back(window)
+    assert len(lib.versions.all()) == 3
+
+
+def test_sizes_of_the_libraries(window, tmp_path):
+    _configure(window, tmp_path, "One", "Two")
+    page = window.libraries_page
+    lib = window.session.libraries["One"]
+    import_archive(fx.generic(tmp_path), lib)
+    (lib.model_dir / "SOT-23-3.step").write_bytes(b"x" * 3_000_000)
+    window.go(mw.IMPORT)
+    window.go(mw.LIBRARIES)
+    _wait_search(window)
+    page.choice._pick(1)
+    page.choice._pick(0)
+    assert "3D models 3.0 MB). History: " in page.size.GetValue()
+    assert page.choice.notes["One"] == "3.0 MB" and "kB" in page.choice.notes["Two"]
+    page.fields["name"].SetValue("New name")              # not saved yet: the same library
+    page.on_field()
+    page._show_size()
+    assert page.choice.notes["New_name"] == "3.0 MB"
+    page.on_new(None)
+    assert page.size.GetValue() == ""
 
 
 def test_unreadable_history(window, tmp_path):

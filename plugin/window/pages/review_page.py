@@ -186,11 +186,10 @@ class ReviewPage(wx.Panel):
         self.show_inspector()
 
     def _show_outside(self) -> None:
-        """Tell what KiCad or the user changed since the last version."""
-        look = self.session.looks.get(self.lib_name)
-        version = look.outside if look else None
-        text = (f"⚠ Changed outside kimport: {contents(version)}. \"History…\" shows it, and can "
-                f"undo it." if version else "")
+        """Tell what KiCad or the user changed since the last "Apply"."""
+        version = self.session.outside.get(self.lib_name)
+        text = (f"⚠ Changed outside kimport: {contents(version)}, kept as version "
+                f"{version.number}. \"History…\" can undo it." if version else "")
         if text != self.outside.GetLabel():
             self.outside.SetLabel(text)
             self.outside.Show(bool(text))

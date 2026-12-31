@@ -30,7 +30,7 @@ from kimport.importing.importer import Importer
 from kimport.importing.plan import ImportPlan
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
-from kimport.libraries.library import Component, Library
+from kimport.libraries.library import Component, Library, Sizes
 from kimport.libraries.versions import Key, Tree, Version
 from kimport.search.found import LIBRARY, Found, archive_name
 from kimport.standard import engine as standardize
@@ -61,6 +61,7 @@ class Look(NamedTuple):
     entries: List[catalog.Entry]                   # history of every library
     outside: Optional[Version]                     # changes made outside kimport, not kept yet
     known: Set[Key]                                # the items that are in a version
+    begun: bool                                    # there is a history
 
 
 class Session:
@@ -77,6 +78,7 @@ class Session:
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
         self._content: Dict[str, review.LibraryContent] = {}
         self.looks: Dict[str, Look] = {}           # library -> the last look at it
+        self.outside: Dict[str, Version] = {}      # library -> last changes seen, until "Apply"
         self.reads = 0                             # a look begun before the last one is too old
         self._stale: Set[int] = set()    # pending imports whose conflicts must be checked
         self._updating: Dict[int, int] = {}    # pending import -> updates not received yet
@@ -127,7 +129,36 @@ class Session:
                 return None
             return Look(lib.name, stamp, review.LibraryContent.read(lib),
                         catalog.history_entries(libraries), lib.versions.current(),
-                        {k for v in lib.versions.all() for k in v.tree})
+                        {k for v in lib.versions.all() for k in v.tree}, lib.versions.exist())
+
+        return job
+
+    def keep_job(self) -> Job:
+        """Job keeping as a version what was changed outside kimport in the active library. It
+        writes in ``.kimport`` only."""
+        return self.active_library().versions.keep_outside
+
+    def kept(self, library: str, version: Optional[Version]) -> None:
+        """The changes made outside kimport are in a version."""
+        look = self.looks.get(library)
+        if look is not None:
+            self.looks[library] = look._replace(outside=None, begun=True)
+        if version is not None:
+            self.outside[library] = version
+
+    def sizes_job(self) -> Job:
+        """Job measuring every library: name -> its sizes. One that cannot be read is left
+        out."""
+        libraries = self.libraries
+
+        def job() -> Dict[str, Sizes]:
+            out = {}
+            for name, lib in libraries.items():
+                try:
+                    out[name] = lib.sizes()
+                except (OSError, ValueError):
+                    continue
+            return out
 
         return job
 
@@ -586,6 +617,7 @@ class Session:
 
     def applied(self, report: review.ApplyReport) -> None:
         self.changes.removals.pop(report.library, None)
+        self.outside.pop(report.library, None)
         for s in report.applied:
             row = self._row_of(s)
             if row is not None:

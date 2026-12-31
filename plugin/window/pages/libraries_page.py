@@ -21,11 +21,12 @@ from kimport.app.config import Config
 from kimport.app.session import Session
 from kimport.app.settings import SettingsEdit
 from kimport.kicad.api import open_project_dir
+from kimport.libraries.library import Sizes
 from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile, clean_library_name,
                                        layout_tree)
 from window.controls.theme import Dark, set_enabled
 from window.controls.widgets import (CopyableLines, CopyableText, DropDown, LogView, PathPicker,
-                                     ScrolledPage)
+                                     ScrolledPage, readable_size)
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -44,6 +45,7 @@ class LibrariesPage(wx.Panel):
         super().__init__(parent)
         self.session, self.window = session, window
         self.loading = False
+        self.sizes: Dict[str, Sizes] = {}
 
         # Scrollable body: on a small screen the page scrolls instead of overflowing.
         self.body = ScrolledPage(self)
@@ -109,6 +111,32 @@ class LibrariesPage(wx.Panel):
     def dirty(self) -> bool:
         return self.saved is None or self._state() != self.saved
 
+    def show_sizes(self, sizes: Dict[str, Sizes]) -> None:
+        """Room on the disk, measured in the background: name of a library -> its sizes."""
+        self.sizes = sizes
+        self._show_size()
+
+    def _show_size(self) -> None:
+        self.choice.notes = {}
+        for i, p in enumerate(self.cfg.libraries):     # a library may have a new name here
+            s = self._size_of(i)
+            if s:
+                self.choice.notes[self.choice.GetString(i)] = readable_size(s.files)
+        s = self._size_of(self.cur)
+        text = ""
+        if s:
+            text = (f"Size: {readable_size(s.files)} (symbols {readable_size(s.symbols)}, "
+                    f"footprints {readable_size(s.footprints)}, 3D models "
+                    f"{readable_size(s.models)}). History: {readable_size(s.history)}.")
+            if s.leftovers:
+                text += (f" Backups and trash of the root folder: {readable_size(s.leftovers)}.")
+        if text != self.size.GetValue():
+            self.size.set(text)
+
+    def _size_of(self, i: int) -> Optional[Sizes]:
+        lib = self.edit.original(i)
+        return self.sizes.get(lib.name) if lib else None
+
     def update_buttons(self) -> None:
         if self.loading:
             return
@@ -156,6 +184,9 @@ class LibrariesPage(wx.Panel):
             row.Add(b, 0, wx.LEFT, 4)
         self.delete_btn = b
         box.Add(row, 0, wx.EXPAND | wx.ALL, 6)
+        self.size = CopyableText(sb)
+        self.size.SetForegroundColour(Dark.MUTED)
+        box.Add(self.size, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
 
         grid = wx.FlexGridSizer(cols=2, vgap=4, hgap=8)
         grid.AddGrowableCol(1)
@@ -224,6 +255,7 @@ class LibrariesPage(wx.Panel):
         self.kicad.SetValue(p.kicad)
         (self.local if p.scope == "project" else self.glob).SetValue(True)
         self.favorite.SetValue(p.favorite)
+        self._show_size()
         self._update_preview()
 
     def _read(self) -> LibraryProfile:

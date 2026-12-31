@@ -114,6 +114,12 @@ class ScrolledPage(wx.ScrolledWindow):
         return not view.Contains(rect) and not rect.Contains(wx.GetMousePosition())
 
 
+def readable_size(size: int) -> str:
+    if size >= 1e9:
+        return f"{size / 1e9:.1f} GB"
+    return f"{size / 1e6:.1f} MB" if size >= 1e5 else f"{max(1, round(size / 1e3))} kB"
+
+
 class DropDown(wx.Button):
     """Choice list that looks like the "Add to a library" menu: a button opening a
     native menu (dark and readable on hover, unlike the wx.Choice list). Same
@@ -128,6 +134,7 @@ class DropDown(wx.Button):
         super().__init__(parent)  # centred text, like the other buttons
         self._items: list = list(choices)
         self._sel = wx.NOT_FOUND
+        self.notes: dict = {}      # item -> text added after it in the menu
         self.Bind(wx.EVT_BUTTON, self._popup)
         self._update()
 
@@ -194,7 +201,8 @@ class DropDown(wx.Button):
     def _popup(self, _evt) -> None:
         menu = wx.Menu()
         for i, text in enumerate(self._items):
-            item = menu.AppendCheckItem(wx.ID_ANY, text)
+            note = self.notes.get(text)
+            item = menu.AppendCheckItem(wx.ID_ANY, f"{text}   ({note})" if note else text)
             item.Check(i == self._sel)
             menu.Bind(wx.EVT_MENU, lambda e, i=i: self._pick(i), item)
         self.PopupMenu(menu, (0, self.GetSize().height))

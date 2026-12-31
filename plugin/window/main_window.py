@@ -80,6 +80,8 @@ class MainFrame(wx.Frame):
         self.search_worker = Worker(threads=4)     # searches and downloads
         self._fetching: Set[Found] = set()         # results being downloaded
         self._search_note = ""                     # what was done with a result, for the log
+        self._look_later = False                   # asked while kimport was writing
+        self._keeping = 0                          # versions being kept, without the user asking
         self._looking = False                      # at the active library, for outside changes
         self._new_sources = False                  # the user changed where to search
         self.previewer = Previewer(self.session.kicad_cli())
@@ -209,7 +211,8 @@ class MainFrame(wx.Frame):
         """A background task was added or has ended: some buttons depend on it."""
         if self.page in (LIBRARIES, IMPORT, REVIEW):
             self.book.GetPage(self.page).update_buttons()
-        if self.page == REVIEW and self.session.active_name() not in self.session.looks:
+        if self._look_later or (self.page == REVIEW
+                                and self.session.active_name() not in self.session.looks):
             self.look()                            # kimport was writing, or has just written
 
     def _update_steps(self) -> None:
@@ -251,19 +254,29 @@ class MainFrame(wx.Frame):
         self.book.ChangeSelection(index)
         self.steps.select(index)
         self.refresh()
-        self.look()
+        if index == REVIEW:
+            self.look()
+        self.measure()
 
     def _discard_settings(self, index: int) -> None:
         self.libraries_page.load(self.session.cfg)
         self.go(index)
 
     # ================================================================ step 1: settings
+    def measure(self) -> None:
+        """Show the room taken by each library, in the Libraries step."""
+        if self.page == LIBRARIES and self.configured:
+            self.search_worker.submit(
+                self.session.sizes_job(),
+                lambda ok, res: self.libraries_page.show_sizes(res) if ok else None)
+
     def on_settings_saved(self, tables_changed: bool) -> None:
         self.session.settings_saved(Config.load())
         self.previewer.cli = self.session.kicad_cli()
         self.previewer.forget()
         self.libraries_page.load(self.session.cfg)
         self.reload()
+        self.measure()
         if tables_changed:
             self.restart.show(RESTART_NOTE)
 
@@ -598,9 +611,12 @@ class MainFrame(wx.Frame):
             self.look()
 
     def look(self) -> None:
-        """Look if the active library was changed outside kimport, and show it. Not while kimport
-        writes: it is done again after."""
-        if self.page != REVIEW or not self.configured or self.worker.busy or self._looking:
+        """Look if the active library was changed outside kimport, show it, and keep it as a
+        version. Not while kimport writes: it is done after."""
+        if not self.configured or self._looking:
+            return
+        self._look_later = self.worker.busy
+        if self._look_later:
             return
         self._looking = True
         asked = (self.session.active_name(), self.session.reads)
@@ -611,12 +627,29 @@ class MainFrame(wx.Frame):
         self._looking = False
         if asked != (self.session.active_name(), self.session.reads):
             self.look()                            # another library, or kimport has written
-        elif ok and res is not None and not self.worker.busy:
+        elif self.worker.busy:
+            self._look_later = True
+        elif ok and res is not None:
             self.session.looked(res)
             self.refresh()
-            panel = self.review_page.history_panel
-            if panel.IsShown() and panel.is_old(res.outside):
+            if res.outside is not None or not res.begun:
+                self._keeping += 1                 # with the writes: one at a time
+                self.worker.submit(self.session.keep_job(),
+                                   lambda ok, res: self._kept(asked[0], ok, res),
+                                   label="Keeping a version of the library…")
+            elif self.review_page.history_panel.IsShown():
                 self.read_history()
+            self.measure()
+
+    def _kept(self, library: str, ok: bool, res) -> None:
+        self._keeping -= 1
+        if ok:
+            self.session.kept(library, res)
+            self.refresh()
+        else:                                      # it is tried again at the next "Apply"
+            self.review_page.say(f"{ERROR_MARK}No version of {library} was kept: {res}")
+        if self.review_page.history_panel.IsShown():
+            self.read_history()
 
     def request_preview(self, group: review.Group, part: review.Part, view) -> None:
         """Draw ``part`` in the background, then show it in ``view`` (an SvgView)."""
@@ -767,7 +800,7 @@ class MainFrame(wx.Frame):
         wx.CallLater(500, os._exit, 0)
 
     def on_close(self, evt):
-        pending = self.worker.pending
+        pending = self.worker.pending - self._keeping    # nobody asked for these
         waiting = self.session.changes.count()
         if evt.CanVeto() and (pending or waiting):
             lines = []
