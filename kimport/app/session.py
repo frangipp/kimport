@@ -346,6 +346,15 @@ class Session:
         staged.plan.standard.choices[fix.key] = on
         return [self._standardize(staged)]
 
+    def rename_item(self, staged: review.StagedImport, kind: str, item, name: str
+                    ) -> Tuple[str, Updates]:
+        """Change the name of a symbol, a footprint or a 3D file of a pending import. Returns
+        why it is refused, if it is, and what is left to do."""
+        if name.strip() == standardize.name_of(kind, item):
+            return "", []
+        error = standardize.rename(staged.plan, kind, item, name)
+        return error, [] if error else [self._standardize(staged)]
+
     def _standardize(self, staged: review.StagedImport) -> Tuple[review.StagedImport, Job]:
         options = self.cfg.standard(self.cfg.profile(staged.library))
         self._updating[staged.id] = self._updating.get(staged.id, 0) + 1

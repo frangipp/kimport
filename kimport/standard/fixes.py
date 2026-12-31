@@ -32,7 +32,9 @@ class Fix:
 class State:
     """What the standardization knows of a plan (``ImportPlan.standard``)."""
     originals: Dict[int, Tuple[str, Node]] = field(default_factory=dict)  # id(item) -> as read
+    links: Dict[int, Optional[str]] = field(default_factory=dict)  # id(symbol) -> footprint
     choices: Dict[Tuple[str, str, str], bool] = field(default_factory=dict)    # ticked by the user
+    names: Dict[Tuple[str, int], str] = field(default_factory=dict)  # (kind, id(item)) -> chosen
     fixes: List[Fix] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
     solids: Dict[int, object] = field(default_factory=dict)  # id(item) -> 3D shape, or why not
@@ -69,6 +71,13 @@ class Context:
 
 
 RuleFunction = Callable[[Node, Context], Optional[str]]
+
+
+def original_symbols(plan: ImportPlan, footprint: str) -> List[Node]:
+    """The symbols of a footprint, as they were in the archive."""
+    state = plan.standard or State()
+    return [state.originals.get(id(s), (s.name, s.node))[1] for s in plan.symbols
+            if state.links.get(id(s), s.footprint) == footprint]
 
 
 def untouchable(node: Node, rule: str) -> List[Tuple]:

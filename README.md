@@ -104,8 +104,9 @@ Version 0.10.7, under development. What changed: see the
 | Step | State |
 | --- | --- |
 | Archive import, library management, KiCad integration | Working |
-| Standardize: fields, texts, line widths, courtyard, 3D model position | Working |
-| Standardize: silkscreen, pin 1 mark, pins on the grid, KiCad symbols for simple parts | Planned |
+| Standardize: fields, texts, names, line widths, courtyard, 3D model position | Working |
+| Standardize: silkscreen, pin 1 mark | Experimental, off by default |
+| Standardize: pins on the grid, KiCad symbols for simple parts | Planned |
 | Component search by part number | New, to be tested more |
 | Packaging for the KiCad Plugin and Content Manager | Planned |
 
