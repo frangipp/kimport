@@ -71,7 +71,7 @@ def test_nothing_is_written_before_apply_then_everything_is_backed_up(busy, tmp_
     assert not session.apply_job()().errors
     assert _assert_recoverable(lib, before) == {
         "A.kicad_sym", "SOT-23-3.kicad_mod", "SOT-23-3.step",
-        "QFN50P300X300X100-17N.kicad_mod", "TPS62130RGTR.stp"}
+        "QFN50P300X300X100-17N.kicad_mod", "TPS62130RGTR.step"}
     # What kimport was not asked to change is still there, as it was.
     assert _content(tmp_path / "project") == {
         p: d for p, d in before.items() if tmp_path / "project" in p.parents}

@@ -22,9 +22,10 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from kimport.importing.plan import ImportPlan
+from kimport.importing.plan import STEP_EXTENSIONS, ImportPlan
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import Node, QStr
 from kimport.standard.drawing import footprint_text
@@ -125,10 +126,11 @@ def rename(plan: ImportPlan, kind: str, item, name: str) -> str:
     """Choose the name of an item: the next :func:`compute` gives it. Returns why it is refused,
     if it is. ``kind``: symbol, footprint, or model for the 3D file of a footprint."""
     if kind == MODEL:
-        suffix = item.model.suffix
+        suffix = PurePath(item.model_name).suffix
         name = name.strip()
-        if name.lower().endswith(suffix.lower()):
-            name = name[:-len(suffix)]
+        typed = PurePath(name).suffix
+        if typed.lower() in (suffix.lower(), *(STEP_EXTENSIONS if suffix == ".step" else ())):
+            name = name[:-len(typed)]
     if not name.strip():
         return "a name is needed"
     name = ki.sanitize_name(name) + (suffix if kind == MODEL else "")

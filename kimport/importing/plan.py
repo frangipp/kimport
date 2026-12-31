@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tempfile
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, List, Optional
 
 from kimport.importing import pinout
@@ -13,6 +13,7 @@ from kimport.kicad import items as ki
 from kimport.kicad.sexpr import Node
 from kimport.libraries.library import Component
 
+STEP_EXTENSIONS = (".step", ".stp")      # in any case
 POLICIES = ("replace", "rename", "skip")
 _SIZES = {"L": "smaller pads", "M": "larger pads"}      # IPC-7351: least, most, and N for nominal
 
@@ -38,8 +39,10 @@ class FootprintItem:
 
     @property
     def model_name(self) -> str:
-        """Name that the 3D file gets in the library."""
-        return self.new_model_name or (self.model.name if self.model else "")
+        """Name that the 3D file gets in the library. A STEP file always ends with ``.step``."""
+        name = self.new_model_name or (self.model.name if self.model else "")
+        path = PurePath(name)
+        return path.stem + ".step" if path.suffix.lower() in STEP_EXTENSIONS else name
 
 
 @dataclass

@@ -365,7 +365,10 @@ def test_the_user_chooses_the_names(tmp_path):
     assert footprint.name == ki.footprint_name(footprint.node) == symbol.footprint == "SOD_123"
     value = [t for t in find_all(footprint.node, "fp_text") if str(t[1]) == "value"]
     assert [str(t[2]) for t in value] == ["SOD_123"]
-    assert footprint.model_name == "body.STEP"
+    assert footprint.model_name == "body.step"
+    assert st.rename(plan, st.MODEL, footprint, "v1.2.STP") == ""
+    st.standardize(plan, {})
+    assert footprint.model_name == "v1.2.step"
     st.standardize(plan, {})                       # the links are found again each time
     assert symbol.footprint == "SOD_123"
     assert st.rename(plan, st.SYMBOL, symbol, "  ") == "a name is needed"

@@ -31,7 +31,7 @@ def test_catalog_copy_and_remove_between_libraries(tmp_path, dl):
     (s,) = ki.top_symbols(libs["B"].load_symbols())
     assert ki.get_property(s, "Footprint") == "B:QFN50P300X300X100-17N"
     fpn = parse_file(libs["B"].fp_dir / "QFN50P300X300X100-17N.kicad_mod")
-    assert str(ki.footprint_models(fpn)[0][1]) == "../libB/models3d/TPS62130RGTR.stp"
+    assert str(ki.footprint_models(fpn)[0][1]) == "../libB/models3d/TPS62130RGTR.step"
 
     entries = catalog.history_entries(libs)
     assert [(e.library, e.status) for e in entries] == [("A", "Imported"), ("B", "Imported")]

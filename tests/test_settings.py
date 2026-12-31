@@ -57,7 +57,7 @@ def test_rename_and_move(cfg):
     assert ki.get_property(symbol, "Footprint").startswith("Parts:")
     assert sorted(_tables(after)) == ["B", "Parts"]
     # The 3D folder was shared: B keeps its models.
-    assert (lib.model_dir / "TPS62130RGTR.stp").is_file()
+    assert (lib.model_dir / "TPS62130RGTR.step").is_file()
     assert (after.library("B").model_dir / "SOT-23-3.step").is_file()
 
 
@@ -91,7 +91,7 @@ def test_delete(cfg, files_too):
     assert b.sym_file.exists() is not files_too
     assert ("B" in _tables(after)) is not files_too
     assert after.library("A").symbol_names() == ["TPS62130RGTR"]
-    assert (after.library("A").model_dir / "TPS62130RGTR.stp").is_file()   # shared folder kept
+    assert (after.library("A").model_dir / "TPS62130RGTR.step").is_file()   # shared folder kept
 
 
 def test_errors(tmp_path):

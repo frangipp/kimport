@@ -44,7 +44,7 @@ def test_relocate_renames_library_and_updates_links(lib, dl):
     (s,) = ki.top_symbols(new.load_symbols())
     assert ki.get_property(s, "Footprint") == "Parts:QFN50P300X300X100-17N"
     fpn = parse_file(new.fp_dir / "QFN50P300X300X100-17N.kicad_mod")
-    assert str(ki.footprint_models(fpn)[0][1]) == "../libs/3d/TPS62130RGTR.stp"
+    assert str(ki.footprint_models(fpn)[0][1]) == "../libs/3d/TPS62130RGTR.step"
     assert new.history()[-1]["library"] == "Parts"
 
 
@@ -65,7 +65,7 @@ def test_remove_component_keeps_shared_model(lib, dl):
     assert "symbol MyLib:TPS62130RGTR" in removed
     assert lib.symbol_names() == ["MYPART"]
     assert lib.footprint_names() == ["SOT-23-3"]
-    assert not (lib.model_dir / "TPS62130RGTR.stp").exists()
+    assert not (lib.model_dir / "TPS62130RGTR.step").exists()
     assert (lib.last_backup_dir / "MyLib.pretty" / "QFN50P300X300X100-17N.kicad_mod").is_file()
     # A model still used by another footprint is not deleted.
     lib.remove(Component(models=["SOT-23-3.step"]))
@@ -137,3 +137,13 @@ def test_display_and_expand_paths(tmp_path):
     assert Path(expand_path("${KIPRJMOD}/../libs", proj)) == libs
     other = str(tmp_path / "abs" / "x")
     assert expand_path(other, proj) == other
+
+
+def test_a_model_written_in_another_case_gets_the_name_asked(lib, tmp_path):
+    """Windows takes part.STEP for part.step: the file kept its old name."""
+    source = tmp_path / "source.STEP"
+    source.write_text("solid")
+    lib.begin()
+    (lib.model_dir / "part.STEP").write_text("solid")
+    assert lib.add_model(source, "part.step", overwrite=False).name == "part.step"
+    assert "part.step" in [p.name for p in lib.model_dir.iterdir()]

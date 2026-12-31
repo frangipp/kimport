@@ -357,6 +357,10 @@ STEP is preferred. A VRML model (`.wrl`) is used only when there is no STEP: KiC
 3D, but leaves it out when you export the board to STEP. Some of these files are written in
 metres, and KiCad would draw them as a dot: the footprint then gets the right scale.
 
+In your library, the name of a STEP file always ends with `.step`, even if the archive had
+`.stp` or `.STEP`. The files that are already in the library keep their name, because your
+boards may use them.
+
 ### Paths
 
 Footprints store the path of their 3D model relative to the KiCad project folder, for
