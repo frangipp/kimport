@@ -353,13 +353,13 @@ Each footprint takes the model that its file names, else the one of the same nam
 only one left, else one with a close name. The variants of a footprint (`X`, `X-L`, `X-M`) share
 the same model. In the Review step, a component tells when a model was not linked or is empty.
 
-STEP is preferred. A VRML model (`.wrl`) is used only when there is no STEP: KiCad shows it in
-3D, but leaves it out when you export the board to STEP. Some of these files are written in
-metres, and KiCad would draw them as a dot: the footprint then gets the right scale.
-
 In your library, the name of a STEP file always ends with `.step`, even if the archive had
 `.stp` or `.STEP`. The files that are already in the library keep their name, because your
 boards may use them.
+
+STEP is preferred. A VRML model (`.wrl`) is used only when there is no STEP: KiCad shows it in
+3D, but leaves it out when you export the board to STEP. Some of these files are written in
+metres, and KiCad would draw them as a dot: the footprint then gets the right scale.
 
 ### Paths
 
