@@ -50,8 +50,8 @@ registers the library in KiCad.
   before "Apply".
 - **Conflict handling, item by item**: replace, keep both, or keep the existing one.
   Files are backed up before they are changed.
-- **Archive history**: one row per archive, with every library that holds it. The archives not
-  imported yet are still there the next time you open kimport.
+- **Archive history**: one row per archive, with every library that holds it.
+  The archives not imported yet are still there the next time you open kimport.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
