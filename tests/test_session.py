@@ -5,6 +5,8 @@ import pytest
 import fixtures as fx
 from kimport.app.config import Config
 from kimport.importing import catalog, review
+from kimport.kicad import items as ki
+from kimport.kicad.sexpr import find_all, parse_file
 from kimport.standard.rules import BUILT_IN, KIMPORT, KLC
 
 
@@ -169,3 +171,51 @@ def test_configurations(session, tmp_path):
     _update(session, session.delete_standard())
     assert {p.standard for p in Config.load().libraries} == {KIMPORT}
     assert list(Config.load().standards) == ["My configuration"]
+
+
+def test_a_renamed_component_keeps_its_links(session, tmp_path):
+    """The names typed in the Standardize step, down to the files of the library."""
+    _stage(session, _add(session, fx.generic(tmp_path)))
+    (staged,) = session.staged()
+    (symbol,), (footprint,) = staged.plan.symbols, staged.plan.footprints
+    assert session.rename_item(staged, "symbol", symbol, symbol.name) == ("", [])
+    for kind, item, name in (("symbol", symbol, "MY_IC"), ("footprint", footprint, "MY_FP"),
+                             ("model", footprint, "MY_BODY")):
+        error, jobs = session.rename_item(staged, kind, item, name)
+        assert not error
+        _update(session, jobs)
+    assert session.rename_item(staged, "footprint", footprint, " ") == ("a name is needed", [])
+    (group,) = session.review_groups()
+    names = {p.name for p in group.parts}
+    assert {"MY_IC", "MY_FP"} < names and any(n.startswith("MY_BODY.") for n in names)
+    session.applied(session.apply_job()())
+    lib = session.active_library()
+    assert lib.symbol_names() == ["MY_IC"] and lib.footprint_names() == ["MY_FP"]
+    assert ki.get_property(ki.top_symbols(lib.load_symbols())[0], "Footprint") == "A:MY_FP"
+    (model,) = ki.footprint_models(parse_file(lib.fp_dir / "MY_FP.kicad_mod"))
+    (file,) = lib.model_dir.iterdir()
+    assert file.stem == "MY_BODY" and str(model[1]).endswith("/" + file.name)
+    (row,) = session.rows
+    assert row.status == catalog.IMPORTED          # the history has the new names
+
+
+def test_a_name_that_is_free_solves_a_conflict(session, tmp_path):
+    row = _add(session, fx.generic(tmp_path))
+    _stage(session, row)
+    session.applied(session.apply_job()())
+    lib = session.active_library()
+    node = parse_file(lib.fp_dir / f"{lib.footprint_names()[0]}.kicad_mod")
+    find_all(node, "pad")[0][1] = "99"             # another footprint has this name
+    lib.begin()
+    lib.write_footprint(node, lib.footprint_names()[0])
+    session.reload()
+    (row,) = session.rows
+    _stage(session, _add(session, fx.generic(tmp_path)))
+    (staged,) = session.staged()
+    session.review_groups()
+    (footprint,) = staged.plan.footprints
+    assert staged.plan.unresolved() == [footprint]
+    _update(session, session.rename_item(staged, "footprint", footprint, "FREE")[1])
+    session.review_groups()
+    assert [x.name for x in staged.plan.unresolved()] == [staged.plan.symbols[0].name]
+    assert footprint.conflict is None              # the symbol now has another link

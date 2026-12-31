@@ -513,6 +513,13 @@ class MainFrame(wx.Frame):
     def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool) -> None:
         self._update_fixes(self.session.set_fix(staged, fix, on))
 
+    def rename_item(self, staged: review.StagedImport, kind: str, item, name: str) -> str:
+        """Returns why it is refused, if it is."""
+        error, jobs = self.session.rename_item(staged, kind, item, name)
+        if jobs:
+            self._update_fixes(jobs)
+        return error
+
     def _update_fixes(self, jobs) -> None:
         for staged, job in jobs:
             self.fix_worker.submit(job, lambda ok, res, s=staged: self._standardized(s, ok, res),

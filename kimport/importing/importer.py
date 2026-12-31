@@ -107,7 +107,7 @@ class Importer:
     def _final_fp(self, f: FootprintItem, model_path: Optional[Path] = None) -> Node:
         node = copy.deepcopy(f.node)
         if f.model is not None:
-            target = model_path or (self.lib.model_dir / f.model.name)
+            target = model_path or (self.lib.model_dir / f.model_name)
             ki.set_model(node, self.lib.model_ref(target))
         return node
 
@@ -146,7 +146,7 @@ class Importer:
                 res.skipped.append(f"footprint {name} (already present, identical)")
                 comp.footprints.append(name)
                 if f.model is not None:
-                    comp.models.append(f.model.name)
+                    comp.models.append(f.model_name)
                 continue
             if policy == "skip":
                 res.skipped.append(f"footprint {name} (already exists, kept)")
@@ -156,7 +156,7 @@ class Importer:
                 fp_rename[f.name] = name
             model_path = None
             if f.model is not None:
-                model_path = lib.add_model(f.model, f.model.name, overwrite=(policy == "replace"))
+                model_path = lib.add_model(f.model, f.model_name, overwrite=(policy == "replace"))
                 res.written.append(f"3D model {model_path.name}")
                 comp.models.append(model_path.name)
             node = self._final_fp(f, model_path)

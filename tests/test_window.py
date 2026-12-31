@@ -410,6 +410,31 @@ def test_native_dark_mode_draws_the_disabled_buttons_itself(window, tmp_path):
         frame.Close(force=True)
 
 
+def test_names_in_the_standardize_step(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    fps = {f"{n}.kicad_mod": fx.fp(n) for n in ("FP", "FP-L")}
+    window.add_archives([fx._zip(tmp_path / "two.zip", {"PART.kicad_sym": fx.sym("PART", "FP"),
+                                                        **fps})])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    page = window.standardize_page
+    (staged,) = page.staged
+    assert page.names["symbol"].GetValue() == "PART" and not page.names["model"].IsEnabled()
+    assert page.pickers["footprint"].IsShown() and not page.pickers["symbol"].IsShown()
+    first, second = staged.plan.footprints
+    page.pickers["footprint"]._pick(1)
+    field = page.names["footprint"]
+    assert field.GetValue() == second.name
+    field.SetValue("SMALL")
+    page._rename("footprint")
+    _wait(window)
+    assert second.name == "SMALL" == field.GetValue() and first.name != "SMALL"
+    field.SetValue(first.name)                            # taken
+    page._rename("footprint")
+    assert field.GetValue() == "SMALL" and "already a footprint" in page.log.GetValue()
+
+
 def test_settings_of_the_standard(window, tmp_path):
     _configure(window, tmp_path, "One")
     window.add_archives([fx.generic(tmp_path)])
@@ -437,6 +462,10 @@ def test_settings_of_the_standard(window, tmp_path):
     assert staged.plan.standard.options["silk_line"] == 0.2
 
     page.open_settings()
+    mark = panel.lists["silk_mark"]
+    assert mark.GetStringSelection() == "Triangle"
+    mark._pick(1)
+    assert window.session.standard_values()["silk_mark"] == "dot"
     window.set_value("lines", False)
     assert not panel.fields["silk_line"].IsEnabled()
     window.go(mw.REVIEW)                                  # leaving the page closes them

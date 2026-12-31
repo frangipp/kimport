@@ -16,17 +16,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Iterable, Mapping, Tuple, Union
 
-Value = Union[bool, float]
+Value = Union[bool, float, str]
 Values = Dict[str, Value]
 
 KIMPORT, KLC = "kimport", "KLC strict"
 MERGE = "merge_pins"
 KEEP_REFERENCES = "keep_references"
+# How the silkscreen shows pin 1.
+TRIANGLE, DOT, UNEVEN, NO_MARK = "triangle", "dot", "uneven", "none"
 
 
 @dataclass(frozen=True)
 class Setting:
-    """One value of a rule. A ``bool`` default makes a check box, a number makes a field."""
+    """One value of a rule. A ``bool`` default makes a check box, a number makes a field, and
+    a text makes a list of ``choices``: what is saved, and what is shown."""
     id: str
     label: str
     default: Value
@@ -35,6 +38,7 @@ class Setting:
     high: float = 0.0
     unit: str = "mm"
     help: str = ""
+    choices: Tuple[Tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,6 +93,20 @@ RULES = (
         Setting("courtyard_connector", "Margin, connector or crystal", 0.5, 0.5, 0, 5),
         Setting("courtyard_bga", "Margin, BGA", 1, 1, 0, 5),
         Setting("courtyard_small", "Margin, very small part", 0.15, 0.15, 0, 5))),
+    Rule("silkscreen", "footprint", "Silkscreen",
+         "One line around the case, taken from the fabrication layer, and a mark for pin 1 "
+         "inside the courtyard. Other drawings of the silkscreen are removed, its texts stay.", (
+             Setting("silk_mark", "Pin 1 mark", TRIANGLE, TRIANGLE,
+                     help="When there is no room for the triangle or the dot inside the "
+                          "courtyard, the line itself is uneven on the side of pin 1",
+                     choices=((TRIANGLE, "Triangle"), (DOT, "Dot"), (UNEVEN, "Uneven line"),
+                              (NO_MARK, "None"))),
+             Setting("silk_mark_size", "Mark size", 0.4, 0.4, 0.2, 2,
+                     help="The two equal sides of the triangle, or the diameter of the dot"),
+             Setting("silk_mark_line", "Line of the triangle", 0.1, 0.1, 0.05, 0.5),
+             Setting("silk_clear", "Distance to the pads", 0.2, 0.2, 0, 2,
+                     help="Down to the width of the line where there is not enough room")),
+         major=True),
     Rule("lines", "footprint", "Line widths", "Width of the drawings, on each layer", (
         Setting("silk_line", "Silkscreen", 0.12, 0.12, 0.05, 1),
         Setting("fab_line", "Fabrication", 0.1, 0.1, 0.01, 1),
@@ -120,6 +138,9 @@ def clean(values: Mapping[str, object]) -> Values:
         value = values.get(key, default)
         if isinstance(default, bool):
             out[key] = bool(value)
+        elif isinstance(default, str):
+            if value in (c for c, _ in SETTINGS[key].choices):
+                out[key] = value
         elif isinstance(value, (int, float)) and value == value and not isinstance(value, bool):
             s = SETTINGS[key]
             out[key] = min(max(float(value), s.low), s.high)   # not a number: low
