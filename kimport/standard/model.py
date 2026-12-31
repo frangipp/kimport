@@ -64,7 +64,7 @@ def place_model(plan: ImportPlan, state: State, options, item: FootprintItem, na
         return fp
     if id(item) not in state.verdicts:         # slow: the pads and the model never change
         state.verdicts[id(item)] = placement.check(
-            solids, geo.pads(fp), geo.shapes_box(geo.shapes(fp, "F.Fab")), current)
+            solids, geo.pads(fp), geo.body_box(fp), current)
     verdict = state.verdicts[id(item)]
     if verdict.placement is None:
         state.notes.append(f"{item.model.name}: " + (

@@ -6,6 +6,7 @@
 
 **From the downloaded `.zip` to your KiCad library, in a few clicks.**
 
+[![tests](https://github.com/frangipp/kimport/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/frangipp/kimport/actions/workflows/tests.yml?query=branch%3Amain)
 [![KiCad 10](https://img.shields.io/badge/KiCad-10-314CB0?logo=kicad&logoColor=white)](https://www.kicad.org/)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
 ![No dependency](https://img.shields.io/badge/dependencies-none-2ea44f)
@@ -22,12 +23,17 @@ Give it the `.zip` you got from Mouser/SamacSys, SnapEDA, Ultra Librarian, etc.:
 kimport sorts the files into your library, links them together, tidies them up and
 registers the library in KiCad.
 
-![An import, from the archive to KiCad: drop the .zip, compare before and after, apply, then place the symbol](doc/images/kimport_use.gif)
+![An import, up to KiCad: look for a part number or drop a .zip, compare before and after, apply, then place the symbol](doc/images/kimport_use.gif)
 
 ## Features
 
-- **Archive import**: finds the symbols, footprints and STEP models in the archive
+- **Archive import**: finds the symbols, footprints and 3D models in the archive
   and detects the provider. Unknown sources are imported too.
+- **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an import
+  in one click. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the right page
+  and picks up the archive you download.
+- **You choose [where to search](doc/usage.md#sources-of-the-search)**: switch a source off, see
+  where the KiCad libraries are, or add your other libraries by writing their path.
 - **Automatic linking**: symbol → footprint → 3D model, with 3D paths relative to
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project
@@ -48,6 +54,13 @@ registers the library in KiCad.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
+> [!NOTE]
+> **EasyEDA / LCSC parts have their own conditions.** The models come from the library of
+> EasyEDA, and [its terms](https://easyeda.com/page/legal) speak of noncommercial use: read them
+> before you use a part in a product that you sell. The search sends the part number to an
+> address that EasyEDA does not document. You can switch it off. Details:
+> [Conditions of EasyEDA](doc/usage.md#conditions-of-easyeda).
+
 The position and size of the pads never change, nor does the pad each pin goes to. Three
 sets of values are possible: the ones kimport recommends, the strict KiCad convention, or
 your own (line widths, rounded pads, pin length…).
@@ -60,8 +73,8 @@ your own (line widths, rounded pads, pin length…).
 
 ![Installation: enable the KiCad API, run the command, click the new button, choose a folder](doc/images/kimport_install.gif)
 
-1. Get kimport: **Code > Download ZIP** at the top of this page, then extract it (or
-   `git clone https://github.com/frangipp/kimport.git`).
+1. Get kimport: download the `kimport-….zip` file of the
+   [latest release](https://github.com/frangipp/kimport/releases/latest), then extract it.
 2. In KiCad, open **Preferences > Plugins** and check **Enable KiCad API**.
 3. Close KiCad, then run this from the kimport folder, in PowerShell:
    ```powershell
@@ -71,27 +84,29 @@ your own (line widths, rounded pads, pin length…).
 5. Click it. The first time, the **Libraries** step opens: choose your project folder,
    then a name and a folder for your library, and click **Save**.
 
-To uninstall, run the same command with `--uninstall`. Your libraries stay.
+To update, do steps 1 and 3 again with the new version: your settings and your libraries
+stay. To uninstall, run the same command with `--uninstall`: your libraries stay too.
 
 ## Compatibility
 
 | | Supported |
 | --- | --- |
-| KiCad | 10.0 (tested with 10.0.3). Other versions are not supported. |
+| KiCad | 10.0 (used with 10.0.3 on Windows; the automated tests run with the latest 10.0). Other versions are not supported. |
 | Windows | Windows 11, 64-bit (tested) |
-| Linux, macOS | Not tested. The code has paths for both, but expect problems. |
+| Linux, macOS | Not supported yet. The automated tests pass on Linux, but the plugin is not used there: expect problems. Nothing is tested on macOS. |
 | Python | The one shipped with KiCad. The command line alone needs Python 3.9 or later. |
 
 ## Status
 
-Version 0.9.6, under development.
+Version 0.10.7, under development. What changed: see the
+[releases](https://github.com/frangipp/kimport/releases).
 
 | Step | State |
 | --- | --- |
 | Archive import, library management, KiCad integration | Working |
 | Standardize: fields, texts, line widths, courtyard, 3D model position | Working |
 | Standardize: silkscreen, pin 1 mark, pins on the grid, KiCad symbols for simple parts | Planned |
-| Component search by part number | Planned |
+| Component search by part number | New, to be tested more |
 | Packaging for the KiCad Plugin and Content Manager | Planned |
 
 Current limits:
@@ -103,6 +118,8 @@ Current limits:
   connectors sunk in a cutout of the board, or models drawn without their pins.
 - A VRML (`.wrl`) model is only imported when the archive has no STEP model for the footprint.
   KiCad shows it in 3D but leaves it out of STEP exports, and its position is not checked.
+- EasyEDA has no official API: its search may stop working without notice. Its models are not
+  verified by the manufacturers: compare them with the datasheet.
 
 ## Documentation
 
@@ -127,16 +144,22 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
 - **Pads and pins are protected.** After every fix, kimport compares the pads and the pins
   with the original. A fix that moved a pad, or changed the pad a pin goes to, is dropped.
 - **It stays in its place.** kimport writes in the folders of your libraries, in the library
-  tables and favourites of KiCad (after a copy), and in its own settings. No administrator
-  rights, nothing else to install.
+  tables and favourites of KiCad (after a copy), and in its own settings folder. No
+  administrator rights, nothing else to install.
+- **It asks before it downloads a program.** To convert an EasyEDA part, kimport needs
+  `easyeda2kicad`. It is downloaded once, only if you agree, and its checksum is verified.
+- **It says what it sends.** A search sends the part number to easyeda.com, an import from
+  EasyEDA asks it for that part, and nothing else about you or your project is sent. Switch
+  **EasyEDA / LCSC** off with the **Sources…** button to search only on your computer.
 - **Archives are not trusted.** Nothing inside a `.zip` is ever run, and an archive that
   tries to write outside its folder is refused.
 
 **In the code**
 
-- **It is tested regularly.** More than 160 automated tests are run as the project moves
-  forward. Some check the promises above, one by one: see
-  [test_safety.py](tests/test_safety.py). A bug fix has to come with its own test.
+- **It is tested at every change.** GitHub runs more than 180 automated tests, on Windows and
+  on Linux with KiCad 10, and [the results are public](https://github.com/frangipp/kimport/actions/workflows/tests.yml).
+  Some check the promises above, one by one: see [test_safety.py](tests/test_safety.py). A bug
+  fix has to come with its own test.
 - **It has met real files.** kimport was tried on 371 archives downloaded from the usual
   providers, and corrected where they surprised it.
 - **You can read it.** Plain Python, no dependency, and an
@@ -147,6 +170,23 @@ It is still a young project: compare an important part with its datasheet, as yo
 downloaded component. If something looks wrong,
 [open an issue](https://github.com/frangipp/kimport/issues).
 
+## Credits
+
+The code and the icon of kimport were made for it, and no file of another project is included.
+kimport relies on the work of others:
+
+| | What kimport does with it | Licence |
+| --- | --- | --- |
+| [KiCad](https://www.kicad.org/) | Runs inside it, calls `kicad-cli`, reads the libraries installed with it. Visible in the pictures of this page | GPL-3.0 or later; [libraries](https://www.kicad.org/libraries/license/): CC-BY-SA 4.0 with an exception for your designs |
+| [KiCad Library Convention](https://klc.kicad.org/) | Follows its rules and values in the Standardize step | |
+| [Python](https://www.python.org/) and [wxPython](https://wxpython.org/) | Uses the ones that come with KiCad | PSF License; wxWindows Library Licence |
+| [easyeda2kicad](https://github.com/uPesy/easyeda2kicad.py), by uPesy | Runs it as a separate program to convert EasyEDA parts. Downloaded from PyPI, only if you agree | AGPL-3.0 |
+| [EasyEDA / LCSC](https://easyeda.com) | Searches its library: JLCEDA/EasyEDA Official Library | [Terms of EasyEDA](https://easyeda.com/page/legal) |
+
+kimport is an independent project: it is not made or approved by KiCad, EasyEDA, or the sites
+that provide the components.
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), for kimport itself. The components you import keep the terms of the site they
+come from.

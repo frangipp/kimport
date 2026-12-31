@@ -2,7 +2,8 @@
 
     python3 tools/make_gifs.py [use] [install]
 
-Same needs as ``make_screenshots.py``, plus KiCad 10, Pillow, openbox, xdotool and gifsicle.
+Same needs as ``make_screenshots.py``, plus KiCad 10 and its libraries, Pillow, openbox,
+xdotool, gifsicle, and access to easyeda.com for the search of ``use``.
 kimport and KiCad run on a virtual screen, with a made-up project and component. The pictures
 of the windows are real; the pointer, the titles and the PowerShell window are drawn here.
 """
@@ -205,7 +206,31 @@ def use() -> None:
         page.drop.SetFocus()
         yield
 
-        film.title("1", "Drop the .zip you downloaded")
+        film.title("1", "Look for a part number: in your libraries, KiCad's and EasyEDA")
+        film.take()
+        film.hold(700)
+        film.click(*middle(page.search))
+        for i in range(2, 9, 2):
+            page.search.SetValue("TPS62130"[:i])
+            yield
+            film.take()
+            film.hold(150)
+        film.click(*middle(page.search_btn))
+        page.on_search(None)
+        while frame.search_worker.busy:          # EasyEDA answers from the internet
+            yield
+        yield
+        film.take()
+        film.hold(3200)
+        back = next(c for c in page.results.GetChildren()
+                    if isinstance(c, wx.Button) and c.GetLabel().startswith("Back"))
+        film.click(*middle(back))
+        page.search.SetValue("")
+        page.show_archives()
+        page.drop.SetFocus()
+        yield
+
+        film.title("1", "Or drop the .zip you downloaded")
         film.take()
         film.file = "KX4812.zip"
         film.hold(900)

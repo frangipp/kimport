@@ -2,11 +2,12 @@
 
 import json
 import zipfile
+from pathlib import Path
 
 import pytest
 
 import fixtures as fx
-from kimport import cli
+from kimport import __version__, cli
 from kimport.app.config import Config
 from kimport.importing import catalog, review
 from kimport.importing.importer import Importer, import_archive
@@ -136,3 +137,10 @@ def test_config_migrates_v01_format(tmp_path):
     cfg.save(path)
     again = Config.load(path)
     assert again.libraries == cfg.libraries and "path_var" not in path.read_text()
+
+
+def test_same_version_everywhere():
+    root = Path(__file__).resolve().parents[1]
+    project = (root / "pyproject.toml").read_text(encoding="utf-8")
+    assert f'\nversion = "{__version__}"\n' in project
+    assert f"\nVersion {__version__}, " in (root / "README.md").read_text(encoding="utf-8")

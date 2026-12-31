@@ -15,7 +15,7 @@ import wx
 from kimport.app.session import Session
 from kimport.standard.rules import RULES, SETTINGS, Setting
 from window.controls.theme import Dark, set_enabled
-from window.controls.widgets import DropDown
+from window.controls.widgets import DropDown, ScrolledPage
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -74,8 +74,7 @@ class StandardPanel(wx.Panel):
         self.hint = wx.StaticText(self, label=" ")
         v.Add(self.hint, 0, wx.EXPAND | wx.ALL, 10)
 
-        self.body = wx.ScrolledWindow(self, style=wx.VSCROLL | wx.TAB_TRAVERSAL)
-        self.body.SetScrollRate(0, self.FromDIP(12))
+        self.body = ScrolledPage(self, style=wx.VSCROLL | wx.TAB_TRAVERSAL)
         columns = wx.BoxSizer(wx.HORIZONTAL)
         for title, kinds in COLUMNS:
             columns.Add(self._column(title, kinds), 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)

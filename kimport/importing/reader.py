@@ -13,7 +13,7 @@ from typing import Dict, List
 from kimport.files import file_sha256
 from kimport.importing.archive import ArchiveError, Inventory, extract_zip, inventory
 from kimport.importing.plan import FootprintItem, ImportPlan, SymbolItem
-from kimport.importing.sources import detect, guess_reference
+from kimport.importing.sources import declared, detect, guess_reference
 from kimport.importing.vrml import scale_of
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli, KicadCliError
@@ -38,9 +38,13 @@ def read_archive(archive: Path, cli: KicadCli) -> ImportPlan:
         inv = inventory(src_dir)
         if not inv.has_cad:
             raise ArchiveError("no KiCad symbol or footprint in the archive")
-        plan = ImportPlan(archive=archive, reference=guess_reference(archive.name),
-                          source=detect(archive.name, inv), _tmp=tmp,
+        origin = declared(inv)
+        plan = ImportPlan(archive=archive, _tmp=tmp,
+                          reference=origin.reference if origin else guess_reference(archive.name),
+                          source=origin.source if origin else detect(archive.name, inv),
                           sha256=file_sha256(archive) if archive.is_file() else None)
+        if origin and origin.note:
+            plan.warnings.append(origin.note)
         _load_symbols(plan, inv, work, cli)
         _load_footprints(plan, inv, work, cli)
         _link_models(plan, inv)

@@ -8,7 +8,8 @@
 | wxPython, shipped with KiCad | The plugin window |
 | KiCad IPC API | Launching the plugin from the PCB editor, finding the open project |
 | `kicad-cli` | Converting legacy and older file formats, drawing the previews |
-| pytest | Tests |
+| `easyeda2kicad` | Converting EasyEDA parts; a separate program, downloaded only if the user agrees |
+| pytest, GitHub Actions | Tests |
 
 The plugin installs no dependency.
 
@@ -19,6 +20,7 @@ kimport/     core: everything that reads or writes files, no user interface
 plugin/      the window opened by the KiCad button
 tools/       plugin installation, icons, pictures of the documentation
 tests/       automated tests
+.github/     the same tests, run by GitHub at every change
 ```
 
 The window and the command line both call the core, and both write through the same
@@ -27,8 +29,8 @@ never the opposite.
 
 ### Core (`kimport/`)
 
-Each folder uses only those listed before it, and `files.py` (atomic writes, path comparison,
-free names). One exception: a library profile takes the name of the default configuration
+Each folder is a layer: it uses only those listed before it, and `files.py` (atomic writes,
+path comparison, free names). One exception: a library profile takes the name of the default configuration
 from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line, is on top.
 
 `kicad/`, the files and programs of KiCad:
@@ -37,7 +39,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- | --- |
 | `sexpr.py` | Lossless S-expression parser and writer | Interpret or round numbers |
 | `items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or drawings |
-| `geometry.py` | Positions and sizes of pads and drawings | Change anything |
+| `geometry.py` | Positions and sizes of pads and drawings; outline of the part (`body_box`), without the marks beside it | Change anything |
 | `tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
 | `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
 | `api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
@@ -56,7 +58,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role | Must not |
 | --- | --- | --- |
 | `archive.py` | Safe extraction, inventory of the files | Run or trust anything in an archive |
-| `sources.py` | Provider detection (`DETECTORS`) | Influence what is imported |
+| `sources.py` | Provider detection (`DETECTORS`); origin written in the archives made by `search/` | Influence what is imported |
 | `plan.py` | `ImportPlan`: the items read, their conflicts, the choices made; `ImportResult` | Read or write a library |
 | `reader.py` | `read_archive`: an archive becomes an `ImportPlan` | Look at the library |
 | `vrml.py` | The scale a VRML model needs in KiCad | Guess the scale of a file that has its own |
@@ -64,6 +66,16 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
+
+`search/`, from a part number to an archive:
+
+| Module | Role | Must not |
+| --- | --- | --- |
+| `found.py` | `Found`: a result; order of the results; `write_archive` | Write to a library |
+| `own.py`, `personal.py`, `kicad_libs.py`, `easyeda.py` | One source each: `search`, then `fetch` | Know the other sources |
+| `converter.py` | Downloads `easyeda2kicad` when the user agrees, and runs it as another process | Import its code (AGPL-3.0); run a file whose checksum is not the expected one |
+| `sites.py` | Search pages of the sites that need an account | Download from them |
+| `web.py` | HTTPS requests, limited in time and size | Be called from the UI thread |
 
 `standard/`, the Standardize step:
 
@@ -73,7 +85,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `engine.py` | `standardize(plan, options)`: applies a configuration to the items of a plan | Change the position or size of a pad, or the pad a pin goes to; write to a library |
 | `fixes.py` | A fix, the state kept in the plan, the check of what never changes | Know one rule in particular |
 | `symbols.py`, `stacking.py`, `footprints.py` | The rules on symbols, on similar pins, on footprints | Change another item than the one received |
-| `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model |
+| `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model, or a VRML one |
 | `pins.py`, `drawing.py` | Read the pins; write positions, texts and lines | |
 | `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads, its pins in the holes. See [Position of the 3D models](model-placement.md) | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
@@ -85,6 +97,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `config.py` | `Config`: the settings file, its backup and its repair | Lose a damaged file (it is set aside) |
 | `settings.py` | `SettingsEdit`: a set of changes to the libraries, checked then applied | Write or move anything before every check has passed |
 | `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
+| `finder.py` | `Finder`: the search by part number, its results and its jobs | Import `wx`, ask questions |
 | `preview.py` | Cached drawings of symbols and footprints | Write in a library |
 
 ### Window (`plugin/`)
@@ -99,13 +112,15 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role |
 | --- | --- |
 | `main_window.py` | `MainFrame`: step band, active library; runs the jobs of the session, asks the questions, tells the pages to redraw |
-| `worker.py` | Background threads |
+| `worker.py` | Background threads. A task may have a label (`submit(..., label="Searching EasyEDA…")`): `activity()` lists those still running, for the animated sign |
 
 `window/pages/`:
 
 | Module | Role |
 | --- | --- |
 | `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
+| `search_panel.py` | Results of the search by part number, shown in the Import page |
+| `sources_panel.py` | Where to search, and the paths of the libraries, shown over the Import page |
 | `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
 
 `window/controls/`:
@@ -113,23 +128,79 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role |
 | --- | --- |
 | `theme.py` | Colours, dark mode, icons |
+| `cover.py` | What is behind a panel shown over a page |
 | `widgets.py` | Shared controls: banner (messages and questions at the top of the window), lists, logs, copyable texts, path fields |
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
+| `button_list.py` | List with small buttons at the start of each row |
 | `dialogs.py` | Questions asked in several places |
+| `activity.py` | `Spinner` (turning ring, `start`/`stop`) and `ActivityIndicator` (spinner and text that follow a function giving the labels of the tasks). The window shows one in the band, fed by `MainFrame.tasks` |
+| `sorting.py` | `ColumnSort`: a click on the title of a column sorts a `wx.ListCtrl`, a second click reverses. The page sorts its own objects with `sorter.sort(items, texts)` before filling the list |
+
+A new list sorts by its columns with two lines: `self.sorter = ColumnSort(self.list,
+self.refresh)` after its columns, and `items = self.sorter.sort(items, texts)` before filling
+it (`first=` skips columns of buttons). A new background task gets a `label`, so the sign in
+the band shows it.
 
 A page receives the session and the window. It reads the session, calls the window to
 act, and is redrawn by it. Pages do not know each other.
+
+### Tests (`tests/`)
+
+A test file covers a subject, not a module: the table of [CLAUDE.md](../CLAUDE.md) gives the
+code and the tests of each task. Shared by all of them:
+
+| Module | Role |
+| --- | --- |
+| `fixtures.py` | Made-up archives, one per provider, and 3D files |
+| `conftest.py` | Folders, libraries and web answers prepared for the tests |
+| `test_corpus.py` | Runs on real archives, if there are some in `tests/corpus/` |
+| `test_safety.py` | The promises of the README on the files of the user |
+
+### Files written by kimport
+
+| Where | What | Written by |
+| --- | --- | --- |
+| Folders of a library | Symbols, footprints, 3D models | `library.py` |
+| `.kimport/` in the root folder of a library | History, `backups/`, `trash/` | `library.py` |
+| Library tables and favourites of KiCad | One entry per library | `tables.py`, for `registration.py` |
+| Settings folder (`%APPDATA%\kimport` on Windows) | `config.json` and its copy | `config.py` |
+| `archives/` in the settings folder | Archives made from search results | `found.py` |
+| `tools/` in the settings folder | `easyeda2kicad`, if the user agreed | `converter.py` |
+| Temporary folders, deleted after use | Extracted archives, conversions, drawings | `reader.py`, `preview.py` |
+
+## How a search works
+
+`app/finder.py` asks every source at the same time, and shows each answer when it comes. The
+result chosen by the user is made into a zip archive, with a small file (`kimport-origin.json`)
+that gives its source and its part number. From there it is imported like an archive of the
+user: no other code writes to a library. A result from another library of the user is copied as
+in the Import step.
+
+Everything that depends on the undocumented API of EasyEDA is in `easyeda.py`. To remove this
+source, delete that module and `converter.py`, then what uses them: `finder.py`, the line in
+`sources_panel.py`, the question in `main_window.py` and the `--converter` option in `cli.py`.
+
+The libraries of KiCad hold more than 20 000 symbols, too many to be parsed. `kicad_libs.py` cuts
+the files with regular expressions once, keeps the list until the window closes, and parses only
+the symbols that are imported.
+
+A folder of libraries added by the user (`personal.py`) may come from any version of KiCad or from
+another program, so its files are parsed. Only those that hold a matching name are, and the result
+is kept until the file changes. Each folder is a source of its own: one that is missing does not
+hide the others.
 
 ## How an import works
 
 1. **Extract** the archive into a temporary folder.
 2. **Detect** the provider. Each one has weighted clues (archive name, folders, text in
    the files); the best score above a threshold wins, otherwise the source is
-   `generic`. This only affects the label, not the import.
+   `generic`. An archive made by the search says itself where it comes from. This only
+   affects the label and the part number shown, not what is imported.
 3. **Read** the symbols and footprints. Current formats are preferred; legacy `.lib`
    and `.mod` files are converted with `kicad-cli`.
 4. **Link** each footprint to its 3D model (path already in the footprint, then same
-   name, then the only one left) and each symbol to its footprint.
+   name, then the only one left, then a close name) and each symbol to its footprint. STEP
+   files first, then VRML ones for the footprints that still have no model.
 5. **Compare** with the target library to find duplicates and conflicts.
 6. **Standardize** (always in the window, `--standardize` on the command line): each rule
    gives a fix or nothing. The items are rebuilt from their original state at every
@@ -152,22 +223,36 @@ the same kind of plan from an existing library.
   changed one is dropped. "Stack similar pins" has its own check: every pad number is still
   there, on a pin of the same name. It uses the notation of KiCad 10, `[1,2,5-7]`, that
   connects one pin to several pads.
+- **The place of a 3D model is found from its contacts.** Each way of laying the model on one
+  of its faces is tried, with a few moves (centred on the body, on the pads). The score is the
+  share of the pads under a corner of the model that touches the board, or under the centre of
+  a contact larger than its pad. From 90 %, the fix is sure; under 60 %, nothing is proposed.
 - **Configurations are flat.** One value per rule and per setting (`rules.py`), kept in the
   settings file next to the libraries, which only name the one they follow. A missing or
   unusable value is replaced by the one of kimport.
 - **Untrusted archives.** Paths leaving the target folder, oversized archives and
   suspicious compression ratios are refused. Nothing in an archive is executed.
+- **The converter stays outside.** `easyeda2kicad` is under the AGPL-3.0 licence and kimport under
+  the MIT one. So it is never shipped, imported or copied: it runs as another process, and only
+  the version whose checksum is written in `converter.py`.
+- **The internet only when asked.** Only a search, or an import of its results, goes online, and
+  every request of kimport goes through `search/web.py`. The converter makes its own, to
+  EasyEDA. The sites that need an account are opened in the browser: kimport never signs in, nor
+  reads their pages.
 - **Safe writes.** Files are written to a temporary file, then renamed, after a backup.
   Deleting a library never touches its root folder, the project or `.kimport`.
 - **No broken library.** KiCad refuses a whole symbol library if the parent of a derived
   symbol is missing, so a parent still in use is not removed.
 - **One task at a time.** Long operations run in order on a single background thread.
   On closing, the current task is given time to finish and the pending ones are dropped.
-  Drawings and the fixes ticked by the user have their own threads, so they never wait
-  behind an import.
+  Drawings, searches and the fixes ticked by the user have their own threads, so they never
+  wait behind an import.
 - **The window stays free.** A result coming from the background redraws the page in front
   only. `engine.compute` works on copies, in the background; `engine.commit` puts
   the result in the plan, in the UI thread. "Apply" waits for the last result.
+- **What is on screen is drawn once.** Windows shows a text that is written again, or a panel
+  that is rebuilt, as a blink. So `Banner` and the Review page change only what is different,
+  and a banner is shown or hidden in one drawing with the page below it.
 - **Nothing written without a review.** The window never writes to a library before
   "Apply" in the Review step (settings are written by "Save" in the Libraries step).
 

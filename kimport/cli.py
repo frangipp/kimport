@@ -6,6 +6,8 @@ Commands:
   use       choose the active library
   detect    analyse an archive without writing anything
   import    import one or more archives
+  search    find a component by its part number, and import it
+  sources   choose where the search looks for components
   list      imported components and the library they are in
   copy      add an imported component to another library
   remove    remove a component from a library
@@ -25,6 +27,8 @@ from typing import List, Optional
 
 from kimport import __version__
 from kimport.app.config import Config
+from kimport.app.finder import Finder
+from kimport.files import norm_path
 from kimport.importing import catalog, review
 from kimport.importing.archive import ArchiveError
 from kimport.importing.importer import Importer
@@ -35,6 +39,8 @@ from kimport.kicad.tables import SCOPES
 from kimport.libraries import registration
 from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile, clean_library_name,
                                        display_path)
+from kimport.search.found import EASYEDA, KICAD, LIBRARY, SearchError
+from kimport.search.sites import SITES
 from kimport.standard import engine as standardize
 from kimport.standard.rules import BY_ID, Values
 
@@ -184,6 +190,74 @@ def cmd_import(args, cfg: Config) -> int:
     return 0 if ok else 1
 
 
+def cmd_sources(args, cfg: Config) -> int:
+    try:
+        for folder in args.add or ():
+            path = Path(folder).expanduser().resolve()
+            problem = "" if path.exists() else f"{path} was not found"
+            if problem or cfg.add_search_folder(str(path)):
+                sys.exit(problem or f"{path} is searched already")
+        for folder in args.remove or ():
+            del cfg.search_folders[_search_folder(cfg, folder)]
+        for name in args.on or ():
+            cfg.set_source(_search_folder(cfg, name), True)
+        for name in args.off or ():
+            cfg.set_source(_search_folder(cfg, name), False)
+    except KeyError as e:
+        sys.exit(f"unknown source: {e.args[0]}")
+    if args.add or args.remove or args.on or args.off:
+        cfg.save()
+    for name, on in ((KICAD, cfg.kicad_search), (EASYEDA, cfg.online_search),
+                     *cfg.search_folders.items()):
+        print(f"{'on ' if on else 'off'}  {name}")
+    return 0
+
+
+def _search_folder(cfg: Config, name: str) -> str:
+    """The source that the user names. A folder can be written in another way."""
+    if name in (KICAD, EASYEDA):
+        return name
+    wanted = norm_path(Path(name).expanduser())
+    for folder in cfg.search_folders:
+        if norm_path(Path(folder)) == wanted:
+            return folder
+    raise KeyError(name)
+
+
+def cmd_search(args, cfg: Config) -> int:
+    if args.offline:
+        cfg.online_search = False
+    finder = Finder(cfg)
+    for request, source, job in finder.start(args.text):
+        try:
+            finder.received(request, source, True, job())
+        except (SearchError, OSError) as e:
+            finder.received(request, source, False, e)
+    if args.get is None:
+        for f in finder.results:
+            print(f"{f.ident:36} {f.reference:24} {f.origin:28} {f.package:28} {f.description}")
+        print(finder.summary())
+        for site in SITES:
+            print(f"  {site.name}: {site.url(finder.text)}")
+        return 0
+    found = finder.result(args.get)
+    if found is None:
+        sys.exit(f"no result {args.get}\n{finder.summary()}")
+    if found.source == LIBRARY:
+        sys.exit(f"{found.ident} is already in a library: see \"kimport copy\"")
+    if finder.needs_converter(found) and not args.converter:
+        sys.exit("EasyEDA parts are converted by easyeda2kicad, a separate program (AGPL-3.0): "
+                 "add --converter to download it once from PyPI")
+    imp = _importer(cfg, args.lib)
+    try:
+        archive = finder.fetch_job(found, args.converter)()
+    except (SearchError, OSError) as e:
+        print(f"! {e}", file=sys.stderr)
+        return 1
+    return 0 if _import_one(imp, archive, args.policy or cfg.policy, args.dry_run,
+                            cfg.standard(imp.lib.profile) if args.standardize else None) else 1
+
+
 def cmd_list(args, cfg: Config) -> int:
     for e in catalog.history_entries(cfg.all_libraries()):
         if args.lib and e.library != args.lib:
@@ -298,6 +372,29 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--standardize", action="store_true",
                    help="apply the sure fixes of the Standardize step")
     i.set_defaults(func=cmd_import)
+
+    f = sub.add_parser("search", help="find a component by its part number")
+    f.add_argument("text", help="part number, or a part of it")
+    f.add_argument("--get", metavar="ID", help="import this result (first column of the list)")
+    f.add_argument("--offline", action="store_true", help="do not search EasyEDA / LCSC")
+    f.add_argument("--converter", action="store_true",
+                   help="agree to download easyeda2kicad, needed for the EasyEDA parts")
+    f.add_argument("--lib", help="target library (default: active)")
+    f.add_argument("--policy", choices=POLICIES)
+    f.add_argument("--dry-run", action="store_true", help="dry run, write nothing")
+    f.add_argument("--standardize", action="store_true",
+                   help="apply the sure fixes of the Standardize step")
+    f.set_defaults(func=cmd_search)
+
+    so = sub.add_parser("sources", help="where the search looks for components")
+    so.add_argument("--add", metavar="PATH", action="append",
+                    help="search in this folder of KiCad libraries too, or in this .kicad_sym file")
+    so.add_argument("--remove", metavar="PATH", action="append",
+                    help="no longer search there; the files are not touched")
+    so.add_argument("--on", metavar="SOURCE", action="append",
+                    help="switch on: kicad, easyeda or a path of the list")
+    so.add_argument("--off", metavar="SOURCE", action="append", help="switch off")
+    so.set_defaults(func=cmd_sources)
 
     ls = sub.add_parser("list", help="imported components, by library")
     ls.add_argument("--lib")

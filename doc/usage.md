@@ -3,24 +3,53 @@
 ## The window
 
 kimport works in a single window. The band at the top lists the steps in the order
-they are used; click any of them to open it. The library chosen on the right of the
+they are used; click any of them to open it, or use the **Next** button of a step. A
+small badge on a step counts what waits there (new archives, imports being prepared,
+pending changes); `⚠` on Review counts the conflicts without a choice, and `!` on
+Libraries means that no library is set up yet. While kimport works in the background
+(analysing, searching, drawing, writing), a small turning sign next to the band says what it
+is doing; its tooltip lists every task.
+
+Click the title of a column to sort a list by it, from the smallest; click again for the
+largest first. Numbers inside the texts are compared as numbers (`R2` before `R10`), and empty
+cells always go last. The search results come best match first until a title is clicked. The library chosen on the right of the
 band (**Active library**) receives the imports and is the one shown in the Review
 step. Each step has its own log under its buttons.
+
+Messages and questions appear under the band, one at a time: the note about restarting KiCad
+waits while a question is open, then comes back until you click **OK**. A greyed out button
+has nothing to do for now.
 
 1. **Libraries**: the KiCad project, the libraries and their folder layout, and how
    each one is added to KiCad. Changes are written by **Save**; leaving the step with
    unsaved changes asks whether to save them. A message at the top tells when KiCad must be
    restarted to see the change.
+   - **New**, **Duplicate** and **Delete** manage the libraries, chosen in the list next
+     to them. Only one KiCad project is set at a time, and it is the only absolute path
+     shown: the others are written from it, `${KIPRJMOD}/...`.
+   - The layout (symbol file, footprint folder, 3D folder, `{name}` standing for the
+     library name) is shown as the tree it will make, folders first. **Default layout**
+     puts it back.
+   - **Add to KiCad** (on by default) registers the library in the **Local (project)**
+     tables (the default) or the **Global** ones. **Favorite** (on by default) pins it at
+     the top of KiCad's library lists.
+   - **Delete** asks whether to remove the library from the settings only, or to move its
+     files to `.kimport/trash/` too, when you click **Save**. A folder used by another
+     library is kept.
+
+   ![The Libraries step](images/kimport_libraries.png)
 2. **Import**: drop `.zip` archives or component folders on the dashed area or on the
    list, or click the dashed area to choose archives. The list keeps one row per
    archive, with every library that holds it. Select rows and click **Import
-   selected**: kimport prepares them and opens the Standardize step. **Forget selected**
-   removes rows from the list (the files stay in the libraries). The field to search a
-   part by its reference is a placeholder for a later version.
+   selected** (or double-click a row): kimport prepares them and opens the Standardize
+   step. **Forget selected** (or Del) removes rows from the list (the files stay in the
+   libraries). Both buttons are greyed out while no row is selected. A component can also be
+   found by its part number, see [Search by part number](#search-by-part-number).
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
    then tick them. What to check comes first, then the main changes; the others are listed
-   on request. **Settings…** shows the configuration that the library follows. Click a drawing to enlarge it. See [Standardization](#standardization).
+   on request. **Settings…** shows the configuration that the library follows. Click a
+   drawing to enlarge it. See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
    - Components are grouped: symbol, footprint, 3D model. A small hollow circle marks
      the ones added outside kimport; the kimport icon marks the imported ones; a blue
@@ -32,10 +61,102 @@ step. Each step has its own log under its buttons.
      kimport).
    - Select a component to see a small drawing of its symbol and footprint (needs
      `kicad-cli`), choose what to do for each conflict, or remove it.
+   - For each item in conflict, choose **Replace the existing one**, **Keep both
+     (rename the new one)** or **Keep the existing one**. **Resolve all conflicts** gives
+     the same choice to all of them at once. **Cancel this import** (or right-click)
+     takes a pending import out.
    - **Remove selected** (or Del) marks whole components; untick on the right the
      symbol, footprint or 3D model to keep. A 3D model still used by a footprint is
      kept, and so is a symbol from which another one is derived.
-   - **Apply** writes everything. It is greyed out while a conflict has no choice.
+   - **Apply** writes the changes of the active library: removals first, then imports.
+     It is greyed out while a conflict has no choice. **Discard changes** drops them
+     without writing anything. Changes waiting for another library are named at the
+     top: choose that library in the band to review them.
+
+Closing the window while a task is running, or with changes not applied, asks first. When
+KiCad closes, kimport closes too, without asking: on Windows its window goes away with the last
+one of KiCad. The task in progress always finishes before the program ends, even with the window
+gone, so no library is left half-written; the tasks still waiting are cancelled.
+
+## Search by part number
+
+Type a part number (or a part of it) in the Import step. Dashes and capital letters do not
+matter. The results take the place of the archives:
+
+| Found in | Import |
+| --- | --- |
+| Your libraries | Copied into the active library, if it is in another one |
+| Your [other libraries](#sources-of-the-search) | One click. The symbol, its footprint and its 3D model, wherever they are in the folder |
+| The libraries of KiCad | One click. The symbol, its footprint if KiCad gives one, and the 3D model if it is installed |
+| EasyEDA / LCSC | One click. The first time, kimport asks to download `easyeda2kicad`, the program that converts these parts |
+| SnapMagic, Ultra Librarian, SamacSys, Mouser | A button opens the search of the site in the browser, because an account is needed. Download the KiCad files there: kimport watches the Downloads folder and adds the archive to the list |
+
+Each row starts with two small buttons:
+
+- **+** adds the component to the list of archives, without leaving the results: useful to take
+  several components. A green tick shows the ones that are there already.
+- **↗** opens the source: the page of the part at LCSC, or the folder of the library.
+
+A button that can do nothing is grey: **+** for a component that is in one of your libraries
+already, for example.
+
+![Results of a search](images/kimport_search.png)
+
+The exact part number comes first, then the ones that start like it, with at most 50 results for
+each source. The log says where kimport is still searching, and how many results each source
+gave.
+
+**Import** (or a double-click) opens the Standardize step, then nothing is written before
+"Apply", as for any archive. **Datasheet** opens the datasheet, when the source gives its
+address. The buttons of the web sites look for the selected result, or for the text you typed if
+none is selected. They also turn on **Watch the Downloads folder**.
+
+The archives made from the results, and `easyeda2kicad`, are next to the settings
+(`%APPDATA%\kimport\archives` and `tools`).
+
+### Sources of the search
+
+**Sources…**, beside **Search**, opens a small page over the Import step. A tick switches a
+source on or off, and each path can be copied; **Show** opens it in the file explorer. kimport
+remembers your choice. The search is done again when you close the page (**Close**, Escape, or a
+click beside it).
+
+![Where to search](images/kimport_sources.png)
+
+- **Your libraries**, the ones of the Libraries step, are always searched.
+- **KiCad libraries** shows where the symbols, footprints and 3D models of KiCad are.
+- **EasyEDA / LCSC** is the only one online.
+- **Other libraries** are libraries that kimport does not manage: your global libraries, or the
+  ones of a team on a shared drive. To add some, write or paste the full path at the bottom of the
+  page, then press Enter. To change a path, edit it in the list. **Remove** forgets it, its files
+  are not touched.
+
+Give the folder that holds everything (`.kicad_sym` files, `.pretty` folders, 3D models): its
+sub-folders are searched too, except the hidden ones. Under each path, kimport writes what it
+found there, or why it cannot search. You can also give one `.kicad_sym` file: then only its
+symbols are searched, with the footprints beside it. kimport only reads these libraries. To use a
+component, import it into the active library.
+
+In such a folder, the footprint of a symbol is the one with the same name. If several folders
+have one, the folder that the symbol names is used; if there is none, kimport tells you to choose
+the footprint in the schematic. A symbol can also use a footprint of KiCad. Libraries in the
+older `.lib` format are not searched.
+
+### Conditions of EasyEDA
+
+- **What is sent.** A search sends the part number to easyeda.com, and an import asks it for the
+  files of that part. Switch **EasyEDA / LCSC** off with the **Sources…** button to search only
+  on your computer.
+- **The converter.** `easyeda2kicad` is a separate program, under the AGPL-3.0 licence. kimport
+  downloads it once from PyPI, when you agree, and checks that it is the expected file.
+- **The right to use the models.** EasyEDA asks to be named as the source of its library; kimport
+  writes it in the notes of the import. Its [terms](https://easyeda.com/page/legal) allow the
+  documents of its services for personal and noncommercial purposes, unless something else is
+  written in them. They do not name the symbols, footprints and 3D models. For a product that
+  you sell, ask EasyEDA first.
+- **No guarantee.** The models are not verified by the manufacturers: compare the pins and the
+  pads with the datasheet. The search uses an address that EasyEDA does not document, so it may
+  stop working without notice.
 
 ## Standardization
 
@@ -64,8 +185,8 @@ once. Several libraries can follow the same configuration.
 | Arrows over the pins | Removes the arrows Ultra Librarian draws on the pins | | |
 | Rounded pads | Rectangular pads become rounded rectangles of the same size. Other shapes stay as they are | 12.5 % of the short side, 0.25 mm at most | 25 %, 0.25 mm at most |
 | Solder mask expansion | The opening is larger than the pad on each side. A pad with a negative value, or more than 0.2 mm, keeps its own. A warning tells when less than 0.1 mm of solder mask is left between two pads | 0.05 mm | value of the board |
-| Courtyard | Rectangle around the pads and the body. Margin: normal, connector or crystal, BGA, very small part | 0.25, 0.5, 1, 0.15 mm | same |
-| Line widths | Silkscreen, fabrication layer, courtyard | 0.12, 0.1, 0.05 mm | same |
+| Courtyard | Rectangle around the pads and the body. A mark drawn beside the part (pin 1 dot, `+` sign) does not count. Margin: normal, connector or crystal, BGA, very small part | 0.25, 0.5, 1, 0.15 mm | same |
+| Line widths | Silkscreen, fabrication layer, courtyard. Filled drawings and dots stay as they are | 0.12, 0.1, 0.05 mm | same |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer | 1 mm, 0.15 mm thick | same |
 | 3D model position | Turns and moves the model so that its contacts are on the pads and its pins in the holes. Only when the current position is wrong | | |
 
@@ -74,11 +195,20 @@ fix that would do so is dropped.
 
 **Stack similar pins.** One pin stays, with all the pad numbers: `[A2,E3,E6]`. KiCad 10
 connects it to each of these pads. The others are removed. Its name tells how many pads it
-stands for, `GND[5]`; its number is hidden with a text
-size of 0. With KLC strict, the name stays `GND` and the number is visible. Grounds and supplies are ticked for
-you. Other names (`OUT_1` and `OUT_2`, for example) may be two different signals: check the
-datasheet, then tick them. Pins marked as not connected are never stacked. The place of the
-removed pins stays empty.
+stands for, `GND[5]`; its number is hidden with a text size of 0. With KLC strict, the name
+stays `GND` and the number is visible. Grounds and supplies are ticked for you. Other names
+(`OUT_1` and `OUT_2`, for example) may be two different signals: check the datasheet, then
+tick them. Pins marked as not connected are never stacked. The place of the removed pins stays
+empty.
+
+**3D model position.** The fix is not ticked for you when kimport is not sure: less than 90 %
+of the pads are under a contact, or the part fits at several angles and nothing shows where
+pin 1 is. Look at the drawing from above, then tick it. The position is not checked, and a
+line says why, when:
+
+- the footprint has through-hole pads;
+- the model is a VRML file, or has a scale in the footprint;
+- the contacts of the model do not match the pads: it may be the model of another part.
 
 **3D model position.** Works for surface mount parts, through-hole parts, and parts with both.
 The fix is ticked when one place clearly fits. It is not ticked when you have to decide:
@@ -102,6 +232,8 @@ repository folder:
 ```
 python -m kimport setup --project "C:\path\MyProject" --root "C:\path\Libraries" --name MyLib
 python -m kimport import LIB_TPS62130RGTR.zip
+python -m kimport search TPS62130
+python -m kimport search TPS62130 --get C43590 --converter
 ```
 
 | Command | Purpose |
@@ -110,6 +242,8 @@ python -m kimport import LIB_TPS62130RGTR.zip
 | `libs` / `use NAME` | List the libraries / choose the active one |
 | `detect ZIP...` | Analyse archives without writing anything |
 | `import ZIP...` | Import archives into the active library (`--lib` for another one) |
+| `search REF` | Find a component by its part number. `--get ID` imports the result with this identifier (first column), `--converter` agrees to download `easyeda2kicad`, `--offline` leaves EasyEDA out |
+| `sources` | Where the search looks: `--add PATH`, `--remove PATH`, `--on` or `--off` with `kicad`, `easyeda` or a path |
 | `list` / `history` | Imported components / history of a library |
 | `copy REF --to LIB` | Add an imported component to another library |
 | `remove REF` | Remove a component from a library |
@@ -145,14 +279,25 @@ name:
   .kimport/           history, backups/ and trash/
 ```
 
-Deleting a library together with its files moves them to `.kimport/trash/`. Empty
-that folder by hand when you no longer need them.
+Deleting a library together with its files moves them to `.kimport/trash/`. kimport never
+empties `trash/` nor `backups/`, which gets a copy of the changed files at every "Apply": do
+it by hand when you no longer need them.
 
 The settings are stored in `%APPDATA%\kimport\config.json`, with a copy of the previous
 version in `config.json.bak`. If the file is damaged, it is set aside as
 `config.damaged-<date>.json`, the copy is used, and kimport tells you.
 
-## 3D model paths
+## 3D models
+
+Each footprint takes the model that its file names, else the one of the same name, else the
+only one left, else one with a close name. The variants of a footprint (`X`, `X-L`, `X-M`) share
+the same model. In the Review step, a component tells when a model was not linked or is empty.
+
+STEP is preferred. A VRML model (`.wrl`) is used only when there is no STEP: KiCad shows it in
+3D, but leaves it out when you export the board to STEP. Some of these files are written in
+metres, and KiCad would draw them as a dot: the footprint then gets the right scale.
+
+### Paths
 
 Footprints store the path of their 3D model relative to the KiCad project folder, for
 example `../Libraries/MyLib3D/part.step`. It stays valid as long as the project and the
@@ -180,3 +325,18 @@ old list back.
 **An imported component does not appear**
 
 Reopen the symbol or footprint editor, or restart KiCad.
+
+**The search finds nothing in EasyEDA / LCSC, or shows `⚠`**
+
+- The log gives the reason after `⚠`. *Cannot be reached*: check the internet connection, or the
+  firewall and the proxy of your company. *Its API may have changed*: look for a new version of
+  kimport. The other sources still work.
+- Only part numbers are searched, not descriptions. Try the start of the part number, without
+  the letters for the packaging, or the LCSC number (`C43590`).
+
+**The search does not show the KiCad libraries**
+
+Check that they are ticked: **Sources…** button.
+kimport finds them next to `kicad-cli`. If they are in another folder, give it in the
+`KICAD10_SYMBOL_DIR`, `KICAD10_FOOTPRINT_DIR` and `KICAD10_3DMODEL_DIR` environment variables.
+A component without its 3D model means that the 3D models were not installed with KiCad.

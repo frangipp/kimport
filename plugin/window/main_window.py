@@ -17,8 +17,9 @@ session and call the window.
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
-from typing import List
+from typing import Callable, List, Set
 
 import wx
 
@@ -30,11 +31,15 @@ from kimport.importing import catalog, review
 from kimport.importing.catalog import ERROR_MARK, ArchiveRow
 from kimport.importing.watcher import DownloadWatcher
 from kimport.kicad import geometry as geo
-from kimport.kicad.env import kicad_pid, process_alive
+from kimport.kicad.env import KicadProcess, kicad_pid
 from kimport.libraries import registration
 from kimport.libraries.library import Library
+from kimport.search.easyeda import TERMS
+from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
+from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
 from kimport.standard import model, placement
+from window.controls.activity import ActivityIndicator
 from window.controls.dialogs import ask
 from window.controls.drawings import StepBar
 from window.controls.theme import (THEME, Dark, app_icons, apply_theme, enable_dark_mode,
@@ -48,6 +53,10 @@ from window.worker import Worker
 
 # Longest wait for the current task when closing (seconds).
 SHUTDOWN_TIMEOUT = 60
+# How often KiCad is looked at (milliseconds), and how long it may stay without a window before
+# kimport closes even if its process goes on (seconds).
+KICAD_CHECK = 200
+KICAD_GONE = 5
 STEPS = ("Libraries", "Import", "Standardize", "Review")
 LIBRARIES, IMPORT, STANDARDIZE, REVIEW = range(4)
 # KiCad 10 reads the library tables when it starts or opens the project, and writes its own
@@ -67,6 +76,10 @@ class MainFrame(wx.Frame):
         self.worker = Worker(on_change=self.update_buttons)
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
         self.preview_worker = Worker(threads=2)    # drawings: never wait behind an import
+        self.search_worker = Worker(threads=4)     # searches and downloads
+        self._fetching: Set[Found] = set()         # results being downloaded
+        self._search_note = ""                     # what was done with a result, for the log
+        self._new_sources = False                  # the user changed where to search
         self.previewer = Previewer(self.session.kicad_cli())
         self.session.on_plan_dropped = self.previewer.forget
         self.watcher = None
@@ -77,6 +90,8 @@ class MainFrame(wx.Frame):
         top = wx.BoxSizer(wx.HORIZONTAL)
         self.steps = StepBar(panel, STEPS, self.go)
         top.Add(self.steps, 1, wx.EXPAND | wx.RIGHT, 12)
+        self.activity = ActivityIndicator(panel)  # turns while kimport works
+        top.Add(self.activity, 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 12)
         top.Add(wx.StaticText(panel, label="Active library:"), 0,
                 wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
         self.lib_choice = DropDown(panel)
@@ -113,12 +128,16 @@ class MainFrame(wx.Frame):
 
         self.timer = wx.Timer(self)            # watches the downloads
         self.Bind(wx.EVT_TIMER, self.on_timer, self.timer)
-        self.kicad = kicad_pid()               # closes together with KiCad
+        pid = kicad_pid()                      # closes together with KiCad
+        self.kicad = KicadProcess(pid) if pid else None
+        self.kicad_seen = False                # a window of KiCad was found
+        self.kicad_gone = 0.0                  # when its last window went away
         self.kicad_timer = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self.on_kicad_timer, self.kicad_timer)
         if self.kicad:
-            self.kicad_timer.Start(2000)
+            self.kicad_timer.Start(KICAD_CHECK)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.activity.watch(self.tasks)
         self.reload()
         fit_on_screen(self, 1060, 760)
         self.go(IMPORT if self.configured else LIBRARIES)
@@ -134,6 +153,14 @@ class MainFrame(wx.Frame):
     def busy(self) -> bool:
         """A write or an analysis is running or queued."""
         return self.worker.busy or self.session.updating
+
+    def tasks(self) -> List[str]:
+        """What kimport is doing in the background, for the animated sign."""
+        labels = (self.worker.activity() + self.search_worker.activity()
+                  + self.fix_worker.activity())
+        if self.session.updating and not self.fix_worker.activity():
+            labels.append("Standardizing…")
+        return labels + self.preview_worker.activity()
 
     def tell(self, text: str) -> None:
         """Message at the top of the window."""
@@ -208,6 +235,8 @@ class MainFrame(wx.Frame):
                 return
         if self.page == STANDARDIZE:
             self.standardize_page.close_settings()
+        if self.page == IMPORT:
+            self.import_page.close_sources(leaving=True)
         self.page = index
         self.book.ChangeSelection(index)
         self.steps.select(index)
@@ -251,7 +280,8 @@ class MainFrame(wx.Frame):
             return
         jobs = self.session.add_archives(paths)
         for row, job in jobs:
-            self.worker.submit(job, lambda ok, res, r=row: self._analyzed(r, ok, res))
+            self.worker.submit(job, lambda ok, res, r=row: self._analyzed(r, ok, res),
+                               label=f"Analysing {row.archive}…")
         if jobs:
             names = ", ".join(p.name for p in paths[:3]) + ("…" if len(paths) > 3 else "")
             self.import_page.say(f"Analysing {names}…")
@@ -267,14 +297,18 @@ class MainFrame(wx.Frame):
             self.import_page.show_detail()
         self._update_steps()
 
-    def stage(self, rows: List[ArchiveRow]) -> None:
+    def stage(self, rows: List[ArchiveRow], show: bool = True) -> None:
         """Prepare the import of ``rows`` into the active library, then open the
-        Standardize step. Nothing is written."""
+        Standardize step (if ``show``). Nothing is written."""
         jobs, notes = self.session.prepare(rows)
         for row, library, job in jobs:
-            self.worker.submit(job, lambda ok, res, r=row, n=library: self._prepared(r, n, ok, res))
+            self.worker.submit(job, lambda ok, res, r=row, n=library: self._prepared(r, n, ok, res),
+                               label=f"Preparing {row.reference or row.archive}…")
         self.standardize_page.say("\n".join(notes))
-        self.go(STANDARDIZE)
+        if show:
+            self.go(STANDARDIZE)
+        else:
+            self.refresh()
 
     def _prepared(self, row: ArchiveRow, library: str, ok: bool, res) -> None:
         error = self.session.prepared(row, library, ok, res)
@@ -293,6 +327,146 @@ class MainFrame(wx.Frame):
         self.import_page.say("")
         self.reload()
 
+    # ---------------------------------------------------------------- search
+    def search(self, text: str) -> None:
+        self._search_note = ""
+        for request, source, job in self.session.finder.start(text):
+            self.search_worker.submit(job, lambda ok, res, r=request, s=source:
+                                      self._searched(r, s, ok, res),
+                                      label=f"Searching {source}…")
+        self._show_search()
+
+    def _searched(self, request: int, source: str, ok: bool, res) -> None:
+        if self.session.finder.received(request, source, ok, res):
+            self._show_search()
+
+    def _show_search(self) -> None:
+        if self.import_page.results.IsShown():
+            self.import_page.results.refresh()
+            self.import_page.say("\n".join(filter(None, (self.session.finder.summary(),
+                                                         self._search_note))))
+
+    def _say_search(self, text: str) -> None:
+        """Last line of the log, under the state of the search."""
+        self._search_note = text
+        if self.import_page.results.IsShown():
+            self._show_search()
+        else:
+            self.import_page.say(text)
+
+    def set_source(self, source: str, on: bool) -> None:
+        self.session.set_source(source, on)
+        self._sources_changed()
+
+    def add_search_folder(self, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self._sources_changed(self.session.add_search_folder(path))
+
+    def change_search_folder(self, old: str, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self._sources_changed(self.session.change_search_folder(old, path))
+
+    def remove_search_folder(self, path: str) -> None:
+        self.session.remove_search_folder(path)
+        self._sources_changed()
+
+    def _sources_changed(self, problem: str = "") -> str:
+        if not problem:
+            self._new_sources = True
+            self.libraries_page.load(self.session.cfg)  # it edits a copy of the settings
+        return problem
+
+    def sources_closed(self) -> None:
+        """Search again, once, if the user changed something."""
+        changed, self._new_sources = self._new_sources, False
+        if changed and self.import_page.results.IsShown():
+            self.search(self.session.finder.text)
+
+    def describe_source(self, path: str, show: Callable[[str, bool], None]) -> None:
+        """What a folder of libraries holds. It may be on a slow network."""
+        self.search_worker.submit(self.session.finder.describe_job(path),
+                                  lambda ok, res: show(str(res), ok),
+                                  label="Reading a folder of libraries…")
+
+    def fetching(self, found: Found) -> bool:
+        return found in self._fetching
+
+    def add_found(self, found: Found) -> None:
+        """Make an archive of a result and add it to the list of archives."""
+        self._get(found, "Download and add", import_it=False)
+
+    def import_found(self, found: Found) -> None:
+        """Import a result of the search into the active library, up to the Standardize step."""
+        row = (self.session.library_row(found) if found.source == LIBRARY
+               else self.session.archive_row(found))
+        if row is None:
+            self._get(found, "Download and import", import_it=True)
+        elif not row.busy:
+            self.stage([row])
+
+    def _get(self, found: Found, label: str, import_it: bool) -> None:
+        if self.session.finder.needs_converter(found):
+            self.ask("EasyEDA parts are converted for KiCad by easyeda2kicad, a separate free "
+                     "program (AGPL-3.0 licence). kimport can download it once from PyPI, the "
+                     "Python package site (70 kB). The models keep the terms of EasyEDA: read them "
+                     f"before you use one in a commercial product, {TERMS}", (
+                         (label, lambda: self._fetch(found, import_it, install=True)),
+                         ("Cancel", None)))
+        else:
+            self._fetch(found, import_it)
+
+    def _fetch(self, found: Found, import_it: bool, install: bool = False) -> None:
+        self._fetching.add(found)
+        where = {EASYEDA: "EasyEDA", KICAD: "the libraries of KiCad"}.get(found.source,
+                                                                         found.origin)
+        self._say_search(f"Getting {found.reference} from {where}…")
+        self.search_worker.submit(self.session.finder.fetch_job(found, install),
+                                  lambda ok, res: self._fetched(found, import_it, ok, res),
+                                  label=f"Getting {found.reference}…")
+
+    def _fetched(self, found: Found, import_it: bool, ok: bool, res) -> None:
+        self._fetching.discard(found)
+        if not ok:
+            self._say_search(f"{ERROR_MARK}{found.reference}: {res}")
+        elif self.configured:
+            for row, job in self.session.add_archives([res]):
+                self.worker.submit(job, lambda ok, res, r=row:
+                                   self._found_analyzed(r, import_it, ok, res),
+                                   label=f"Analysing {row.archive}…")
+        self.refresh()
+
+    def _found_analyzed(self, row: ArchiveRow, import_it: bool, ok: bool, res) -> None:
+        """The archive of a result was analysed. The user may be busy in another step."""
+        row = self.session.analyzed(row, ok, res)
+        if row is None:
+            return
+        if row.error:
+            self._say_search(row.error)
+        elif import_it:
+            self.stage([row], show=self.page == IMPORT)
+            return
+        else:
+            self._say_search(f"✓ {row.reference} was added to the archives")
+        self.refresh()
+
+    def open_page(self, address: str) -> None:
+        self.search_worker.submit(lambda: open_page(address), self._opened,
+                                  label="Opening the page…")
+
+    def _opened(self, ok: bool, res) -> None:
+        if not ok or not res:
+            self._say_search(f"{ERROR_MARK}Cannot open it")
+
+    def open_site(self, site: Site, text: str) -> None:
+        """The user downloads the archive in the browser, kimport waits for it."""
+        if self.watcher is None:
+            self.import_page.watch.SetValue(True)
+            self.set_watching(True)                # its message is replaced below
+        self._say_search(f"{site.name} opens in the browser. {site.hint}: kimport watches "
+                         + ", ".join(self.session.cfg.watch_dirs)
+                         + " and adds the archive to the list")
+        self.open_page(site.url(text))
+
     def set_watching(self, on: bool) -> None:
         if on:
             dirs = [Path(d) for d in self.session.cfg.watch_dirs]
@@ -307,6 +481,7 @@ class MainFrame(wx.Frame):
         if self.watcher:
             new = self.watcher.poll()
             if new:
+                self.import_page.show_archives()
                 self.add_archives(new)
                 self.RequestUserAttention()
 
@@ -340,7 +515,8 @@ class MainFrame(wx.Frame):
 
     def _update_fixes(self, jobs) -> None:
         for staged, job in jobs:
-            self.fix_worker.submit(job, lambda ok, res, s=staged: self._standardized(s, ok, res))
+            self.fix_worker.submit(job, lambda ok, res, s=staged: self._standardized(s, ok, res),
+                                   label=f"Standardizing {staged.reference or staged.archive}…")
         self.standardize_page.refresh()
 
     def _standardized(self, staged: review.StagedImport, ok: bool, res) -> None:
@@ -385,7 +561,7 @@ class MainFrame(wx.Frame):
             except RuntimeError:  # the panel was rebuilt in the meantime
                 pass
 
-        self.preview_worker.submit(wanted, done)
+        self.preview_worker.submit(wanted, done, label="Drawing…")
 
     # ================================================================ step 4: review
     def request_preview(self, group: review.Group, part: review.Part, view) -> None:
@@ -414,7 +590,8 @@ class MainFrame(wx.Frame):
             return
         self.ensure_registered(self.session.active_library())
         self.review_page.say(f"Writing the changes to {name}…")
-        self.worker.submit(self.session.apply_job(), self._applied)
+        self.worker.submit(self.session.apply_job(), self._applied,
+                           label=f"Writing the changes to {name}…")
         self.review_page.update_buttons()
 
     def _applied(self, ok: bool, res) -> None:
@@ -431,16 +608,40 @@ class MainFrame(wx.Frame):
     # ================================================================ closing
     def on_kicad_timer(self, _):
         """KiCad closed: close too, without asking. The current task finishes
-        (``on_close``), the pending ones are dropped."""
-        if self.kicad and not process_alive(self.kicad):
-            self.kicad_timer.Stop()
-            for win in wx.GetTopLevelWindows():  # open modal dialogs included
-                if isinstance(win, wx.Dialog) and win.IsModal():
-                    win.EndModal(wx.ID_CANCEL)
-            self.Close(force=True)
-            # An open native message box would block the exit: force it, as on_close
-            # has already stopped the worker thread.
-            wx.CallLater(3000, os._exit, 0)
+        (``on_close``), the pending ones are dropped.
+
+        KiCad needs seconds to end after its last window has closed: kimport hides at once,
+        and comes back if KiCad does."""
+        if not self.kicad.running():
+            self._close_with_kicad()
+            return
+        shown = self.kicad.shown()
+        if shown:
+            self.kicad_seen = True
+            if self.kicad_gone:
+                self.kicad_gone = 0.0
+                self.Show()
+        elif shown is False and self.kicad_seen:
+            if not self.kicad_gone:
+                self.kicad_gone = time.monotonic()
+                self._end_dialogs()
+                self.Hide()
+            elif time.monotonic() - self.kicad_gone > KICAD_GONE:
+                self._close_with_kicad()
+
+    @staticmethod
+    def _end_dialogs() -> None:
+        for win in wx.GetTopLevelWindows():
+            if isinstance(win, wx.Dialog) and win.IsModal():
+                win.EndModal(wx.ID_CANCEL)
+
+    def _close_with_kicad(self) -> None:
+        self.kicad_timer.Stop()
+        self._end_dialogs()
+        self.Close(force=True)
+        # An open native message box would block the exit: force it, as on_close
+        # has already stopped the worker thread.
+        wx.CallLater(500, os._exit, 0)
 
     def on_close(self, evt):
         pending = self.worker.pending
@@ -461,6 +662,7 @@ class MainFrame(wx.Frame):
         self.kicad_timer.Stop()
         self.Hide()
         with wx.BusyCursor():
+            self.search_worker.shutdown(timeout=1)     # it writes nothing in a library
             self.preview_worker.shutdown(timeout=5)
             self.fix_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
