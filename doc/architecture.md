@@ -118,7 +118,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role |
 | --- | --- |
 | `main_window.py` | `MainFrame`: step band, active library; runs the jobs of the session, asks the questions, tells the pages to redraw |
-| `worker.py` | Background threads. A task may have a label (`submit(..., label="Searching EasyEDA…")`): `activity()` lists those still running, for the animated sign |
+| `worker.py` | Background threads. A task may have a label (`submit(..., label="Searching EasyEDA…")`): `activity()` lists those still running, for the animated sign. `Collector`: garbage collection in the UI thread only |
 
 `window/pages/`:
 
@@ -263,6 +263,10 @@ the same kind of plan from an existing library.
   On closing, the current task is given time to finish and the pending ones are dropped.
   Drawings, searches and the fixes ticked by the user have their own threads, so they never
   wait behind an import.
+- **Objects of the window die in the UI thread.** Python may run its garbage collector in any
+  thread, and wxWidgets crashes if a bitmap or an OpenGL context is destroyed outside the UI
+  thread. So `Collector` turns the automatic collection off and does it from a timer, and
+  the 3D window gives its context back when it closes.
 - **The window stays free.** A result coming from the background redraws the page in front
   only. `engine.compute` works on copies, in the background; `engine.commit` puts
   the result in the plan, in the UI thread. "Apply" waits for the last result.

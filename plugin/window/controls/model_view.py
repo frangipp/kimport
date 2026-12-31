@@ -210,6 +210,18 @@ class ModelView(wx.Panel):
         self.canvas.SwapBuffers()
         return True
 
+    def release(self) -> None:
+        """Give back what the graphics card holds. To be called before the window is destroyed:
+        OpenGL accepts it from the UI thread only, and Python could do it much later, from
+        another one, which crashes on Windows."""
+        if self._context is not None:
+            if self._lists and self.canvas.SetCurrent(self._context):
+                for name in self._lists:
+                    _opengl().glDeleteLists(name, 1)
+            self._context = None
+        self._lists = []
+        self.scene = None
+
     def _draw(self, gl) -> None:
         size = self.canvas.GetClientSize() * self.canvas.GetContentScaleFactor()
         width, height = max(1, int(size[0])), max(1, int(size[1]))
@@ -335,6 +347,10 @@ class ModelDialog(wx.Dialog):
         self._swap(self.message)
         self.SetClientSize(self.FromDIP(wx.Size(900, 680)))
         self.CentreOnParent()
+
+    def Destroy(self) -> bool:  # noqa: N802 - wx API
+        self.model.release()
+        return super().Destroy()
 
     def _button(self, row: wx.Sizer, name: str, action) -> None:
         button = self.buttons[name] = wx.Button(self, label=name)

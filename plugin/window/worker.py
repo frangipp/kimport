@@ -6,10 +6,13 @@ On closing, ``shutdown`` drops the pending tasks and lets the current one finish
 a write is never cut in half.
 
 Each task may have a label ("Searching EasyEDA…"): ``activity`` lists those of the tasks not
-finished yet, for the animated sign of the window."""
+finished yet, for the animated sign of the window.
+
+``Collector`` keeps the garbage collector of Python out of these threads."""
 
 from __future__ import annotations
 
+import gc
 import queue
 import threading
 import time
@@ -19,6 +22,7 @@ from typing import Any, Callable, Dict, List
 import wx
 
 _STOP = object()
+COLLECT_EVERY = 500                      # milliseconds
 
 
 class Worker:
@@ -120,3 +124,28 @@ class Worker:
                 done(ok, result)
             finally:
                 self.on_change()
+
+
+class Collector(wx.Timer):
+    """Runs the garbage collector of Python in the UI thread, at regular times.
+
+    Python starts it by itself in the thread that happens to need memory, often one of ours. It
+    then destroys what is left of closed windows (bitmaps, OpenGL contexts), and wxWidgets
+    crashes when that is done outside the UI thread."""
+
+    def __init__(self):
+        super().__init__()
+        gc.disable()
+        self.Start(COLLECT_EVERY)
+
+    def Notify(self) -> None:  # noqa: N802 - wx API
+        """What Python does by itself: the oldest generation that is due."""
+        due = [i for i, (count, limit) in enumerate(zip(gc.get_count(), gc.get_threshold()))
+               if count > limit > 0]
+        if due:
+            gc.collect(due[-1])
+
+    def stop(self) -> None:
+        """Only once the other threads have ended."""
+        self.Stop()
+        gc.enable()

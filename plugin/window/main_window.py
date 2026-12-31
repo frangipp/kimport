@@ -50,7 +50,7 @@ from window.pages.import_page import ImportPage
 from window.pages.libraries_page import LibrariesPage
 from window.pages.review_page import ReviewPage
 from window.pages.standardize_page import StandardizePage
-from window.worker import Worker
+from window.worker import Collector, Worker
 
 # Longest wait for the current task when closing (seconds).
 SHUTDOWN_TIMEOUT = 60
@@ -73,6 +73,7 @@ class MainFrame(wx.Frame):
         super().__init__(None, title=f"kimport {__version__} - Import components into KiCad")
         self.SetIcons(app_icons())
         self.session = Session(Config.load())
+        self.collector = Collector()               # before the threads
         # Writes and analyses: one at a time, in order.
         self.worker = Worker(on_change=self.update_buttons)
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
@@ -711,6 +712,7 @@ class MainFrame(wx.Frame):
             self.preview_worker.shutdown(timeout=5)
             self.fix_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
+        self.collector.stop()
         self.session.close()
         self.previewer.close()
         evt.Skip()

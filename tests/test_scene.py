@@ -205,3 +205,16 @@ def test_the_scene_is_drawn(dialog, orthographic):
         assert _pixel(gl, 3, 3) == tuple(Dark.INPUT.Get(False))
         red, green, _ = _pixel(gl, int(width * 0.46), int(height * 0.4))
         assert red > 100 > green
+
+
+def test_the_graphics_card_is_freed_when_the_window_closes(dialog):
+    """Not when Python wants to: it could be from another thread, which crashes on Windows."""
+    import weakref
+    dialog.GetParent().Show()
+    dialog.Show()
+    dialog.show_scene(read_glb(glb([{"mesh": 0}])))
+    assert dialog.model.render()
+    context = weakref.ref(dialog.model._context)
+    model = dialog.model                                     # the garbage of a closed window
+    dialog.Destroy()
+    assert context() is None and model.scene is None
