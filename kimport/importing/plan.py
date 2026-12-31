@@ -113,7 +113,7 @@ class ImportPlan:
         for w in self.warnings + pinout.unlinked(self):
             lines.append(f"  ! {w}")
         errors = pinout.errors(self)
-        for e in errors + ([pinout.ADVICE] if errors else []):
+        for e in ([pinout.TITLE] if errors else []) + errors:
             lines.append(f"  ✗ {e}")
         return "\n".join(lines)
 

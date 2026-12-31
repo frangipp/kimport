@@ -257,11 +257,12 @@ class ReviewPage(wx.Panel):
         if conflicts:
             chips.append((f"⚠ {conflicts} conflict{'s' if conflicts > 1 else ''} to resolve",
                           Dark.CHANGES[review.CONFLICT]))
-        for n, sign, text, colour in (
-                (review.pin_errors(self.groups), "✗", "whose pins do not match", Dark.ALERT),
-                (review.unlinked(self.groups), "⚠", "with a footprint to choose", Dark.WARN)):
-            if n:
-                chips.append((f"{sign} {n} component{'s' if n > 1 else ''} {text}", colour))
+        n = review.pin_errors(self.groups)
+        if n:
+            chips.append((f"✗ {n} pin mismatch{'es' if n > 1 else ''}", Dark.ALERT))
+        n = review.unlinked(self.groups)
+        if n:
+            chips.append((f"⚠ {n} footprint{'s' if n > 1 else ''} to choose", Dark.WARN))
         preparing = self.session.preparing()
         if preparing:
             chips.append((f"Preparing {len(preparing)} import(s)…", Dark.MUTED))
@@ -423,7 +424,7 @@ class ReviewPage(wx.Panel):
 
         if g.pin_errors:                       # first: nothing matters more
             self._note(panel, sizer, pinout.TITLE, Dark.ALERT, bold=True)
-            for text in g.pin_errors + [pinout.ADVICE]:
+            for text in g.pin_errors:
                 self._note(panel, sizer, text, Dark.ALERT)
 
         previews = wx.BoxSizer(wx.HORIZONTAL)

@@ -21,9 +21,7 @@ from kimport.kicad.geometry import Pad, pads
 from kimport.kicad.pins import natural, pad_numbers, pin_text, pins_of
 from kimport.kicad.sexpr import Node
 
-TITLE = "The pins and the pads do not match"
-ADVICE = ("This footprint is not reliable as it is: compare it with the datasheet, and correct it "
-          "by hand in KiCad")
+TITLE = "Pins and pads do not match: correct the footprint by hand"
 SHOWN = 8                   # numbers written in a message, the others are counted
 _TAB = re.compile(r"(MP|MH|MNT|MTG|SH|SHIELD)\d*|[BHMPS]\d+", re.I)
 
@@ -47,18 +45,9 @@ class Mismatch:
 
     @property
     def texts(self) -> List[str]:
-        out = []
-        if self.pins:
-            one = len(self.pins) == 1
-            out.append(f"{self.symbol}: pin{'' if one else 's'} {_some(self.pins)} "
-                       f"{'has' if one else 'have'} no pad in the footprint {self.footprint}, so "
-                       f"{'it' if one else 'they'} would not be connected on the board")
-        if self.pads:
-            one = len(self.pads) == 1
-            out.append(f"{self.symbol}: pad{'' if one else 's'} {_some(self.pads)} of the "
-                       f"footprint {self.footprint} {'has' if one else 'have'} no pin. Unused "
-                       f"contact, mounting tab or forgotten pin: check in the datasheet")
-        return out
+        return [f"No {missing} for {kind}{'s' if len(names) > 1 else ''} {_some(names)}"
+                for missing, kind, names in (("pad", "pin", self.pins), ("pin", "pad", self.pads))
+                if names]
 
 
 def _some(names: List[str]) -> str:
@@ -119,8 +108,11 @@ def unlinked(plan) -> List[str]:
 
 
 def errors(plan, library=None) -> List[str]:
-    """What :func:`check` finds, as texts. Shown in red: the footprint cannot be trusted."""
-    return [text for m in check(plan, library) for text in m.texts]
+    """What :func:`check` finds, as short texts, to show in red under ``TITLE``. The symbol is
+    named only when there are several."""
+    several = len(plan.symbols) > 1
+    return [(f"{m.symbol}: " if several else "") + text
+            for m in check(plan, library) for text in m.texts]
 
 
 def check(plan, library=None) -> List[Mismatch]:

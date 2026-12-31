@@ -324,7 +324,7 @@ class StandardizePage(wx.Panel):
         errors = pinout.errors(s.plan)
         if errors:                                 # first: nothing matters more
             self._head(pinout.TITLE, Dark.ALERT)
-            for text in errors + [pinout.ADVICE]:
+            for text in errors:
                 self._text(text, Dark.ALERT, 6)
         if len(s.plan.footprints) > 1:
             self._fill_footprints(s)

@@ -95,7 +95,18 @@ def test_a_derived_symbol_has_the_pins_of_its_parent(tmp_path):
 
 def test_long_lists_are_cut():
     texts = pinout.Mismatch("X", "F", [], [str(n) for n in range(1, 13)]).texts
-    assert len(texts) == 1 and "pads 1, 2, 3, 4, 5, 6, 7, 8 and 4 more" in texts[0]
+    assert texts == ["No pin for pads 1, 2, 3, 4, 5, 6, 7, 8 and 4 more"]
+
+
+def test_the_symbol_is_named_only_when_there_are_several(tmp_path):
+    one = fx.sym("X", "L:F").rstrip()
+    two = one[:-1] + one[one.index('(symbol "X"'):].replace('"X', '"Y')
+    for symbols, texts in ((one, ["No pad for pin 3 (OUT)"]),
+                           (two, ["X: No pad for pin 3 (OUT)", "Y: No pad for pin 3 (OUT)"])):
+        archive = _archive(tmp_path / str(len(texts)), symbols, fx.fp("F").replace(PAD_3, ""))
+        plan = read_archive(archive, KicadCli(None))
+        assert pinout.errors(plan) == texts
+        plan.cleanup()
 
 
 def test_the_standard_does_not_hide_nor_add_a_mismatch(tmp_path):

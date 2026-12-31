@@ -141,7 +141,7 @@ def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
         z.writestr("F.kicad_mod", fx.fp("F").replace('(pad "3"', '(pad "4"'))
     window.add_archives([path])
     _wait(window)
-    assert "pin 3 (OUT) has no pad" in window.session.rows[0].detail
+    assert "No pad for pin 3 (OUT)" in window.session.rows[0].detail
     window.import_page.on_import(None)
     _wait(window)
 
@@ -149,19 +149,19 @@ def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
         return " ".join(" ".join(c.GetLabel().split()) for c in panel.GetChildren())
 
     page = window.standardize_page
-    assert "pin 3 (OUT) has no pad" in labels(page.fixes) and "pad 4 of the" in labels(page.fixes)
+    assert "No pad for pin 3 (OUT)" in labels(page.fixes) and "No pin for pad 4" in labels(page.fixes)
     assert page.list.GetItemText(0, 1).startswith("✗ pins")
     assert page.list.GetItemTextColour(0) == Dark.ALERT
     red = [c.GetLabel() for c in page.fixes.GetChildren() if c.GetForegroundColour() == Dark.ALERT]
-    assert red[0] == pinout.TITLE and len(red) == 4       # title, pin, pad, what to do
+    assert red[0] == pinout.TITLE and len(red) == 3       # title, pin, pad
     window.go(mw.REVIEW)
     page = window.review_page
     page.shown_key = page.groups[0].key
     page.refresh()
-    assert "1 component whose pins do not match" in labels(page)
+    assert "1 pin mismatch" in labels(page)
     assert "✗ pins do not match" in page.rows[0][1] and page.rows[0][3] == Dark.ALERT
     assert "to choose" not in labels(page) + page.rows[0][1]
-    assert "pin 3 (OUT) has no pad" in labels(page.inspector)
+    assert "No pad for pin 3 (OUT)" in labels(page.inspector)
     assert page.apply_btn.IsEnabled()                     # the user decides
 
 
