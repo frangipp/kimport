@@ -31,6 +31,12 @@ class FootprintItem:
     model: Optional[Path] = None          # linked source 3D file
     conflict: Optional[str] = None
     resolution: Optional[str] = None
+    new_model_name: str = ""              # name of the 3D file in the library, if not its own
+
+    @property
+    def model_name(self) -> str:
+        """Name that the 3D file gets in the library."""
+        return self.new_model_name or (self.model.name if self.model else "")
 
 
 @dataclass
@@ -82,7 +88,7 @@ class ImportPlan:
             lines.append(f"  Symbol    {s.name} -> footprint {s.footprint or '(none)'}{c}")
         for f in self.footprints:
             c = f"  [{f.conflict}]" if f.conflict else ""
-            lines.append(f"  Footprint {f.name} -> 3D {f.model.name if f.model else '(none)'}{c}")
+            lines.append(f"  Footprint {f.name} -> 3D {f.model_name or '(none)'}{c}")
         for w in self.warnings:
             lines.append(f"  ! {w}")
         return "\n".join(lines)

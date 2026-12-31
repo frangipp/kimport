@@ -245,6 +245,40 @@ def kicad_libraries(share: Path) -> Path:
     return share.parents[1] / "bin" / "kicad-cli"
 
 
+PERSONAL_SYMBOLS = """(kicad_symbol_lib (version 20211014) (generator kicad_symbol_editor)
+  (symbol "BASE" (in_bom yes) (on_board yes)
+    (property "Reference" "U" (id 0) (at 0 0 0))
+    (property "Footprint" "MyParts:QFN-16" (id 2) (at 0 0 0))
+    (property "Datasheet" "~" (id 3) (at 0 0 0))
+    (property "ki_description" "Regulator" (id 4) (at 0 0 0))
+    (symbol "BASE_1_1" (pin input line (at 0 0 0) (length 2.54)
+      (name "IN" (effects (font (size 1.27 1.27))))
+      (number "1" (effects (font (size 1.27 1.27))))))
+  )
+  (symbol "KX4812-ADJ" (extends "BASE")
+    (property "Reference" "U" (id 0) (at 0 0 0))
+    (property "Footprint" "" (id 2) (at 0 0 0))
+    (property "Datasheet" "https://example.com/kx.pdf" (id 3) (at 0 0 0))
+  )
+  (symbol "KX4812-PKG" (property "Footprint" "Package:SOIC-8" (id 2) (at 0 0 0)))
+  (symbol "KX4812-LOST" (property "Footprint" "Gone:SOT-23" (id 2) (at 0 0 0)))
+)
+"""
+
+
+def personal_libraries(folder: Path) -> Path:
+    """Global libraries of a user, in the format of KiCad 6. The folder of the footprints does
+    not have the name that KiCad gives it."""
+    for name in ("symbols", "footprints/parts.pretty", "3d", ".git"):
+        (folder / name).mkdir(parents=True)
+    (folder / "symbols" / "Power.kicad_sym").write_text(PERSONAL_SYMBOLS, encoding="utf-8")
+    (folder / ".git" / "Old.kicad_sym").write_text(PERSONAL_SYMBOLS, encoding="utf-8")
+    (folder / "footprints" / "parts.pretty" / "QFN-16.kicad_mod").write_text(
+        fp("QFN-16", "${MY_3D}/QFN-16.wrl"), encoding="utf-8")
+    (folder / "3d" / "QFN-16.step").write_text(step("QFN-16"))
+    return folder
+
+
 def easyeda_part(number="C7593", part="NE555P", **fields) -> dict:
     """A part as the search of EasyEDA describes it."""
     return {"title": part, "description": "", "tags": ["Timer"],

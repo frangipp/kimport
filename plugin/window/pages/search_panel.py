@@ -7,7 +7,7 @@ The buttons of the web sites open the page of the component in the browser, for 
 that need an account; the archive is then found in the Downloads folder.
 
 The panel reads the session and calls the window (add_found, import_found, open_site,
-open_page, set_online_search).
+open_page).
 """
 
 from __future__ import annotations
@@ -17,11 +17,11 @@ from typing import TYPE_CHECKING, Callable, List, Optional
 import wx
 
 from kimport.app.session import Session
-from kimport.search.easyeda import TERMS
 from kimport.search.found import LIBRARY, Found
 from kimport.search.sites import SITES, is_web
 from window.controls import drawings
 from window.controls.button_list import ButtonList
+from window.controls.sorting import ColumnSort
 from window.controls.theme import set_enabled
 
 if TYPE_CHECKING:
@@ -43,6 +43,8 @@ class SearchPanel(wx.Panel):
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, lambda e: self.update_buttons())
         self.list.Bind(wx.EVT_LIST_ITEM_DESELECTED, lambda e: self.update_buttons())
         self.list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda e: self.on_import(None))
+        # Best match first, until a title is clicked.
+        self.sorter = ColumnSort(self.list, self.refresh, first=2)
         v.Add(self.list, 1, wx.EXPAND)
 
         row = wx.BoxSizer(wx.HORIZONTAL)
@@ -52,17 +54,10 @@ class SearchPanel(wx.Panel):
         self.sheet_btn.SetToolTip("Open the datasheet in the browser")
         self.sheet_btn.Bind(wx.EVT_BUTTON,
                             lambda e: window.open_page(self.selected().datasheet))
-        self.online = wx.CheckBox(self, label="Search EasyEDA / LCSC too")
-        self.online.SetToolTip("The part number is sent to easyeda.com. When off, only your "
-                               "libraries and those of KiCad are searched.\nThe models keep the terms "
-                               f"of EasyEDA: {TERMS}")
-        self.online.Bind(wx.EVT_CHECKBOX,
-                         lambda e: window.set_online_search(self.online.GetValue()))
         close = wx.Button(self, label="Back to the archives")
         close.Bind(wx.EVT_BUTTON, lambda e: on_close())
         row.Add(self.import_btn, 0, wx.RIGHT, 6)
-        row.Add(self.sheet_btn, 0, wx.RIGHT, 12)
-        row.Add(self.online, 0, wx.ALIGN_CENTER_VERTICAL)
+        row.Add(self.sheet_btn, 0)
         row.AddStretchSpacer()
         row.Add(close, 0)
         v.Add(row, 0, wx.EXPAND | wx.TOP, 8)
@@ -84,19 +79,21 @@ class SearchPanel(wx.Panel):
     def refresh(self) -> None:
         """Redraw the results; keeps the selection."""
         keep = self.selected()
-        self.results = list(self.session.finder.results)
+        self.results = self.sorter.sort(self.session.finder.results, self._texts)
         self.list.Freeze()
         try:
             self.list.DeleteAllItems()
             for i, f in enumerate(self.results):
-                self.list.add_row(self._icons(f), (f.reference, f.origin, f.manufacturer,
-                                                   f.package, f.contents, f.description))
+                self.list.add_row(self._icons(f), self._texts(f))
                 if f == keep:
                     self.list.Select(i)
         finally:
             self.list.Thaw()
-        self.online.SetValue(self.session.cfg.online_search)
         self.update_buttons()
+
+    @staticmethod
+    def _texts(f: Found):
+        return (f.reference, f.origin, f.manufacturer, f.package, f.contents, f.description)
 
     def selected(self) -> Optional[Found]:
         i = self.list.GetFirstSelected()

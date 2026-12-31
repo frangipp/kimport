@@ -3,14 +3,18 @@ time and in order: writes to a library never overlap, and the window stays
 responsive. Tasks that only read may use several threads.
 
 On closing, ``shutdown`` drops the pending tasks and lets the current one finish:
-a write is never cut in half."""
+a write is never cut in half.
+
+Each task may have a label ("Searching EasyEDA…"): ``activity`` lists those of the tasks not
+finished yet, for the animated sign of the window."""
 
 from __future__ import annotations
 
 import queue
 import threading
 import time
-from typing import Any, Callable
+import itertools
+from typing import Any, Callable, Dict, List
 
 import wx
 
@@ -23,6 +27,8 @@ class Worker:
         self.on_change = on_change
         self._jobs: "queue.Queue" = queue.Queue()
         self._pending = 0
+        self._labels: Dict[int, str] = {}      # task -> label, until its result is delivered
+        self._ids = itertools.count()
         self._lock = threading.Lock()
         self.alive = True
         self._threads = [threading.Thread(target=self._run, name="kimport-worker", daemon=True)
@@ -41,14 +47,22 @@ class Worker:
         with self._lock:
             return self._pending
 
-    def submit(self, job: Callable[[], Any], done: Callable[[bool, Any], None]) -> None:
+    def activity(self) -> List[str]:
+        """Labels of the tasks running or queued, oldest first."""
+        with self._lock:
+            return [label for _, label in sorted(self._labels.items()) if label]
+
+    def submit(self, job: Callable[[], Any], done: Callable[[bool, Any], None],
+               label: str = "") -> None:
         """Run ``job()`` in the background, then ``done(ok, result or exception)`` in
-        the UI thread."""
+        the UI thread. ``label``: what the task does, shown while it runs."""
         with self._lock:
             if not self.alive:
                 return
             self._pending += 1
-        self._jobs.put((job, done))
+            task = next(self._ids)
+            self._labels[task] = label
+        self._jobs.put((task, job, done))
         self.on_change()
 
     def cancel_pending(self) -> int:
@@ -61,6 +75,8 @@ class Worker:
                 break
             if item is not _STOP:
                 dropped += 1
+                with self._lock:
+                    self._labels.pop(item[0], None)
         with self._lock:
             self._pending -= dropped
         return dropped
@@ -79,6 +95,7 @@ class Worker:
             t.join(max(0.0, end - time.monotonic()))
         with self._lock:
             self._pending = 0
+            self._labels.clear()
         return not any(t.is_alive() for t in self._threads)
 
     def _run(self) -> None:
@@ -86,17 +103,18 @@ class Worker:
             item = self._jobs.get()
             if item is _STOP:
                 return
-            job, done = item
+            task, job, done = item
             try:
                 ok, result = True, job()
             except Exception as e:  # noqa: BLE001 - passed on to the UI
                 ok, result = False, e
             if self.alive:
-                wx.CallAfter(self._deliver, done, ok, result)
+                wx.CallAfter(self._deliver, task, done, ok, result)
 
-    def _deliver(self, done, ok, result) -> None:
+    def _deliver(self, task, done, ok, result) -> None:
         with self._lock:
             self._pending -= 1
+            self._labels.pop(task, None)
         if self.alive:
             try:
                 done(ok, result)

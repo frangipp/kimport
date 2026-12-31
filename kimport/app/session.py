@@ -10,13 +10,18 @@ receives its result (``ok``, then the result or the exception), in the UI thread
     saved_job    -> job                     what the backups can bring back
     restore_job  -> job  -> restored        a saved component becomes a pending import
     apply_job    -> job  -> applied         the pending changes are written
+
+The archives that are in no library yet are kept for the next start (``archive_list.py``):
+``missing_job`` -> job -> ``checked`` looks at the ones of the last time.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from kimport.app import archive_list
 from kimport.app.config import Config
 from kimport.app.finder import Finder
 from kimport.importing import catalog, restore, review
@@ -31,6 +36,7 @@ from kimport.standard import engine as standardize
 from kimport.standard.rules import BUILT_IN, KIMPORT, Value, Values, clean, free_name
 
 Job = Callable[[], Any]
+MISSING = f"{ERROR_MARK}The archive is no longer there: "
 Updates = List[Tuple[review.StagedImport, Job]]      # jobs that apply the fixes again
 
 
@@ -38,9 +44,11 @@ class Session:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.entries: List[catalog.Entry] = []     # history of every library
-        self.rows: List[ArchiveRow] = []           # one per archive
         self.changes = review.ChangeSet()
         self.finder = Finder(cfg)                  # search by part number
+        # One per archive. ``reload`` adds those of the histories to the ones of the last time.
+        self.rows: List[ArchiveRow] = archive_list.load(self.finder.folder)
+        self._kept = archive_list.dump(self.rows)  # what the file of the archives holds
         self.history_error = ""
         # Called with each plan that leaves the change set (its drawings can be dropped).
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
@@ -119,6 +127,38 @@ class Session:
         self.reload()
 
     # ================================================================ archives
+    def keep_archives(self) -> None:
+        """Write the list of the archives for the next start, if it has changed."""
+        text = archive_list.dump(self.rows)
+        if text == self._kept:
+            return
+        try:
+            archive_list.save(self.finder.folder, text)
+            self._kept = text
+        except OSError:                            # tried again at the next change
+            pass
+
+    def missing_job(self) -> Optional[Job]:
+        """Job that looks for the archives of the last time (None if there are none): they may
+        be on a slow drive. It returns the paths where there is nothing any more."""
+        paths = [r.archive_path for r in archive_list.to_keep(self.rows)]
+        return (lambda: [p for p in paths if not os.path.exists(p)]) if paths else None
+
+    def checked(self, missing: List[str]) -> List[Path]:
+        """Returns the archives still to analyse: kimport was closed before it could."""
+        out = []
+        for r in archive_list.to_keep(self.rows):
+            if r.busy or r.plan is not None or r.staged:    # the user was faster
+                continue
+            if r.archive_path in missing:
+                r.error = f"{MISSING}{r.archive_path}"
+                continue
+            if r.error.startswith(MISSING):        # it is back
+                r.error = ""
+            if not r.analysis and not r.error:
+                out.append(Path(r.archive_path))
+        return out
+
     def add_archives(self, paths: List[Path]) -> List[Tuple[ArchiveRow, Job]]:
         """Rows for these archives or folders, each with the job that analyses it."""
         imp, out = self.importer(), []
@@ -132,6 +172,7 @@ class Session:
                 continue
             row.archive_path, row.task, row.error = str(p), catalog.ANALYZING, ""
             out.append((row, lambda p=p: imp.analyze(p)))
+        self.keep_archives()
         return out
 
     def analyzed(self, row: ArchiveRow, ok: bool, res) -> Optional[ArchiveRow]:
@@ -166,8 +207,14 @@ class Session:
         if found.source == LIBRARY:
             return None
         name = archive_name(found)
-        return next((r for r in self.rows if r.archive == name and not r.error
-                     and (r.busy or r.available)), None)
+        row = next((r for r in self.rows if r.archive == name and not r.error
+                    and (r.busy or r.available)), None)
+        if row is None or row.busy or not found.date:
+            return row
+        try:                                       # the user may have changed the library since
+            return row if Path(row.archive_path).stat().st_mtime >= found.date else None
+        except (OSError, TypeError):
+            return None
 
     def library_row(self, found: Found) -> ArchiveRow:
         """Row for a result that is in another library, to copy it from there."""
@@ -180,8 +227,26 @@ class Session:
             self.rows.append(row)
         return row
 
-    def set_online_search(self, on: bool) -> None:
-        self.cfg.online_search = on
+    # ================================================================ sources of the search
+    def set_source(self, source: str, on: bool) -> None:
+        self.cfg.set_source(source, on)
+        self.cfg.save()
+
+    def add_search_folder(self, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self.cfg.add_search_folder(path) or self._saved()
+
+    def change_search_folder(self, old: str, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self.cfg.change_search_folder(old, path) or self._saved()
+
+    def _saved(self) -> str:
+        self.cfg.save()
+        return ""
+
+    def remove_search_folder(self, folder: str) -> None:
+        """The folder is no longer searched. Its files are not touched."""
+        self.cfg.search_folders.pop(folder, None)
         self.cfg.save()
 
     def _current(self, row: ArchiveRow) -> Optional[ArchiveRow]:
@@ -199,6 +264,7 @@ class Session:
             self.unstage([s for s in self.changes.imports if self._row_of(s) is r])
         self.rows = [r for r in self.rows if all(r is not x for x in rows)]
         self.reload()
+        self.keep_archives()
 
     # ================================================================ pending changes
     def prepare(self, rows: List[ArchiveRow]) -> Tuple[List[Tuple[ArchiveRow, str, Job]], List[str]]:
@@ -331,6 +397,15 @@ class Session:
         staged.plan.standard.choices[fix.key] = on
         return [self._standardize(staged)]
 
+    def rename_item(self, staged: review.StagedImport, kind: str, item, name: str
+                    ) -> Tuple[str, Updates]:
+        """Change the name of a symbol, a footprint or a 3D file of a pending import. Returns
+        why it is refused, if it is, and what is left to do."""
+        if name.strip() == standardize.name_of(kind, item):
+            return "", []
+        error = standardize.rename(staged.plan, kind, item, name)
+        return error, [] if error else [self._standardize(staged)]
+
     def _standardize(self, staged: review.StagedImport) -> Tuple[review.StagedImport, Job]:
         options = self.cfg.standard(self.cfg.profile(staged.library))
         self._updating[staged.id] = self._updating.get(staged.id, 0) + 1
@@ -441,8 +516,10 @@ class Session:
                 row.analysis = ""
         self.unstage(report.applied)
         self.reload()
+        self.keep_archives()
 
     def close(self) -> None:
+        self.keep_archives()
         for r in self.rows:
             r.discard_plan()
         self.changes.discard_all()

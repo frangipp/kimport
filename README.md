@@ -29,9 +29,11 @@ registers the library in KiCad.
 
 - **Archive import**: finds the symbols, footprints and 3D models in the archive
   and detects the provider. Unknown sources are imported too.
-- **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an
-  import in one click. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the
-  right page and picks up the archive you download.
+- **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an import
+  in one click. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the right page
+  and picks up the archive you download.
+- **You choose [where to search](doc/usage.md#sources-of-the-search)**: switch a source off, see
+  where the KiCad libraries are, or add your other libraries by writing their path.
 - **Automatic linking**: symbol → footprint → 3D model, with 3D paths relative to
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project
@@ -49,6 +51,7 @@ registers the library in KiCad.
 - **Conflict handling, item by item**: replace, keep both, or keep the existing one.
   Files are backed up before they are changed, and a component can be restored from there.
 - **Archive history**: one row per archive, with every library that holds it.
+  The archives not imported yet are still there the next time you open kimport.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
@@ -102,8 +105,9 @@ Version 0.10.7, under development. What changed: see the
 | Step | State |
 | --- | --- |
 | Archive import, library management, KiCad integration | Working |
-| Standardize: fields, texts, line widths, courtyard, 3D model position | Working |
-| Standardize: silkscreen, pin 1 mark, pins on the grid, KiCad symbols for simple parts | Planned |
+| Standardize: fields, texts, names, line widths, courtyard, 3D model position | Working |
+| Standardize: silkscreen, pin 1 mark | Experimental, off by default |
+| Standardize: pins on the grid, KiCad symbols for simple parts | Planned |
 | Component search by part number | New, to be tested more |
 | Packaging for the KiCad Plugin and Content Manager | Planned |
 
@@ -146,8 +150,8 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
 - **It asks before it downloads a program.** To convert an EasyEDA part, kimport needs
   `easyeda2kicad`. It is downloaded once, only if you agree, and its checksum is verified.
 - **It says what it sends.** A search sends the part number to easyeda.com, an import from
-  EasyEDA asks it for that part, and nothing else about you or your project is sent. Untick
-  **Search EasyEDA / LCSC too** to search only on your computer.
+  EasyEDA asks it for that part, and nothing else about you or your project is sent. Switch
+  **EasyEDA / LCSC** off with the **Sources…** button to search only on your computer.
 - **Archives are not trusted.** Nothing inside a `.zip` is ever run, and an archive that
   tries to write outside its folder is refused.
 

@@ -9,12 +9,13 @@ The panel reads the session and calls the window (read_backups, restore).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable, List, Optional
+from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
 
 import wx
 
 from kimport.app.session import Session
 from kimport.importing.restore import Saved
+from window.controls.sorting import ColumnSort
 from window.controls.theme import Dark, set_enabled
 
 if TYPE_CHECKING:
@@ -48,6 +49,7 @@ class RestorePanel(wx.Panel):
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, lambda e: self.update_buttons())
         self.list.Bind(wx.EVT_LIST_ITEM_DESELECTED, lambda e: self.update_buttons())
         self.list.Bind(wx.EVT_LIST_ITEM_ACTIVATED, lambda e: self.on_restore())
+        self.sorter = ColumnSort(self.list, self.refresh)
         v.Add(self.list, 1, wx.EXPAND)
         row = wx.BoxSizer(wx.HORIZONTAL)
         self.restore_btn = wx.Button(self, label="Restore selected")
@@ -74,24 +76,34 @@ class RestorePanel(wx.Panel):
 
     def refresh(self) -> None:
         """What waits in the review already is left out."""
-        rows = [s for s in self.saved or [] if not self.session.is_restoring(s)]
+        rows = self.sorter.sort([s for s in self.saved or [] if not self.session.is_restoring(s)],
+                                self._texts)
         hint = (READING if self.saved is None else HINT.format(self.library) if rows else EMPTY)
         if hint != self.hint.GetLabel():
             self.hint.SetLabel(hint)
         if rows != self.rows:                  # filled again for nothing, the list would blink
+            keep = self.selected()
             self.rows = rows
-            self._fill()
+            self._fill(keep)
         self.update_buttons()
 
-    def _fill(self) -> None:
+    @staticmethod
+    def _texts(s: Saved) -> Tuple[str, ...]:
+        return (s.name, s.contents, "another version" if s.replaces else "missing", s.date,
+                s.before)
+
+    def _fill(self, keep: List[Saved]) -> None:
         self.list.Freeze()
         try:
             self.list.DeleteAllItems()
             for i, s in enumerate(self.rows):
-                self.list.InsertItem(i, s.name)
-                for col, text in enumerate((s.contents, "another version" if s.replaces else
-                                            "missing", s.date, s.before), 1):
-                    self.list.SetItem(i, col, text)
+                for col, text in enumerate(self._texts(s)):
+                    if col == 0:
+                        self.list.InsertItem(i, text)
+                    else:
+                        self.list.SetItem(i, col, text)
+                if s in keep:
+                    self.list.Select(i)
         finally:
             self.list.Thaw()
 

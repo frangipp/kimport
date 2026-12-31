@@ -194,7 +194,7 @@ def take() -> None:
         yield
         grab("kimport_review.png")
         frame.go(mw.IMPORT)
-        frame.session.finder.kicad = KicadLibraries(None)
+        kicad, frame.session.finder.kicad = frame.session.finder.kicad, KicadLibraries(None)
         web.fetch = lambda url, form=None: json.dumps(fixtures.easyeda_answer(*(
             {**fixtures.easyeda_part(number, name, Manufacturer="Example Semi", package=package),
              "description": "Step-down regulator"} for number, name, package in PARTS))).encode()
@@ -204,6 +204,11 @@ def take() -> None:
         frame.import_page.results.list.Select(1)
         yield
         grab("kimport_search.png")
+        frame.session.finder.kicad = kicad
+        frame.add_search_folder(str(fixtures.personal_libraries(WORK / "team_libraries")))
+        frame.import_page.open_sources()
+        yield
+        grab("kimport_sources.png")
 
     play(app, frame, scenario())
 

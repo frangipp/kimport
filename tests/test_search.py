@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import time
 
 import pytest
 
@@ -10,16 +12,19 @@ from kimport import cli
 from kimport.app import finder as finder_module
 from kimport.app.config import Config
 from kimport.app.finder import Finder
+from kimport.app.session import Session
 from kimport.importing.importer import import_archive
 from kimport.importing.reader import read_archive
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
+from kimport.kicad.sexpr import dumps
 from kimport.libraries.profile import LibraryProfile
-from kimport.search import converter, sites, web
+from kimport.search import converter, personal as personal_module, sites, web
 from kimport.search.easyeda import EasyEda
 from kimport.search.found import EASYEDA, Found, SearchError, best
 from kimport.search.kicad_libs import KicadLibraries
 from kimport.search.own import OwnLibraries
+from kimport.search.personal import PersonalLibrary
 from kimport.search.sites import SITES
 
 
@@ -75,6 +80,76 @@ def test_kicad_symbol_without_footprint_nor_model(kicad, tmp_path):
     plan = read_archive(kicad.fetch(kicad.search("NE555")[0], tmp_path), KicadCli(None))
     assert plan.footprints and "3D model is not installed" in plan.warnings[0]
     plan.cleanup()
+
+
+@pytest.fixture
+def personal(kicad, tmp_path):
+    folder = fx.personal_libraries(tmp_path / "Team")
+    return PersonalLibrary(str(folder), "Team", frozenset(), kicad.footprints, kicad.models)
+
+
+def test_personal_libraries(personal, tmp_path):
+    found = {f.reference: f for f in personal.search("kx4812")}
+    assert set(found) == {"KX4812-ADJ", "KX4812-PKG", "KX4812-LOST"}      # .git is left out
+    derived = found["KX4812-ADJ"]
+    assert (derived.ident, derived.origin) == ("Team/symbols/Power:KX4812-ADJ", "Team: Power")
+    assert (derived.package, derived.description) == ("QFN-16", "Regulator")  # of its parent
+    assert derived.datasheet == "https://example.com/kx.pdf"
+    assert derived.contents == "symbol, footprint" and derived.date > 0
+    assert derived.page == str(tmp_path / "Team" / "symbols" / "Power.kicad_sym")
+
+    def imported(name):
+        return read_archive(personal.fetch(found[name], tmp_path / "out"), KicadCli(None))
+
+    plan = imported("KX4812-ADJ")
+    assert (plan.reference, plan.source.label) == ("KX4812-ADJ", "Personal libraries")
+    (symbol,), (footprint,) = plan.symbols, plan.footprints
+    assert symbol.name == "KX4812-ADJ" and symbol.footprint == "QFN-16"
+    assert "BASE" not in dumps(symbol.node) and '"IN"' in dumps(symbol.node)
+    assert footprint.model.name == "QFN-16.step" and not plan.warnings
+    plan.cleanup()
+    plan = imported("KX4812-PKG")                      # its footprint is one of KiCad
+    assert [f.name for f in plan.footprints] == ["SOIC-8"]
+    assert plan.footprints[0].model.name == "SOIC-8.step"
+    plan.cleanup()
+    plan = imported("KX4812-LOST")
+    assert not plan.footprints and "Gone:SOT-23 was not found" in plan.warnings[0]
+    plan.cleanup()
+
+
+def test_personal_libraries_that_change_or_cannot_be_read(personal, monkeypatch):
+    path = personal.folder / "symbols" / "Power.kicad_sym"
+    assert len(personal.search("KX4812")) == 3
+    path.write_text(path.read_text().replace("KX4812-PKG", "KX4812-NEW"))
+    assert "KX4812-NEW" in [f.reference for f in personal.search("KX4812")]
+    old = personal.search("KX4812-NEW")[0]
+    (personal.folder / "Bad.kicad_sym").write_text('(kicad_symbol_lib (symbol "KX4812')
+    (personal.folder / "Bad2.kicad_sym").write_text('(kicad_symbol_lib (symbol "KX4812-X"')
+    assert len(personal.search("KX4812")) == 3         # the other files still answer
+    path.write_text('(kicad_symbol_lib (symbol "KX4812-LOOP" (extends "KX4812-LOOP")))')
+    (loop,) = personal.search("KX4812")
+    with pytest.raises(SearchError, match="derives from"):
+        personal.fetch(loop, personal.folder / "out")
+    with pytest.raises(SearchError, match="no longer in"):
+        personal.fetch(old, personal.folder / "out")
+    path.unlink()
+    with pytest.raises(SearchError, match="unreadable: Bad2"):
+        personal.search("KX4812")
+    monkeypatch.setattr(personal_module, "MAX_FILES", 2)
+    with pytest.raises(SearchError, match="more than 2 files"):
+        personal.search("KX4812")
+    personal.folder = personal.folder / "none"
+    with pytest.raises(SearchError, match="was not found"):
+        personal.search("KX4812")
+
+
+def test_two_footprints_of_the_same_name_are_not_guessed(personal):
+    other = personal.folder / "footprints" / "other.pretty"
+    other.mkdir()
+    (other / "QFN-16.kicad_mod").write_text(fx.fp("QFN-16"))
+    files = personal._files()
+    assert personal._footprint(files, "MyParts:QFN-16")[0] is None
+    assert personal._footprint(files, "other:QFN-16")[0].parent == other
 
 
 def test_own_libraries(lib, tmp_path):
@@ -189,6 +264,111 @@ def test_finder(settings, online):
     finder.received(request, source, False, SearchError("broken"))
     assert "Your libraries: ⚠ broken" in finder.summary()
     assert finder.start("  ") == []
+
+
+def test_sources_of_the_search(settings, online, tmp_path):
+    team = str(fx.personal_libraries(tmp_path / "Team"))
+    assert "full path" in settings.add_search_folder("Team")
+    assert settings.add_search_folder(f' "{team}" ') == ""       # as Windows copies a path
+    assert "Already" in settings.add_search_folder(str(tmp_path / "Team" / "symbols"))
+    settings.set_source("easyeda", False)
+    settings.save()
+    cfg = Config.load()
+    assert cfg.search_folders == {team: True} and not cfg.online_search and cfg.kicad_search
+
+    finder = Finder(cfg)
+
+    def search(text):
+        for request, source, job in finder.start(text):
+            finder.received(request, source, True, job())
+        return finder.results
+
+    found = search("KX4812-ADJ")[0]
+    assert "Your libraries: ✓ 0    Team: ✓ 1" in finder.summary()
+    assert finder.fetch_job(found)().name == "Library_Team_symbols_Power_KX4812-ADJ.zip"
+
+    # A library of kimport in this folder is not searched twice.
+    cfg.set_profile(LibraryProfile("Power", str(tmp_path / "Team" / "symbols")))
+    assert [f.source for f in search("KX4812-ADJ")] == ["library"]
+
+    # Two folders of the same name are told apart, and one that is switched off is left out.
+    twin = str(fx.personal_libraries(tmp_path / "2" / "Team"))
+    assert cfg.add_search_folder(twin) == ""
+    finder.start("KX4812")
+    assert finder.waiting == ["Your libraries", team, twin]
+    cfg.set_source(team, False)
+    finder.start("KX4812")
+    assert finder.waiting == ["Your libraries", twin]
+
+    assert cfg.add_search_folder(str(tmp_path)) == ""  # takes the place of both
+    assert cfg.search_folders == {str(tmp_path): True}
+    with pytest.raises(KeyError):
+        cfg.set_source("nowhere", True)
+    assert Config.from_dict({"search_folders": ["x"]}).search_folders == {}
+
+
+def test_change_the_path_of_a_source(settings, tmp_path):
+    one, two, new = (str(tmp_path / n) for n in ("one", "two", "new"))
+    settings.add_search_folder(one)
+    settings.add_search_folder(two)
+    settings.set_source(one, False)
+    assert "Already" in settings.change_search_folder(one, two)
+    assert "full path" in settings.change_search_folder(one, "")
+    assert settings.change_search_folder(one, new) == ""
+    assert list(settings.search_folders.items()) == [(new, False), (two, True)]
+    assert settings.change_search_folder(two, str(tmp_path)) == ""     # holds the other one
+    assert settings.search_folders == {str(tmp_path): True}
+
+
+def test_one_symbol_file_as_a_source(settings, tmp_path):
+    team = fx.personal_libraries(tmp_path / "Team")
+    path = team / "symbols" / "Power.kicad_sym"
+    (team / "symbols" / "Other.kicad_sym").write_text(path.read_text())
+    finder = Finder(settings)
+    assert finder.describe_job(str(path))() == "1 symbol file"
+    assert finder.describe_job(str(team))().startswith("2 symbol files, ")
+    for wrong in (team / "footprints", team / "No.kicad_sym", tmp_path / "nowhere"):
+        with pytest.raises(SearchError):
+            finder.describe_job(str(wrong))()
+    settings.online_search = False
+    settings.add_search_folder(str(path))
+    for request, source, job in finder.start("KX4812-ADJ"):
+        finder.received(request, source, True, job())
+    assert finder.results[0].origin == "Power: Power"
+    assert len({f.ident for f in finder.results}) == len(finder.results)
+
+
+def test_a_result_is_fetched_again_when_its_library_changes(settings, tmp_path):
+    team = fx.personal_libraries(tmp_path / "Team")
+    settings.add_search_folder(str(team))
+    settings.online_search = False
+    session = Session(settings)
+
+    def search():
+        for request, source, job in session.finder.start("KX4812-ADJ"):
+            session.finder.received(request, source, True, job())
+        return session.finder.results[0]
+
+    found = search()
+    ((row, job),) = session.add_archives([session.finder.fetch_job(found)()])
+    session.analyzed(row, True, job())
+    assert session.archive_row(found) is row
+    later = time.time() + 60
+    os.utime(team / "footprints" / "parts.pretty" / "QFN-16.kicad_mod", (later, later))
+    assert session.archive_row(search()) is None
+    row.discard_plan()
+
+
+def test_command_line_sources(settings, online, tmp_path, capsys):
+    team = fx.personal_libraries(tmp_path / "Team")
+    assert cli.main(["sources", "--add", str(team), "--off", "easyeda", "--off", "kicad"]) == 0
+    assert capsys.readouterr().out.split() == ["off", "kicad", "off", "easyeda", "on", str(team)]
+    assert cli.main(["search", "KX4812", "--get", "Team/symbols/Power:KX4812-ADJ"]) == 0
+    assert settings.library("A").symbol_names() == ["KX4812-ADJ"]
+    assert cli.main(["sources", "--remove", str(team), "--on", "kicad"]) == 0
+    assert not Config.load().search_folders and Config.load().kicad_search
+    with pytest.raises(SystemExit, match="unknown source: nowhere"):
+        cli.main(["sources", "--off", "nowhere"])
 
 
 def test_command_line(settings, online, capsys):
