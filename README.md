@@ -29,9 +29,11 @@ registers the library in KiCad.
 
 - **Archive import**: finds the symbols, footprints and 3D models in the archive
   and detects the provider. Unknown sources are imported too.
-- **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an
-  import in one click. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the
-  right page and picks up the archive you download.
+- **Search by part number**: in your libraries, those of KiCad and EasyEDA / LCSC, with an import
+  in one click. For SnapMagic, Ultra Librarian, SamacSys and Mouser, kimport opens the right page
+  and picks up the archive you download.
+- **You choose [where to search](doc/usage.md#sources-of-the-search)**: switch a source off, see
+  where the KiCad libraries are, or add your other libraries by writing their path.
 - **Automatic linking**: symbol → footprint → 3D model, with 3D paths relative to
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project
@@ -145,8 +147,8 @@ trust, whoever typed the code. So kimport is built to be checked, not believed.
 - **It asks before it downloads a program.** To convert an EasyEDA part, kimport needs
   `easyeda2kicad`. It is downloaded once, only if you agree, and its checksum is verified.
 - **It says what it sends.** A search sends the part number to easyeda.com, an import from
-  EasyEDA asks it for that part, and nothing else about you or your project is sent. Untick
-  **Search EasyEDA / LCSC too** to search only on your computer.
+  EasyEDA asks it for that part, and nothing else about you or your project is sent. Switch
+  **EasyEDA / LCSC** off with the **Sources…** button to search only on your computer.
 - **Archives are not trusted.** Nothing inside a `.zip` is ever run, and an archive that
   tries to write outside its folder is refused.
 

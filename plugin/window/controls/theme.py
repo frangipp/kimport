@@ -122,6 +122,10 @@ def dress(panel: wx.Window, background: wx.Colour = Dark.BG) -> None:
         child.SetBackgroundColour(background)
         if isinstance(child, wx.Button):
             set_enabled(child, child.IsEnabled())
+        elif isinstance(child, wx.TextCtrl):
+            child.SetForegroundColour(Dark.FG)
+            if not getattr(child, "LOOKS_LIKE_LABEL", False):
+                child.SetBackgroundColour(Dark.INPUT)
 
 
 def apply_theme(win: wx.Window, native: bool) -> None:

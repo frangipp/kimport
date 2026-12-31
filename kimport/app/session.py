@@ -162,8 +162,14 @@ class Session:
         if found.source == LIBRARY:
             return None
         name = archive_name(found)
-        return next((r for r in self.rows if r.archive == name and not r.error
-                     and (r.busy or r.available)), None)
+        row = next((r for r in self.rows if r.archive == name and not r.error
+                    and (r.busy or r.available)), None)
+        if row is None or row.busy or not found.date:
+            return row
+        try:                                       # the user may have changed the library since
+            return row if Path(row.archive_path).stat().st_mtime >= found.date else None
+        except (OSError, TypeError):
+            return None
 
     def library_row(self, found: Found) -> ArchiveRow:
         """Row for a result that is in another library, to copy it from there."""
@@ -176,8 +182,26 @@ class Session:
             self.rows.append(row)
         return row
 
-    def set_online_search(self, on: bool) -> None:
-        self.cfg.online_search = on
+    # ================================================================ sources of the search
+    def set_source(self, source: str, on: bool) -> None:
+        self.cfg.set_source(source, on)
+        self.cfg.save()
+
+    def add_search_folder(self, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self.cfg.add_search_folder(path) or self._saved()
+
+    def change_search_folder(self, old: str, path: str) -> str:
+        """Returns why it is refused, if it is."""
+        return self.cfg.change_search_folder(old, path) or self._saved()
+
+    def _saved(self) -> str:
+        self.cfg.save()
+        return ""
+
+    def remove_search_folder(self, folder: str) -> None:
+        """The folder is no longer searched. Its files are not touched."""
+        self.cfg.search_folders.pop(folder, None)
         self.cfg.save()
 
     def _current(self, row: ArchiveRow) -> Optional[ArchiveRow]:
