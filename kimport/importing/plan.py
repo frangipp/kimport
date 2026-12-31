@@ -110,8 +110,11 @@ class ImportPlan:
         for f in self.footprints:
             c = "  [left out]" if f.left_out else f"  [{f.conflict}]" if f.conflict else ""
             lines.append(f"  Footprint {f.name} -> 3D {f.model_name or '(none)'}{c}")
-        for w in self.warnings + pinout.alerts(self):
+        for w in self.warnings + pinout.unlinked(self):
             lines.append(f"  ! {w}")
+        errors = pinout.errors(self)
+        for e in errors + ([pinout.ADVICE] if errors else []):
+            lines.append(f"  ✗ {e}")
         return "\n".join(lines)
 
 

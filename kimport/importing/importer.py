@@ -227,7 +227,7 @@ class Importer:
             "items": res.component.to_dict(),
             "written": res.written,
             "skipped": res.skipped,
-            "warnings": plan.warnings + pinout.alerts(plan),
+            "warnings": plan.warnings + pinout.unlinked(plan) + pinout.errors(plan),
             "choices": {x.name: x.resolution for x in plan.items if x.conflict == "different"},
             "backup": str(res.backup_dir) if res.backup_dir else None,
         })

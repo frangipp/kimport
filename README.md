@@ -44,8 +44,8 @@ registers the library in KiCad.
   [KiCad Library Convention](https://klc.kicad.org/) (fields, texts, line widths,
   courtyard), and a misplaced 3D model is laid on its pads. Every fix is shown before
   and after, and can be left out.
-- **Pins checked against pads**: a pin without a pad, or a pad without a pin, is told before
-  the import.
+- **Pins checked against pads**: a pin without a pad, or a pad without a pin, is told in red
+  before the import: the footprint is to correct by hand.
 - **Review before writing**: imports and removals wait in the Review step, where the
   whole library is shown as a tree (symbols, footprints, 3D models) with what will
   change, a small drawing of the selected part, and a filter. Nothing is written

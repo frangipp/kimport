@@ -264,6 +264,8 @@ class CopyableLines(wx.BoxSizer):
 def line_colour(line: str) -> wx.Colour:
     """Colour of a report line, from its shape."""
     s = line.lstrip()
+    if line.startswith("  ✗ "):        # pins and pads that do not match
+        return Dark.ALERT
     if s.startswith(("✗", "Error", "Unreadable")) or " failed" in s or s.startswith("Cannot"):
         return Dark.ERROR
     if s.startswith(("!", "⚠")) or line.startswith("  - "):

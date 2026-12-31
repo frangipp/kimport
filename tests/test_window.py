@@ -15,7 +15,7 @@ wx = pytest.importorskip("wx")
 import fixtures as fx  # noqa: E402
 from kimport.app.config import Config  # noqa: E402
 from kimport.app.session import Session  # noqa: E402
-from kimport.importing import catalog  # noqa: E402
+from kimport.importing import catalog, pinout  # noqa: E402
 from kimport.importing.importer import import_archive  # noqa: E402
 from kimport.kicad.kicadcli import KicadCli  # noqa: E402
 from kimport.search import converter, web  # noqa: E402
@@ -23,6 +23,7 @@ from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
 import window.main_window as mw  # noqa: E402
 from window.controls import drawings  # noqa: E402
+from window.controls.theme import Dark  # noqa: E402
 from window.controls.widgets import DropDown, ScrolledPage  # noqa: E402
 
 
@@ -149,13 +150,17 @@ def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
 
     page = window.standardize_page
     assert "pin 3 (OUT) has no pad" in labels(page.fixes) and "pad 4 of the" in labels(page.fixes)
-    assert "?" in page.list.GetItemText(0, 1)
+    assert page.list.GetItemText(0, 1).startswith("✗ pins")
+    assert page.list.GetItemTextColour(0) == Dark.ALERT
+    red = [c.GetLabel() for c in page.fixes.GetChildren() if c.GetForegroundColour() == Dark.ALERT]
+    assert red[0] == pinout.TITLE and len(red) == 4       # title, pin, pad, what to do
     window.go(mw.REVIEW)
     page = window.review_page
     page.shown_key = page.groups[0].key
     page.refresh()
-    assert "1 component to check" in labels(page)
-    assert "to check" in page.rows[0][1]
+    assert "1 component whose pins do not match" in labels(page)
+    assert "✗ pins do not match" in page.rows[0][1] and page.rows[0][3] == Dark.ALERT
+    assert "to choose" not in labels(page) + page.rows[0][1]
     assert "pin 3 (OUT) has no pad" in labels(page.inspector)
     assert page.apply_btn.IsEnabled()                     # the user decides
 
@@ -433,6 +438,18 @@ def test_names_in_the_standardize_step(window, tmp_path):
     field.SetValue(first.name)                            # taken
     page._rename("footprint")
     assert field.GetValue() == "SMALL" and "already a footprint" in page.log.GetValue()
+
+
+def test_a_footprint_to_choose_is_not_an_error(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.add_archives([fx.two_variants(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    assert not window.standardize_page.list.GetItemText(0, 1).startswith("✗")
+    window.go(mw.REVIEW)
+    page = window.review_page
+    assert "⚠ footprint to choose" in page.rows[0][1] and page.rows[0][3] != Dark.ALERT
 
 
 def test_choice_among_several_footprints(window, tmp_path):

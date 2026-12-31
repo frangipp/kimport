@@ -122,8 +122,8 @@ def test_review_checks_the_items_that_will_be_there(lib, tmp_path):
         changes.stage(staged)
         group = review.build_review(lib, [], changes)[0]
         changes.unstage(staged)
-        assert review.to_check([group]) == bool(group.alerts)
-        return group.alerts
+        assert review.pin_errors([group]) == bool(group.pin_errors) and not group.unlinked
+        return group.pin_errors
 
     first = _archive(tmp_path / "1", fx.sym("X", "L:F"), small)
     assert "pin 3 (OUT)" in alerts(first)[0]

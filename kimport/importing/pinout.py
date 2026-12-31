@@ -21,6 +21,9 @@ from kimport.kicad.geometry import Pad, pads
 from kimport.kicad.pins import natural, pad_numbers, pin_text, pins_of
 from kimport.kicad.sexpr import Node
 
+TITLE = "The pins and the pads do not match"
+ADVICE = ("This footprint is not reliable as it is: compare it with the datasheet, and correct it "
+          "by hand in KiCad")
 SHOWN = 8                   # numbers written in a message, the others are counted
 _TAB = re.compile(r"(MP|MH|MNT|MTG|SH|SHIELD)\d*|[BHMPS]\d+", re.I)
 
@@ -106,14 +109,18 @@ def _is_contact(pad: Pad) -> bool:
         and not any(layer.endswith(".Mask") for layer in pad.layers))
 
 
-def alerts(plan, library=None) -> List[str]:
-    """What the user should know of the links of an :class:`ImportPlan`: symbols without a
-    footprint, though the import has some, then what :func:`check` finds."""
+def unlinked(plan) -> List[str]:
+    """The symbols without a footprint, though the import has some: a choice to make, nothing is
+    wrong in the archive."""
     names = [f.name for f in plan.footprints if not f.left_out]
-    out = [f"{s.name}: footprint to choose, in the Standardize step or in KiCad ({_some(names)})"
-           for s in plan.symbols if names and s.footprint is None
-           and ki.symbol_extends(s.node) is None]       # a derived symbol has the one of its parent
-    return out + [text for m in check(plan, library) for text in m.texts]
+    return [f"{s.name}: footprint to choose, in the Standardize step or in KiCad ({_some(names)})"
+            for s in plan.symbols if names and s.footprint is None
+            and ki.symbol_extends(s.node) is None]      # a derived symbol has the one of its parent
+
+
+def errors(plan, library=None) -> List[str]:
+    """What :func:`check` finds, as texts. Shown in red: the footprint cannot be trusted."""
+    return [text for m in check(plan, library) for text in m.texts]
 
 
 def check(plan, library=None) -> List[Mismatch]:

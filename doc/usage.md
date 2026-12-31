@@ -248,7 +248,7 @@ to solder by hand). The Standardize step then has a **Footprints** part, above t
 
 - **uses**: the footprint that KiCad gives to the symbol. It is always imported. kimport takes the
   one that the symbol names, or else the only one whose name looks like the symbol. If it cannot
-  tell, the component is marked `⚠ to check` until you choose;
+  tell, the component is marked `⚠ footprint to choose` until you choose;
 - **Import too**: the others are imported as well, unless you untick them. Any imported footprint
   can be chosen later in KiCad.
 
@@ -258,15 +258,17 @@ The drawings show the footprint of the symbol first; the list next to its name s
 ## Pins and pads
 
 KiCad links a pin to a pad by its number alone. kimport compares them as soon as an archive is
-added, and tells what does not match in the log of the Import step, under **To check** in the
-Standardize step, and in the Review step, where the component is marked `⚠ to check`:
+added, and tells **in red** what does not match: in the log of the Import step, before the fixes in
+the Standardize step, and in the Review step, where the component is marked `✗ pins do not match`.
+It means that the footprint is not reliable as it is: compare it with the datasheet, and correct it
+by hand in KiCad.
 
 - **a pin without a pad**, or whose pad is a hole without copper: the signal would go nowhere on
   the board. It is almost always an error in the archive, or the wrong footprint;
 - **a pad without a pin**: a contact that the symbol forgot, but also one that is not used (NC),
   or a tab that only holds the part. Check in the datasheet.
 
-It is a warning: the import stays possible. If you keep the existing footprint or symbol in a
+The import stays possible. If you keep the existing footprint or symbol in a
 conflict, that one is compared. Nothing is said about what is normal: several pads with the same
 number, pads without a number, holes without copper, vias under a thermal pad, pins of the type
 "no connect", and mounting tabs with a name such as `MP` or `SH1` when the pins only have

@@ -257,10 +257,10 @@ def test_a_symbol_without_a_footprint_gets_one(session, tmp_path):
     (staged,) = session.staged()
     plan, (symbol,) = staged.plan, staged.plan.symbols
     (group,) = session.review_groups()
-    assert "footprint to choose" in group.alerts[0]
+    assert "footprint to choose" in group.unlinked[0] and not group.pin_errors
     _update(session, session.link_footprint(staged, symbol, plan.footprints[1]))
     (group,) = session.review_groups()
-    assert symbol.footprint == "B" and group.alerts == []
+    assert symbol.footprint == "B" and group.unlinked == []
 
 
 def test_an_import_keeps_at_least_one_item(session, tmp_path):

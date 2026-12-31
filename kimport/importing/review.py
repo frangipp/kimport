@@ -93,7 +93,8 @@ class Group:
     subtitle: str = ""        # archive and source
     entry: Optional[Entry] = None
     staged: Optional[StagedImport] = None
-    alerts: List[str] = field(default_factory=list)   # about the links of a staged import
+    unlinked: List[str] = field(default_factory=list)     # symbols whose footprint is to choose
+    pin_errors: List[str] = field(default_factory=list)   # pins without a pad, pads without a pin
 
     @property
     def conflicts(self) -> List[Part]:
@@ -337,7 +338,7 @@ def _staged_group(lib: Library, staged: StagedImport, content: LibraryContent) -
     origin = f"copied from {plan.from_library}" if plan.from_library else staged.archive
     g = Group(staged.key, plan.reference or staged.archive, STAGED,
               subtitle=" · ".join(x for x in (origin, src) if x), staged=staged)
-    g.alerts = pinout.alerts(plan, content)
+    g.unlinked, g.pin_errors = pinout.unlinked(plan), pinout.errors(plan, content)
     models = {m.lower(): m for m in content.models}
     for s in plan.symbols:
         change, note = _conflict_change(s, set(content.symbols))
@@ -442,9 +443,14 @@ def totals(groups: List[Group]) -> Counter:
     return Counter((p.change, p.kind) for g in groups for p in g.parts)
 
 
-def to_check(groups: List[Group]) -> int:
-    """Imports with an alert on the link between a symbol and its footprint."""
-    return sum(bool(g.alerts) for g in groups)
+def unlinked(groups: List[Group]) -> int:
+    """Imports with a footprint to choose."""
+    return sum(bool(g.unlinked) for g in groups)
+
+
+def pin_errors(groups: List[Group]) -> int:
+    """Imports whose pins and pads do not match."""
+    return sum(bool(g.pin_errors) for g in groups)
 
 
 def unresolved(groups: List[Group]) -> int:

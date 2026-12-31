@@ -1,7 +1,7 @@
 """Third step of the window: make the pending imports follow the standard.
 
 On the left, the pending imports of the active library. On the right, the selected component
-before and after, then what deserves a look: the fixes to check, the warnings and the main
+before and after, then what deserves a look: in red, the pins that do not match the pads, the fixes to check, the warnings and the main
 changes. The other fixes are listed on request. Untick a fix to leave that point as it came.
 The names are typed over the drawings. When the import has several footprints, the one of the
 symbol and the ones to import are chosen above the fixes.
@@ -60,7 +60,7 @@ class StandardizePage(wx.Panel):
         left = wx.BoxSizer(wx.VERTICAL)
         self.list = wx.ListCtrl(main, style=wx.LC_REPORT | wx.LC_SINGLE_SEL)
         self.list.InsertColumn(0, "Component", width=self.FromDIP(160))
-        self.list.InsertColumn(1, "Fixes", width=self.FromDIP(110))
+        self.list.InsertColumn(1, "Fixes", width=self.FromDIP(150))
         self.list.SetMinSize(self.FromDIP(wx.Size(280, 110)))
         self.list.Bind(wx.EVT_LIST_ITEM_SELECTED, self.on_select)
         self.sorter = ColumnSort(self.list, lambda: self.refresh())
@@ -180,9 +180,10 @@ class StandardizePage(wx.Panel):
         """The two columns of a pending import."""
         fixes = s.plan.standard.fixes
         done = sum(f.applied for f in fixes)
-        doubts = sum(not f.applied and not f.sure for f in fixes) + len(pinout.alerts(s.plan))
-        return (s.reference or s.archive, f"{done} applied" + (f", {doubts} ?" if doubts else "")
-                if fixes or doubts else "nothing to fix")
+        doubts = sum(not f.applied and not f.sure for f in fixes) + len(pinout.unlinked(s.plan))
+        text = (f"{done} applied" + (f", {doubts} ?" if doubts else "") if fixes or doubts
+                else "nothing to fix")
+        return s.reference or s.archive, ("✗ pins, " if pinout.check(s.plan) else "") + text
 
     def _fill_list(self) -> None:
         self.list.Freeze()
@@ -192,6 +193,8 @@ class StandardizePage(wx.Panel):
                 name, fixes = self._texts(s)
                 self.list.InsertItem(i, name)
                 self.list.SetItem(i, 1, fixes)
+                if fixes.startswith("✗"):
+                    self.list.SetItemTextColour(i, Dark.ALERT)
                 if s.id == self.shown:
                     self.list.Select(i)
             for row in self.session.preparing():           # shown here as soon as it is ready
@@ -318,6 +321,11 @@ class StandardizePage(wx.Panel):
             panel.Thaw()
 
     def _fill_fixes(self, s: StagedImport) -> None:
+        errors = pinout.errors(s.plan)
+        if errors:                                 # first: nothing matters more
+            self._head(pinout.TITLE, Dark.ALERT)
+            for text in errors + [pinout.ADVICE]:
+                self._text(text, Dark.ALERT, 6)
         if len(s.plan.footprints) > 1:
             self._fill_footprints(s)
         state = s.plan.standard
@@ -325,7 +333,7 @@ class StandardizePage(wx.Panel):
         main = [f for f in state.fixes if f not in check and BY_ID[f.rule].major]
         others = [f for f in state.fixes if f not in check and f not in main]
         good = [n for n in state.notes if "well placed" in n]
-        warnings = pinout.alerts(s.plan) + [n for n in state.notes if n not in good]
+        warnings = pinout.unlinked(s.plan) + [n for n in state.notes if n not in good]
         if check or warnings:
             self._head("To check", Dark.WARN)
             for fix in check:
