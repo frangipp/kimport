@@ -161,7 +161,8 @@ def test_3d_view_of_a_pending_footprint(lib, dl, tmp_path):
         sheets = [m.height * 1000 for m in flat.meshes            # green, not moved like a model
                   if m.colour[1] > 1.1 * m.colour[0] and m.matrix == IDENTITY]
         assert len(sheets) == 2 and all(m.colour[3] == 1 for m in flat.meshes)
-        assert [min(heights), max(heights)] == pytest.approx([min(sheets), max(sheets)], abs=0.001)
+        assert [min(heights), max(heights)] == pytest.approx(     # just past them
+            [min(sheets) - 0.005, max(sheets) + 0.005], abs=0.001)
         ki.place_model(item.node, "F.step", (0, 0, 50), (0, 0, 0))
         previewer.forget(good)
         high = previewer.scene(good, item)
