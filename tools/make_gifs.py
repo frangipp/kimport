@@ -276,7 +276,7 @@ def use() -> None:
         film.click(*middle(page.apply_btn))
         frame.apply_changes()
         yield
-        film.title("3", "Written, after a backup of the files it changes")
+        film.title("3", "Written, and kept as a version you can undo")
         film.take()
         film.hold(2200)
 

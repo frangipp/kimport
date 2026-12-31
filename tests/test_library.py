@@ -7,7 +7,7 @@ import pytest
 import fixtures as fx
 from kimport.importing.importer import import_archive
 from kimport.kicad import items as ki
-from kimport.kicad.sexpr import parse, parse_file
+from kimport.kicad.sexpr import parse_file
 from kimport.libraries.library import Component, Library
 from kimport.libraries.profile import LibraryProfile, display_path, expand_path, layout_tree
 
@@ -66,7 +66,9 @@ def test_remove_component_keeps_shared_model(lib, dl):
     assert lib.symbol_names() == ["MYPART"]
     assert lib.footprint_names() == ["SOT-23-3"]
     assert not (lib.model_dir / "TPS62130RGTR.stp").exists()
-    assert (lib.last_backup_dir / "MyLib.pretty" / "QFN50P300X300X100-17N.kicad_mod").is_file()
+    version = lib.versions.all()[-1]
+    assert version.text == "Removal of TPS62130RGTR"
+    assert ("footprint", "QFN50P300X300X100-17N") in version.before
     # A model still used by another footprint is not deleted.
     lib.remove(Component(models=["SOT-23-3.step"]))
     assert (lib.model_dir / "SOT-23-3.step").exists()
@@ -84,7 +86,7 @@ def test_delete_library_files(tmp_path, dl):
     assert a.model_dir.exists() and (b.model_dir / "SOT-23-3.step").exists()  # shared folder
     assert str(a.model_dir) not in deleted
     assert b.symbol_names() == ["MYPART"]
-    # Only library in the folder: everything goes, empty folders included (except backups).
+    # Only library in the folder: everything goes, empty folders included (except .kimport).
     c = Library(LibraryProfile("C", str(tmp_path / "solo"), symbols="s/{name}.kicad_sym"), proj)
     import_archive(fx.generic(dl), c)
     c.delete_files()
@@ -108,11 +110,10 @@ def test_delete_never_touches_root_project_or_kimport(tmp_path, dl):
     # Invalid profile (models = root) written by hand in the settings.
     lib = Library(LibraryProfile("A", str(proj), models="."), proj)
     import_archive(fx.generic(dl), lib)
-    lib.begin()
-    lib.write_footprint(parse(fx.fp("X")), "X")  # creates a backup
     lib.delete_files()
     assert (proj / "project.kicad_pcb").read_text() == "do not delete"
-    assert (proj / ".kimport" / "backups").is_dir()
+    assert list((proj / ".kimport" / "versions" / "objects").iterdir())
+    assert list((proj / ".kimport" / "trash").rglob("A.jsonl"))
     assert not lib.sym_file.exists() and not lib.fp_dir.exists()
 
 

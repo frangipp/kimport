@@ -7,8 +7,8 @@ receives its result (``ok``, then the result or the exception), in the UI thread
     add_archives -> jobs -> analyzed        an archive becomes a row of the Import step
     prepare      -> jobs -> prepared        a row becomes a pending import, standardized
     set_value, set_fix -> jobs -> standardized    the fixes of a pending import change
-    saved_job    -> job                     what the backups can bring back
-    restore_job  -> job  -> restored        a saved component becomes a pending import
+    history_job  -> job                     the versions of the library
+    undo_job, go_back_job -> job -> restored    what comes back waits for "Apply" too
     apply_job    -> job  -> applied         the pending changes are written
 
 The archives that are in no library yet are kept for the next start (``archive_list.py``):
@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from kimport.app import archive_list
 from kimport.app.config import Config
@@ -30,7 +30,8 @@ from kimport.importing.importer import Importer
 from kimport.importing.plan import ImportPlan
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
-from kimport.libraries.library import Library
+from kimport.libraries.library import Component, Library
+from kimport.libraries.versions import Key, Tree, Version
 from kimport.search.found import LIBRARY, Found, archive_name
 from kimport.standard import engine as standardize
 from kimport.standard.rules import BUILT_IN, KIMPORT, Value, Values, clean, free_name
@@ -38,6 +39,18 @@ from kimport.standard.rules import BUILT_IN, KIMPORT, Value, Values, clean, free
 Job = Callable[[], Any]
 MISSING = f"{ERROR_MARK}The archive is no longer there: "
 Updates = List[Tuple[review.StagedImport, Job]]      # jobs that apply the fixes again
+
+
+class History(NamedTuple):
+    """What the page of the versions shows."""
+    versions: List[Version]                        # oldest first
+    current: Optional[Version]                     # changes not kept in a version yet
+    size: int                                      # bytes on the disk
+
+    @property
+    def now(self) -> Tree:
+        """What the library holds."""
+        return (self.current or self.versions[-1]).tree
 
 
 class Session:
@@ -53,7 +66,6 @@ class Session:
         # Called with each plan that leaves the change set (its drawings can be dropped).
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
         self._content: Dict[str, review.LibraryContent] = {}
-        self._backups: Dict[str, bool] = {}        # libraries that have backups
         self._stale: Set[int] = set()    # pending imports whose conflicts must be checked
         self._updating: Dict[int, int] = {}    # pending import -> updates not received yet
 
@@ -95,7 +107,6 @@ class Session:
         """Read the histories and the libraries again. What is known of the archives of
         this session (analysis, task in progress, pending import) is kept."""
         self._content.clear()
-        self._backups.clear()
         self.history_error = ""
         try:
             self.entries = catalog.history_entries(self.libraries)
@@ -325,8 +336,8 @@ class Session:
         return self.changes.imports_for(self.active_name()) if self.cfg.configured else []
 
     def to_standardize(self) -> List[review.StagedImport]:
-        """The same, without what comes back from a backup: that stays as it was."""
-        return [s for s in self.staged() if not s.plan.from_backup]
+        """The same, without what comes back from a version: that stays as it was."""
+        return [s for s in self.staged() if not s.plan.from_version]
 
     def standard_name(self) -> str:
         """Configuration that the active library follows."""
@@ -389,7 +400,7 @@ class Session:
     def _standard_changed(self, libraries: List[str]) -> Updates:
         self.cfg.save()
         return [self._standardize(s) for s in self.changes.imports
-                if s.library in libraries and not s.plan.from_backup]
+                if s.library in libraries and not s.plan.from_version]
 
     def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool
                 ) -> Updates:
@@ -466,47 +477,74 @@ class Session:
             if library in r.staged:
                 r.staged.remove(library)
 
-    # ================================================================ backups
-    def has_backups(self) -> bool:
-        """The active library has backups (looked at once, until ``reload``)."""
+    # ================================================================ versions
+    def has_history(self) -> bool:
+        """The active library holds something, or has versions: they can be shown."""
         lib = self.active_library()
-        if lib is None:
-            return False
-        if lib.name not in self._backups:
-            self._backups[lib.name] = restore.has_backups(lib)
-        return self._backups[lib.name]
+        return lib is not None and (lib.sym_file.exists() or lib.versions.exist())
 
-    def saved_job(self) -> Job:
-        """Job listing what the backups of the active library can bring back."""
-        lib = self.active_library()
-        return lambda: restore.saved_components(lib)
+    def history_job(self) -> Job:
+        """Job reading the versions of the active library. It begins the history if there is
+        none: this writes in ``.kimport`` only."""
+        versions = self.active_library().versions
 
-    def is_restoring(self, saved: restore.Saved) -> bool:
-        """It waits in the review already."""
-        return any(s.plan.from_backup == saved.key for s in self.staged())
+        def job() -> History:
+            kept = versions.all() or versions.start()
+            return History(kept, versions.current(), versions.size())
 
-    def restore_job(self, saved: List[restore.Saved]) -> Job:
-        """Job preparing the return of these components into the active library."""
+        return job
+
+    def undo_job(self, version: Version, only: Optional[Set[Key]] = None) -> Job:
+        """Job preparing to undo a version, or only what it did to some items."""
         imp = self.importer()
-        return lambda: [restore.plan_for(s, imp) for s in saved]
+        return lambda: restore.undo(imp, version, only)
 
-    def restored(self, library: str, plans: List[ImportPlan]) -> List[review.StagedImport]:
-        """Returns the new pending imports. They skip the Standardize step."""
+    def go_back_job(self, version: Version) -> Job:
+        """Job preparing the return of the active library to a version."""
+        imp = self.importer()
+        return lambda: restore.go_back(imp, version)
+
+    def forget_versions_job(self, version: Version) -> Job:
+        """Job deleting the versions older than this one, for ever."""
+        versions = self.active_library().versions
+        return lambda: versions.forget_before(version.number)
+
+    def restored(self, library: str, res: restore.Restoration) -> List[str]:
+        """What comes back and what goes away become pending changes, without the Standardize
+        step. The last request counts for an item asked several times. Returns the keys of the
+        groups of the review it is in."""
         if library not in self.cfg.names():        # deleted meanwhile
+            for plan in res.plans:
+                plan.cleanup()
             return []
-        out = [review.StagedImport(library, p, p.archive.name) for p in plans]
-        for staged in out:
+        lib = self.cfg.library(library)
+        back = {k: {i.name for p in res.plans for i in getattr(p, k + "s")} for k in review.KINDS}
+        gone = {k: set(getattr(res.removed, k + "s")) for k in review.KINDS}
+        self.unstage([s for s in self.changes.imports_for(library) if s.plan.from_version
+                      and any(i.name in back[k] | gone[k] for k in review.KINDS
+                              for i in getattr(s.plan, k + "s"))])
+        keys = []
+        for plan in res.plans:
+            staged = review.StagedImport(library, plan, plan.archive.name)
             self.changes.stage(staged)
-        return out
+            keys.append(staged.key)
+        for g in review.build_review(lib, self.entries, review.ChangeSet(), self.content(lib)):
+            old = self.changes.marked(library, g.key) or Component()
+            marks = Component(*([n for n in getattr(g.component, k + "s") if n in gone[k] or (
+                n in getattr(old, k + "s") and n not in back[k])] for k in review.KINDS))
+            self.changes.mark(library, g.key, marks)
+            if any(n in gone[k] for k in review.KINDS for n in getattr(g.component, k + "s")):
+                keys.append(g.key)
+        return keys
 
     # ================================================================ applying
     def apply_job(self) -> Job:
         """Job writing the pending changes of the active library."""
         name = self.active_name()
-        lib, imp = self.cfg.library(name), self.importer(name)
+        imp = self.importer(name)
         staged = list(self.changes.imports_for(name))
         removals = dict(self.changes.removals.get(name, {}))
-        return lambda: review.apply_changes(lib, imp, staged, removals)
+        return lambda: review.apply_changes(imp, staged, removals)
 
     def applied(self, report: review.ApplyReport) -> None:
         self.changes.removals.pop(report.library, None)

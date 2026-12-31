@@ -7,7 +7,7 @@ each symbol, footprint and 3D model. The panel on the right shows the selected
 component: a small drawing of it, the choice for each conflict, and the parts
 to remove. Nothing is written before "Apply".
 
-"Restore…" shows what the backups can bring back (``restore_panel``) in place of the tree.
+"History…" shows the versions of the library (``history_panel``) in place of the tree.
 
 The page reads the session, changes the marks and choices of the change set itself, then
 calls ``window.refresh``. It calls the window for the rest (unstage,
@@ -27,7 +27,7 @@ from window.controls.dialogs import ask
 from window.controls.drawings import SvgView, tree_icons
 from window.controls.theme import Dark, dress, set_enabled
 from window.controls.widgets import DropDown, LogView, ScrolledPage
-from window.pages.restore_panel import RestorePanel
+from window.pages.history_panel import HistoryPanel
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -82,10 +82,10 @@ class ReviewPage(wx.Panel):
         self.chips: Optional[list] = None      # what the totals show
         self.filling = False
         outer = wx.BoxSizer(wx.VERTICAL)
-        self.restore_panel = RestorePanel(self, session, window, self.close_backups)
-        self.restore_panel.Hide()
-        outer.Add(self.restore_panel, 4, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
-        self.main = v = wx.BoxSizer(wx.VERTICAL)       # hidden while the backups are shown
+        self.history_panel = HistoryPanel(self, session, window, self.close_history)
+        self.history_panel.Hide()
+        outer.Add(self.history_panel, 4, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.main = v = wx.BoxSizer(wx.VERTICAL)       # hidden while the history is shown
 
         # Totals, as coloured chips.
         self.totals = wx.WrapSizer(wx.HORIZONTAL)
@@ -135,13 +135,13 @@ class ReviewPage(wx.Panel):
         self.resolve_btn.Bind(wx.EVT_BUTTON, self.on_resolve_menu)
         self.discard_btn = wx.Button(self, label="Discard changes")
         self.discard_btn.Bind(wx.EVT_BUTTON, lambda e: self.on_discard())
-        self.restore_btn = wx.Button(self, label="Restore…")
-        self.restore_btn.SetToolTip("Bring back a component that was removed or replaced, from the "
-                                    "backups of the library")
-        self.restore_btn.Bind(wx.EVT_BUTTON, lambda e: self.open_backups())
+        self.history_btn = wx.Button(self, label="History…")
+        self.history_btn.SetToolTip("See every change of the library, undo one, or go back to a "
+                                    "version")
+        self.history_btn.Bind(wx.EVT_BUTTON, lambda e: self.open_history())
         self.apply_btn = wx.Button(self, label="Apply changes")
         self.apply_btn.Bind(wx.EVT_BUTTON, lambda e: self.window.apply_changes())
-        for b in (self.remove_btn, self.resolve_btn, self.discard_btn, self.restore_btn):
+        for b in (self.remove_btn, self.resolve_btn, self.discard_btn, self.history_btn):
             row.Add(b, 0, wx.RIGHT, 6)
         row.AddStretchSpacer()
         row.Add(self.apply_btn, 0)
@@ -164,8 +164,8 @@ class ReviewPage(wx.Panel):
 
     def refresh(self) -> None:
         """Rebuild the tree from the library and the pending changes."""
-        if self.restore_panel.IsShown():
-            self.restore_panel.refresh()
+        if self.history_panel.IsShown():
+            self.history_panel.refresh()
             return                             # the rest is redrawn when the panel closes
         try:
             self.groups = self.session.review_groups()
@@ -178,21 +178,21 @@ class ReviewPage(wx.Panel):
         self.update_buttons()
         self.show_inspector()
 
-    # ================================================================ backups
-    def open_backups(self) -> None:
-        self.restore_panel.open()
-        self._show_backups(True)
+    # ================================================================ history
+    def open_history(self) -> None:
+        self.history_panel.open()
+        self._show_history(True)
 
-    def close_backups(self) -> None:
-        if self.restore_panel.IsShown():
-            self._show_backups(False)
+    def close_history(self) -> None:
+        if self.history_panel.IsShown():
+            self._show_history(False)
             self.refresh()
 
-    def _show_backups(self, on: bool) -> None:
+    def _show_history(self, on: bool) -> None:
         """In one drawing, like the results of a search in the Import step."""
         self.Freeze()
         try:
-            self.restore_panel.Show(on)
+            self.history_panel.Show(on)
             self.GetSizer().Show(self.main, not on, recursive=True)
             self.others.Show(not on and bool(self.others.GetLabel()))
             self.Layout()
@@ -339,7 +339,7 @@ class ReviewPage(wx.Panel):
             "Nothing to apply" if not count else "Write these changes to the library")
         set_enabled(self.resolve_btn, bool(conflicts))
         set_enabled(self.discard_btn, bool(count))
-        set_enabled(self.restore_btn, self.session.has_backups())
+        set_enabled(self.history_btn, self.session.has_history())
         set_enabled(self.remove_btn, any(g.origin != review.STAGED
                                          and not self.changes.marked(name, g.key)
                                          for g in self.selected_groups()))
@@ -456,7 +456,7 @@ class ReviewPage(wx.Panel):
         title.SetFont(title.GetFont().Bold().Larger())
         title.SetForegroundColour(Dark.FG)
         sizer.Add(title, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
-        restored = g.staged is not None and g.staged.plan.from_backup
+        restored = g.staged is not None and g.staged.plan.from_version
         origin = wx.StaticText(panel, label=("Restored, not written yet" if restored
                                              else ORIGIN_LABEL[g.origin])
                                + (f"  ·  {g.subtitle}" if g.subtitle else ""))
@@ -517,7 +517,7 @@ class ReviewPage(wx.Panel):
             t.SetForegroundColour(Dark.WARN)
             t.Wrap(self.FromDIP(330))
             sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
-        cancel = wx.Button(panel, label="Cancel this restoration" if g.staged.plan.from_backup
+        cancel = wx.Button(panel, label="Cancel this restoration" if g.staged.plan.from_version
                            else "Cancel this import")
         cancel.Bind(wx.EVT_BUTTON, lambda e: self.window.unstage([g.staged]))
         sizer.Add(cancel, 0, wx.ALL, 10)

@@ -50,7 +50,9 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role | Must not |
 | --- | --- | --- |
 | `profile.py` | `LibraryProfile`: name, folders, layout of a library; path helpers | Touch files |
-| `library.py` | `Library`: symbols, footprints, 3D models, history, backups, move, delete | Decide what to do with a conflict |
+| `library.py` | `Library`: symbols, footprints, 3D models, history of the imports, move, delete. `change()`: one version | Decide what to do with a conflict |
+| `versions.py` | `Versions`: what the library held after each change, contents kept once, compressed | Write out of `.kimport/versions` |
+| `backups.py` | Turns the backups of the former versions of kimport into the start of the history | Change a backup |
 | `registration.py` | Puts a library in the tables and favourites of KiCad, or takes it out | Remove an entry that kimport did not make |
 
 `importing/`, from an archive to a library:
@@ -65,7 +67,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `importer.py` | `Importer`: compares a plan with the library, then writes it | Write while analysing; apply a plan with an open conflict |
 | `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
-| `restore.py` | What the backups can bring back; its plan | Write to a library, or change a backup |
+| `restore.py` | Undo a change, go back to a version: plans and removals | Write to a library |
 | `watcher.py` | Finds new archives in the Downloads folder | Import by itself |
 
 `search/`, from a part number to an archive:
@@ -126,7 +128,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `search_panel.py` | Results of the search by part number, shown in the Import page |
 | `sources_panel.py` | Where to search, and the paths of the libraries, shown over the Import page |
 | `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
-| `restore_panel.py` | Content of the backups, shown in the Review page |
+| `history_panel.py` | Versions of the library, shown in the Review page |
 
 `window/controls/`:
 
@@ -166,7 +168,7 @@ code and the tests of each task. Shared by all of them:
 | Where | What | Written by |
 | --- | --- | --- |
 | Folders of a library | Symbols, footprints, 3D models | `library.py` |
-| `.kimport/` in the root folder of a library | History, `backups/`, `trash/` | `library.py` |
+| `.kimport/` in the root folder of a library | History of the imports, `versions/`, `backups/`, `trash/` | `library.py`, `versions.py` |
 | Library tables and favourites of KiCad | One entry per library | `tables.py`, for `registration.py` |
 | Settings folder (`%APPDATA%\kimport` on Windows) | `config.json` and its copy | `config.py` |
 | `archives.json` in the settings folder | Paths of the archives that are in no library yet, and what the Import step shows of them | `archive_list.py` |
@@ -221,11 +223,31 @@ each conflict. Step 7 applies everything at once: removals first, then imports, 
 item in conflict following its own choice. Copying a component between libraries builds
 the same kind of plan from an existing library.
 
-Restoring a component (`restore.py`) builds such a plan from the backups. Each backup folder is
-compared with the next one, then with the library: what a change took away or replaced is
-listed under that change. The plan skips step 6, because the component must come back as it was,
-and an item that the library holds in another version is a conflict like any other. So nothing
-newer is lost without a choice of the user, and the restoration has its own backup.
+Undoing a change, or going back to a version (`restore.py`), builds such plans from the history,
+one per component, and marks what must be removed. They skip step 6, because a component must come
+back as it was. When a change is undone, an item that has changed again since is a conflict like
+any other; the rest is replaced without a question, as what is replaced is in the history.
+
+## How the history works
+
+A version (`versions.py`) is the content of each symbol, footprint and 3D model at that moment. The
+contents are compressed files named after their SHA-256 checksum, so the same content is kept once,
+whatever the number of versions and libraries. `<library>.jsonl` has one line per version, with only
+what differs from the one before. `<library>.index` remembers the content of the files that did not
+change, by size and date, so that a large library is not read again.
+
+Everything written inside `with library.change(...)` is one version. Before it, the library is
+compared with its last version: what differs was done outside kimport, and is kept as a version of
+its own. If that fails, nothing is written.
+
+The name of the library (in the link of a symbol to its footprint) and the path of its 3D models
+are replaced by a mark in the contents: a library that is renamed or moved has not changed.
+`relocate` and `relink_models` only write these names and paths, so they make no version, and copy
+the files in `backups/` instead. The backups of the versions of kimport before the history are
+turned into versions once, when the history starts (`backups.py`).
+
+git was not used: it would have to be installed, its merges cut the files of KiCad by lines, and a
+folder of the user may be in a repository already.
 
 ## Design choices
 
@@ -252,7 +274,8 @@ newer is lost without a choice of the user, and the restoration has its own back
   every request of kimport goes through `search/web.py`. The converter makes its own, to
   EasyEDA. The sites that need an account are opened in the browser: kimport never signs in, nor
   reads their pages.
-- **Safe writes.** Files are written to a temporary file, then renamed, after a backup.
+- **Safe writes.** Files are written to a temporary file, then renamed, after
+  the current content was kept in the history.
   Deleting a library never touches its root folder, the project or `.kimport`.
 - **No broken library.** KiCad refuses a whole symbol library if the parent of a derived
   symbol is missing, so a parent still in use is not removed.

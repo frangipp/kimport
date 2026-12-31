@@ -1,266 +1,171 @@
-"""Components to bring back from the backups of a library.
+"""Go back: undo a change, or bring the library back to one of its versions.
 
-Before each change, a library copies the files it is about to change into a folder of
-``.kimport/backups`` (one per operation). :func:`saved_components` reads these folders and
-lists what a change took away or replaced: a :class:`Saved` is a component as it was just
-before that change. What the library still holds as it was is left out.
+:func:`undo` and :func:`go_back` compare the library with what it must hold, and write nothing.
+They return a :class:`Restoration`: plans for what comes back, and what must be removed. Both go
+through the Review step, like any import or removal.
 
-:func:`plan_for` makes an ``ImportPlan`` of it, so it comes back like any import: through the
-Review step, with a choice for each item that the library now holds in another version. Only
-these items are touched: what was added or changed since then stays.
+Undoing a change touches only its own items. If one of them has changed again since, the user
+chooses: it is a conflict.
 """
 
 from __future__ import annotations
 
-import copy
-import filecmp
-import re
+import tempfile
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterator, List, Optional, Tuple
+from typing import Collection, Dict, List, Optional
 
 from kimport.importing.importer import Importer
-from kimport.importing.plan import FootprintItem, ImportPlan, SymbolItem
+from kimport.importing.plan import FootprintItem, ImportPlan, ModelItem, SymbolItem
 from kimport.importing.sources import SourceInfo
 from kimport.kicad import items as ki
-from kimport.kicad.sexpr import Node, QStr, SExprError, parse_file
-from kimport.libraries.library import Library, same_item
-
-STAMP = "%Y%m%d-%H%M%S-%f"       # name of a backup folder, see Library
-UNREADABLE = (OSError, ValueError, SExprError)
-
-Symbols = Dict[str, Node]
+from kimport.kicad.sexpr import Node
+from kimport.libraries.library import Component
+from kimport.libraries.versions import (FOOTPRINT, MODEL, SYMBOL, Difference, Key, Tree,
+                                        Version)
 
 
-@dataclass(eq=False)
-class Saved:
-    """A component as it was before a change."""
-    name: str
-    key: str                                   # stable identifier
-    date: str                                  # of the change
-    before: str                                # the change, for the user
-    contents: str                              # kinds of the items that come back
-    replaces: bool = False                     # the library holds another version of an item
-    sym_file: Optional[Path] = None            # where the symbols are
-    symbols: List[str] = field(default_factory=list)
-    footprints: Dict[str, Path] = field(default_factory=dict)
-    models: Dict[str, Path] = field(default_factory=dict)     # used by the footprints, or alone
+@dataclass
+class Restoration:
+    plans: List[ImportPlan] = field(default_factory=list)      # one per component
+    removed: Component = field(default_factory=Component)
+    kept: List[str] = field(default_factory=list)    # to remove, but changed again since
 
 
-# ===================================================================== backup folders
-def _folders(lib: Library) -> Iterator[Tuple[datetime, Library]]:
-    """Backups that hold files of this library, each one seen as a library. Several libraries
-    may share a root folder, hence its backups."""
-    base = lib.meta_dir / "backups"
-    if not base.is_dir():
-        return
-    for folder in base.iterdir():
-        try:
-            date = datetime.strptime(folder.name, STAMP)
-        except ValueError:                     # not made by kimport
+# What the library holds now of an item that a version changed.
+AFTER, BEFORE, MISSING, CHANGED = "as after", "as before", "missing", "changed since"
+
+
+def state(d: Difference, now: Tree) -> str:
+    content = now.get((d.kind, d.name))
+    if content == d.after:
+        return AFTER
+    if content == d.before:
+        return BEFORE
+    return MISSING if content is None else CHANGED
+
+
+def can_undo(d: Difference, now: Tree) -> bool:
+    """False if it is undone already, or if the item was added then changed: it stays."""
+    s = state(d, now)
+    return s != BEFORE and not (s == CHANGED and d.before is None)
+
+
+def undo(target: Importer, version: Version, only: Optional[Collection[Key]] = None
+         ) -> Restoration:
+    """Put the items that ``version`` changed (or some of them, ``only``) back as they were
+    before it."""
+    now = target.lib.versions.now()
+    wanted: Dict[Key, Optional[str]] = {}
+    changed, kept = set(), []
+    for d in version.changes:
+        key = (d.kind, d.name)
+        if only is not None and key not in only:
             continue
-        saved = Library(lib.profile, lib.project_dir)
-        saved.root = folder
-        if any(p.exists() for p in saved.paths()):
-            yield date, saved
-
-
-def has_backups(lib: Library) -> bool:
-    return any(True for _ in _folders(lib))
-
-
-def _changes(lib: Library) -> Dict[str, str]:
-    """What was done after each backup (name of its folder), from the history."""
-    out = {}
-    for e in lib.history():
-        name = re.split(r"[\\/]", e.get("backup") or "")[-1]
-        action, what = e.get("action", "import"), e.get("reference") or e.get("archive") or ""
-        if action == "remove":
-            text = "Removal"
-        elif action == "restore":
-            text = f"Restoration of {what}"
-        else:
-            text = f"{'Copy' if action == 'copy' else 'Import'} of {what}"
-        out[name] = text
+        if can_undo(d, now):
+            wanted[key] = d.before
+            if state(d, now) == CHANGED:
+                changed.add(key)
+        elif state(d, now) == CHANGED:
+            kept.append(d.name)
+    out = _restoration(target, wanted, version.before or {}, now, changed,
+                       f"version {version.before_number}", version.symbol_format)
+    out.kept = kept
     return out
 
 
-# ===================================================================== comparisons
-def _same_symbol(a: Node, b: Optional[Node]) -> bool:
-    """The same, whatever the name the library had: it is in the link to the footprint."""
-    if b is None or a == b:                    # quick, and true for most of them
-        return b is not None
-
-    def plain(node: Node) -> Node:
-        node = copy.deepcopy(node)
-        link = ki.get_property(node, "Footprint")
-        if link:
-            ki.set_property(node, "Footprint", link.rpartition(":")[2])
-        return node
-
-    return same_item(plain(a), plain(b))
+def go_back(target: Importer, version: Version) -> Restoration:
+    """Make the library what it was in ``version``."""
+    now = target.lib.versions.now()
+    wanted = {k: version.tree.get(k) for k in {**now, **version.tree}
+              if version.tree.get(k) != now.get(k)}
+    return _restoration(target, wanted, version.tree, now, set(), f"version {version.number}",
+                        version.symbol_format)
 
 
-def _same_footprint(a: Path, b: Optional[Path]) -> bool:
-    """The same, wherever the 3D model is."""
-    if b is None or not b.is_file():
-        return False
-    if filecmp.cmp(a, b, shallow=False):
-        return True
+def _restoration(target: Importer, wanted: Dict[Key, Optional[str]], tree: Tree, now: Tree,
+                 changed: set, label: str, symbol_format: str) -> Restoration:
+    """``wanted``: content that each item must have (None: removed). ``tree``: the version they
+    come from. ``changed``: the items that need a choice of the user."""
+    versions, out = target.lib.versions, Restoration()
+    back = {k: x for k, x in wanted.items() if x is not None}
+    for (kind, name), content in wanted.items():
+        if content is None:
+            getattr(out.removed, kind + "s").append(name)
+    nodes: Dict[Key, Node] = {}
+    todo = [k for k in back if k[0] != MODEL]
+    while todo:                                # with what they need and the library has lost
+        key = todo.pop()
+        nodes[key] = versions.node(key[0], back[key])
+        for need in _needs(target, key, nodes[key]):
+            if need not in back and need not in now and need in tree:
+                back[need] = tree[need]
+                if need[0] != MODEL:
+                    todo.append(need)
 
-    def plain(path: Path) -> Node:
-        node = parse_file(path)
-        for m in ki.footprint_models(node):
-            m[1] = QStr(ki.model_basename(m))
-        return node
-
-    try:
-        return same_item(plain(a), plain(b))
-    except UNREADABLE:
-        return False
-
-
-def _same_model(a: Path, b: Optional[Path]) -> bool:
-    return b is not None and b.is_file() and filecmp.cmp(a, b, shallow=False)
-
-
-def _symbols(lib: Library) -> Symbols:
-    return {ki.symbol_name(s): s for s in ki.top_symbols(lib.load_symbols())}
-
-
-def _files(folder: Path, pattern: str) -> Dict[str, Path]:
-    return {p.name: p for p in sorted(folder.glob(pattern)) if p.is_file()} if folder.is_dir() else {}
-
-
-# ===================================================================== the list
-def saved_components(lib: Library) -> List[Saved]:
-    """What can be brought back, latest change first. Each version of an item is listed once:
-    under the change that took it away."""
-    changes = _changes(lib)
-    out: List[Saved] = []
-    now = _symbols(lib)
-    after = now                                # the symbols left by the change
-    footprints: Dict[str, Path] = {}           # name -> as it was when the change was made, if
-    models: Dict[str, Path] = {}               # it has changed since
-    for date, saved in sorted(_folders(lib), key=lambda x: x[0], reverse=True):
-        symbols: Symbols = {}
-        if saved.sym_file.is_file():
-            try:
-                before = _symbols(saved)
-            except UNREADABLE:                 # the others can still be used
-                before = after
-            symbols = {n: s for n, s in before.items()
-                       if not _same_symbol(s, after.get(n)) and not _same_symbol(s, now.get(n))}
-            after = before
-
-        def lost(files: Dict[str, Path], later: Dict[str, Path], folder: Path,
-                 same: Callable[[Path, Optional[Path]], bool]) -> List[str]:
-            names = [n for n, p in files.items() if not same(p, folder / n)
-                     and (n not in later or not same(p, later[n]))]
-            later.update(files)
-            return names
-
-        lost_fps = lost(_files(saved.fp_dir, "*.kicad_mod"), footprints, lib.fp_dir,
-                        _same_footprint)
-        lost_models = lost(_files(saved.model_dir, "*"), models, lib.model_dir, _same_model)
-        out += _components(lib, saved, f"{date:%Y-%m-%d %H:%M}",
-                           changes.get(saved.root.name, "Another change"),
-                           symbols, now, lost_fps, lost_models, footprints, models)
-    return out
-
-
-def _components(lib: Library, saved: Library, date: str, change: str, symbols: Symbols,
-                now: Symbols, lost_fps: List[str], lost_models: List[str],
-                footprints: Dict[str, Path], models: Dict[str, Path]) -> List[Saved]:
-    """The items lost in one change: a symbol goes with its footprint, a footprint with its 3D
-    model. ``footprints`` and ``models``: the files as they were at that time."""
-    out: List[Saved] = []
     placed = set()
+    files: Dict[Key, bytes] = {k: versions.read(x) for k, x in back.items() if k[0] == MODEL}
 
-    def add(kind: str, name: str, symbol: Optional[Node], fps: List[str]) -> None:
-        c = Saved(name, f"{saved.root.name}/{kind}/{name}", date, change, "")
-        kinds = []
-        if symbol is not None:
-            c.sym_file, c.symbols = saved.sym_file, [name]
-            c.replaces = name in now
-            kinds.append("symbol")
-        for fp in fps:
-            path = c.footprints[fp[:-len(".kicad_mod")]] = footprints[fp]
-            c.replaces |= (lib.fp_dir / fp).exists()
-            placed.add(fp)
-            for model in _model_names(path):
-                current = lib.model_dir / model
-                if model in models:
-                    c.models[model] = models[model]
-                elif current.is_file():
-                    c.models[model] = current
-        if kind == "model":
-            c.models[name] = models[name]
-        if fps:
-            kinds.append("footprint")
-        if any(not _same_model(p, lib.model_dir / m) for m, p in c.models.items()):
-            kinds.append("3D model")
-        placed.update(c.models)
-        c.contents = ", ".join(kinds)
-        out.append(c)
+    def take(key: Key, plan: ImportPlan) -> None:
+        """Put an item in a plan, after the ones it needs."""
+        if key in placed or key not in back:
+            return
+        placed.add(key)
+        kind, name = key
+        if kind != MODEL:
+            for need in _needs(target, key, nodes[key]):
+                take(need, plan)
+        if kind == SYMBOL:
+            link = (ki.get_property(nodes[key], "Footprint") or "").rpartition(":")[2]
+            linked = any(f.name == link for f in plan.footprints)
+            item = SymbolItem(name, nodes[key], link if linked else None)
+            plan.symbols.append(item)
+        elif kind == FOOTPRINT:
+            item = FootprintItem(name, nodes[key])
+            plan.footprints.append(item)
+        else:
+            if plan._tmp is None:
+                plan._tmp = tempfile.TemporaryDirectory(prefix="kimport_")
+            path = Path(plan._tmp.name) / name
+            path.write_bytes(files[key])
+            item = ModelItem(name, path)
+            plan.models.append(item)
+        if key not in changed:                 # nothing is lost: it is in the history
+            item.resolution = "replace"
 
-    for name, node in symbols.items():
-        nick, _, fp = (ki.get_property(node, "Footprint") or "").rpartition(":")
-        fp += ".kicad_mod"
-        # A footprint that has gone in a later change comes too: the symbol needs it.
-        with_fp = nick in ("", lib.name) and (fp in lost_fps or (
-            fp in footprints and not (lib.fp_dir / fp).exists()))
-        add("symbol", name, node, [fp] if with_fp else [])
-    for fp in lost_fps:
-        if fp not in placed:
-            add("footprint", fp[:-len(".kicad_mod")], None, [fp])
-    for model in lost_models:                  # used by no footprint
-        if model not in placed and not (lib.model_dir / model).exists():
-            add("model", model, None, [])
+    try:
+        for kind in (SYMBOL, FOOTPRINT, MODEL):
+            # A symbol that others derive from comes with the first of them.
+            for key in sorted((k for k in back if k[0] == kind), key=lambda k: (
+                    kind == SYMBOL and ki.symbol_extends(nodes[k]) is None, k[1].lower())):
+                if key in placed:
+                    continue
+                plan = ImportPlan(archive=Path(label), reference=key[1], source=SourceInfo(),
+                                  from_version=label)
+                plan.symbol_lib_version = symbol_format
+                out.plans.append(plan)
+                take(key, plan)
+                target.check_conflicts(plan)
+    except Exception:
+        for plan in out.plans:
+            plan.cleanup()
+        raise
+    out.plans.sort(key=lambda p: p.reference.lower())
     return out
 
 
-def _model_names(footprint: Path) -> List[str]:
-    """3D models of a footprint, without the ones that belong to KiCad."""
-    try:
-        return [ki.model_basename(m) for m in ki.footprint_models(parse_file(footprint))
-                if not re.match(r"\$\{(?!KIPRJMOD\})", str(m[1]))]
-    except UNREADABLE:
-        return []
-
-
-# ===================================================================== bringing back
-def plan_for(saved: Saved, target: Importer) -> ImportPlan:
-    """Plan bringing ``saved`` back into the library of ``target``."""
+def _needs(target: Importer, key: Key, node: Node) -> List[Key]:
+    """Items of the library that a symbol or a footprint refers to."""
     lib = target.lib
-    plan = ImportPlan(archive=Path(f"backup of {saved.date}"), reference=saved.name,
-                      source=SourceInfo(), from_backup=saved.key)
-    for name, path in saved.footprints.items():
-        node = parse_file(path)
-        names = _model_names(path)
-        single = len(names) == len(ki.footprint_models(node)) == 1
-        plan.footprints.append(FootprintItem(name, node, saved.models.get(names[0])
-                                             if single else None))
-    linked = {f.model for f in plan.footprints}
-    plan.models = [p for m, p in saved.models.items()
-                   if p not in linked and not (lib.model_dir / m).exists()]
-    if saved.symbols:
-        source = parse_file(saved.sym_file)
-        plan.symbol_lib_version = ki.lib_version(source)
-        extends = {ki.symbol_name(n): ki.symbol_extends(n) for n in ki.top_symbols(source)}
-        present, wanted = set(lib.symbol_names()), set()
-        for name in saved.symbols:             # with the parents that have gone
-            while name in extends and name not in wanted:
-                wanted.add(name)
-                parent = extends[name]
-                if parent in present:
-                    break
-                name = parent
-        for node in ki.top_symbols(source):
-            if ki.symbol_name(node) in wanted:
-                link = (ki.get_property(node, "Footprint") or "").rpartition(":")[2]
-                plan.symbols.append(SymbolItem(ki.symbol_name(node), node,
-                                               link if link in saved.footprints else None))
-    target.check_conflicts(plan)
-    return plan
+    if key[0] == FOOTPRINT:
+        names = ((ki.model_basename(m), str(m[1])) for m in ki.footprint_models(node))
+        return [(MODEL, name) for name, path in names
+                if path == lib.model_ref(lib.model_dir / name)]
+    out: List[Key] = []
+    parent = ki.symbol_extends(node)
+    if parent:
+        out.append((SYMBOL, parent))
+    nick, _, footprint = (ki.get_property(node, "Footprint") or "").rpartition(":")
+    if footprint and nick in ("", lib.name):
+        out.append((FOOTPRINT, footprint))
+    return out

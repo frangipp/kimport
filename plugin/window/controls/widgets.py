@@ -271,7 +271,7 @@ def line_colour(line: str) -> wx.Colour:
     if line.startswith("  + ") or s.startswith("Settings saved") or " imported into " in s \
             or " restored into " in s:
         return Dark.OK
-    if line.startswith("  = ") or s.startswith(("Backup:", "In KiCad,")):
+    if line.startswith("  = ") or s.startswith(("Version ", "In KiCad,")):
         return Dark.MUTED
     return Dark.FG
 

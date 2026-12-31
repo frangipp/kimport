@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import Callable, List, Set
+from typing import Callable, List, Optional, Set
 
 import wx
 
@@ -29,12 +29,12 @@ from kimport.app.preview import Previewer
 from kimport.app.session import Session
 from kimport.importing import catalog, review
 from kimport.importing.catalog import ERROR_MARK, ArchiveRow
-from kimport.importing.restore import Saved
 from kimport.importing.watcher import DownloadWatcher
 from kimport.kicad import geometry as geo
 from kimport.kicad.env import KicadProcess, kicad_pid
 from kimport.libraries import registration
 from kimport.libraries.library import Library
+from kimport.libraries.versions import Key, Tree, Version
 from kimport.search.easyeda import TERMS
 from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
 from kimport.search.sites import Site, open_page
@@ -242,7 +242,7 @@ class MainFrame(wx.Frame):
         elif self.page == IMPORT:
             self.import_page.close_sources(leaving=True)
         elif self.page == REVIEW:
-            self.review_page.close_backups()
+            self.review_page.close_history()
         self.page = index
         self.book.ChangeSelection(index)
         self.steps.select(index)
@@ -264,7 +264,7 @@ class MainFrame(wx.Frame):
 
     def on_switch_library(self, _):
         self.session.switch_library(self.lib_choice.GetStringSelection())
-        self.review_page.close_backups()
+        self.review_page.close_history()
         self.review_page.clear_selection()
         self.refresh()
 
@@ -605,40 +605,74 @@ class MainFrame(wx.Frame):
         self.review_page.say(f"Pending changes of {name} discarded.")
         self.refresh()
 
-    def read_backups(self) -> None:
-        """List what the backups can bring back. After the current task: it may write some."""
+    def read_history(self) -> None:
+        """Read the versions of the active library. After the current task: it may add one."""
         name = self.session.active_name()
-        self.worker.submit(self.session.saved_job(),
-                           lambda ok, res: self._backups_read(name, ok, res),
-                           label="Reading the backups…")
+        self.worker.submit(self.session.history_job(),
+                           lambda ok, res: self._history_read(name, ok, res),
+                           label="Reading the history…")
 
-    def _backups_read(self, library: str, ok: bool, res) -> None:
+    def _history_read(self, library: str, ok: bool, res) -> None:
         if not ok:
-            self.review_page.say(f"{ERROR_MARK}Cannot read the backups of {library}: {res}")
-        self.review_page.restore_panel.received(library, res if ok else [])
+            self.review_page.say(f"{ERROR_MARK}Cannot read the history of {library}: {res}")
+        self.review_page.history_panel.received(library, res if ok else None)
 
-    def restore(self, saved: List[Saved]) -> None:
-        """Components of the backups become pending imports. Nothing is written."""
+    def undo(self, version: Version, only: Optional[Set[Key]] = None) -> None:
+        """What a version did, or what it did to some items, will be undone by "Apply"."""
+        self._restore(self.session.undo_job(version, only))
+
+    def go_back(self, version: Version) -> None:
+        """The library will be as it was in this version, after "Apply"."""
+        self._restore(self.session.go_back_job(version))
+
+    def _restore(self, job) -> None:
         name = self.session.active_name()
-        self.review_page.close_backups()
-        self.review_page.say("Reading the backups…")
-        self.worker.submit(self.session.restore_job(saved),
-                           lambda ok, res: self._restored(name, ok, res),
-                           label="Reading the backups…")
+        self.review_page.close_history()
+        self.review_page.say("Reading the history…")
+        self.worker.submit(job, lambda ok, res: self._restored(name, ok, res),
+                           label="Reading the history…")
 
     def _restored(self, library: str, ok: bool, res) -> None:
         if not ok:
             self.review_page.say(f"{ERROR_MARK}Nothing restored: {res}")
             return
-        staged = self.session.restored(library, res)
-        if not staged:
-            return
-        conflicts = sum(len(s.plan.unresolved()) for s in staged)
-        self.review_page.say("\n".join(
-            [f"{s.reference}: {s.archive}, waiting for \"Apply\"" for s in staged]
-            + ([f"⚠ {library} now holds another version of {conflicts} item(s): choose what to do "
-                f"for each one."] if conflicts else [])))
-        self.review_page.show_component(staged[0].key)
+        keys = self.session.restored(library, res)
+        conflicts = sum(len(p.unresolved()) for p in res.plans)
+        lines = ["The changes to make are ready: check them, then click \"Apply\"." if keys
+                 else "Nothing to change."]
+        if conflicts:
+            lines.append(f"⚠ {conflicts} item(s) changed again since: choose what to do for each "
+                         f"one.")
+        if res.kept:
+            lines.append(f"⚠ Not removed, because they changed again since: {', '.join(res.kept)}")
+        self.review_page.say("\n".join(lines))
+        if keys and library == self.session.active_name():
+            self.review_page.show_component(keys[0])
+        else:
+            self.refresh()
+
+    def forget_versions(self, version: Version) -> None:
+        """Delete the versions older than this one, if the user agrees."""
+        library, job = self.session.active_name(), self.session.forget_versions_job(version)
+
+        def forget() -> None:
+            self.worker.submit(job, lambda ok, res: self._versions_forgotten(library, ok, res),
+                               label="Deleting old versions…")
+
+        self.ask(f"Delete the versions of {library} older than version {version.number}? You will "
+                 f"not be able to go back to them. The library itself does not change.",
+                 (("Delete them", forget), ("Keep them", None)))
+
+    def _versions_forgotten(self, library: str, ok: bool, res) -> None:
+        self.review_page.say(f"Old versions of {library} deleted." if ok else
+                             f"{ERROR_MARK}Cannot delete the old versions of {library}: {res}")
+        if self.review_page.history_panel.IsShown():
+            self.review_page.history_panel.open()
+
+    def draw_version(self, tree: Optional[Tree], kind: str, name: str, view) -> None:
+        """Draw a symbol or footprint as it was in a version of the active library."""
+        versions = self.session.active_library().versions
+        self._draw(view, lambda: self.previewer.version_item(versions, tree or {}, kind, name))
 
     def apply_changes(self) -> None:
         name = self.session.active_name()

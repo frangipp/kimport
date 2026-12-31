@@ -16,8 +16,8 @@ the user's libraries. Core in `kimport/`, window in `plugin/`. Overview:
 - Never change the position, width or height of a pad, nor which pad number a pin name goes
   with (stacking pins, `[A2,E3,E6]`, is the only exception). The rest of a component may
   change, in `kimport/standard/` only. Keep unknown elements of KiCad files.
-- Nothing is written to a library before "Apply". Back up before changing a file, write
-  with `files.atomic_write`.
+- Nothing is written to a library before "Apply". Write inside `library.change(...)`, which
+  keeps a version of the library before and after, and with `files.atomic_write`.
 - Nothing slow in the UI thread, not even in the function that receives a result.
 - A button is greyed out exactly when it can do nothing: change it with `theme.set_enabled`,
   in the `update_buttons` of its page.
@@ -56,7 +56,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | What is read from an archive, how it is linked | `kimport/importing/archive.py`, `reader.py`, `plan.py` | `test_import.py`, `test_kicadcli.py` |
 | 3D models: which one goes with a footprint, `.wrl` | `kimport/importing/reader.py`, `vrml.py` | `test_import.py` |
 | Conflicts, removals, Apply | `kimport/importing/review.py`, `importer.py` | `test_review.py`, `test_import.py` |
-| Restore from the backups | `kimport/importing/restore.py`, `kimport/app/session.py`, `plugin/window/pages/restore_panel.py` | `test_restore.py`, `test_window.py` |
+| History: versions, undo, go back | `kimport/libraries/versions.py`, `backups.py`, `library.py`, `kimport/importing/restore.py`, `kimport/app/session.py`, `plugin/window/pages/history_panel.py` | `test_versions.py`, `test_restore.py`, `test_window.py` |
 | Review page | `plugin/window/pages/review_page.py`, `kimport/importing/review.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
 | Import page, history | `plugin/window/pages/import_page.py`, `kimport/importing/catalog.py`, `kimport/app/session.py`, `archive_list.py` | `test_catalog.py`, `test_session.py`, `test_window.py` |
 | Libraries page, moving or deleting a library | `plugin/window/pages/libraries_page.py`, `kimport/app/settings.py`, `kimport/libraries/` | `test_library.py`, `test_settings.py` |

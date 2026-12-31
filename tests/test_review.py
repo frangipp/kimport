@@ -66,7 +66,7 @@ def test_staged_import_writes_nothing_until_applied(cfg, dl):
         ("symbol", review.ADD), ("footprint", review.ADD), ("model", review.ADD)}
     assert review.totals(groups)[(review.ADD, "model")] == 1
 
-    rep = review.apply_changes(lib, Importer(lib), changes.imports_for("A"), {})
+    rep = review.apply_changes(Importer(lib), changes.imports_for("A"), {})
     assert rep.applied == [s] and not rep.errors
     assert lib.symbol_names() == ["TPS62130RGTR"]
 
@@ -84,7 +84,7 @@ def test_conflicts_need_a_choice_per_item(cfg, dl, tmp_path):
     assert review.unresolved(groups) == 2
     assert [g.title for g in review.filter_groups(groups, mode="conflicts")] == ["MYPART"]
     with pytest.raises(ValueError, match="conflicts to resolve"):
-        review.apply_changes(lib, Importer(lib), [s], {})
+        review.apply_changes(Importer(lib), [s], {})
 
     sym = next(p for p in staged.conflicts if p.kind == "symbol")
     fp = next(p for p in staged.conflicts if p.kind == "footprint")
@@ -99,7 +99,7 @@ def test_conflicts_need_a_choice_per_item(cfg, dl, tmp_path):
     # The existing footprint shows that it will be overwritten.
     assert next(p for p in existing.parts if p.kind == "footprint").change == review.REPLACED
 
-    rep = review.apply_changes(lib, Importer(lib), [s], {})
+    rep = review.apply_changes(Importer(lib), [s], {})
     assert not rep.errors
     assert sorted(lib.symbol_names()) == ["MYPART", "MYPART_1"]
     assert lib.footprint_names() == ["SOT-23-3"]
@@ -145,7 +145,7 @@ def test_removal_of_selected_parts_only(cfg, dl):
     assert changes.count("A") == 1
     assert [x.title for x in review.filter_groups([g], mode="changes")] == ["TPS62130RGTR"]
 
-    rep = review.apply_changes(lib, Importer(lib), [], changes.removals["A"])
+    rep = review.apply_changes(Importer(lib), [], changes.removals["A"])
     assert lib.symbol_names() == [] and lib.footprint_names() == ["QFN50P300X300X100-17N"]
     assert (lib.model_dir / "TPS62130RGTR.stp").is_file()
     assert rep.removed == ["symbol A:TPS62130RGTR"]
@@ -162,7 +162,7 @@ def test_removal_and_import_in_one_apply(cfg, dl, tmp_path):
     for item in s.plan.items:
         item.resolution = "rename"
     # Removed first: the conflicts disappear and the new version keeps its name.
-    rep = review.apply_changes(lib, Importer(lib), [s], changes.removals["A"])
+    rep = review.apply_changes(Importer(lib), [s], changes.removals["A"])
     assert not rep.errors
     assert lib.symbol_names() == ["MYPART"]
     assert "VIN" in lib.sym_file.read_text()
@@ -221,7 +221,7 @@ def test_parent_of_a_remaining_symbol_is_not_removed(cfg):
     assert {n: groups[n].parts[0].change for n in groups} == {
         "BASE": review.IN_USE, "MID": review.IN_USE, "LEAF": review.UNCHANGED}
     assert groups["BASE"].parts[0].note == "kept: parent of MID"
-    review.apply_changes(lib, Importer(lib), [], changes.removals["A"])
+    review.apply_changes(Importer(lib), [], changes.removals["A"])
     assert lib.symbol_names() == ["BASE", "MID", "LEAF"]
 
     # With all its derived symbols, the parent goes too.

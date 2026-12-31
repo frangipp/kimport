@@ -77,8 +77,8 @@ has nothing to do for now.
      It is greyed out while a conflict has no choice. **Discard changes** drops them
      without writing anything. Changes waiting for another library are named at the
      top: choose that library in the band to review them.
-   - **Restore…** brings back a component that was removed or replaced, see
-     [Restore a component](#restore-a-component).
+   - **History…** shows every change of the library, undoes one or goes back to a version, see
+     [History of a library](#history-of-a-library).
 
 Closing the window while a task is running, or with changes not applied, asks first. The archives
 of these changes are still in the Import step the next time, ready to be imported again. When
@@ -86,25 +86,36 @@ KiCad closes, kimport closes too, without asking: on Windows its window goes awa
 one of KiCad. The task in progress always finishes before the program ends, even with the window
 gone, so no library is left half-written; the tasks still waiting are cancelled.
 
-## Restore a component
+## History of a library
 
-Before each change, kimport copies the files it is about to change into the `backups/` folder of
-the library. **Restore…**, in the Review step, lists the components that a change of the active
-library took away or replaced, latest first, with the date and the change.
+Each **Apply** makes one version of the library, a little like a commit in git, with nothing to
+install. **History…**, in the Review step, lists the versions of the active library, the last one
+first. Select one to see what it added, changed or removed, with a drawing before and after.
 
-Select one or more rows and click **Restore selected** (or double-click a row). They become
-pending changes, and nothing is written before **Apply**:
+- **Undo this change** puts back what this version changed: a removed component comes back, a
+  replaced one takes its former content, an added one is removed. The changes made later on other
+  items stay. Select some items in the list under the versions to undo only these.
+- **Go back to this version** makes the whole library as it was then.
 
-- Only the selected components change. What was added to the library since then stays.
-- If the library now holds another version of an item, it is a conflict: replace it, keep both,
-  or keep the existing one. A change made after the backup, in KiCad for example, is never lost
-  without your choice.
-- The component comes back as it was: it does not go through the Standardize step.
-- A restoration makes a backup too, so it can be undone the same way.
+Both only prepare pending changes: check them, then click **Apply**. This makes a new version, so
+it can be undone too, and no later version is lost. What comes back does not go through the
+Standardize step.
 
-A component that an import only added is not in this list: use **Remove selected**. The
-backups made before the library was renamed or its layout changed are not listed either: their
-files are still in `.kimport/backups/`, to be copied by hand.
+If an item changed again after the change that you undo, it is a conflict: replace it, keep both,
+or keep the existing one. An item that was added, then changed, is not removed: kimport tells you.
+
+**Changes made outside kimport**, a symbol edited or drawn in KiCad for example, are found by
+comparing the library with its last version. They are shown at the top of the list, and become a
+version of their own at the next **Apply**, before anything is written. A change of KiCad undone
+in KiCad before that is not seen.
+
+The history starts at the first **Apply**, or the first time you open it. The backups made by the
+former versions of kimport are read then, and become its first versions. It follows a library that
+is renamed or moved.
+
+Each content is kept once, compressed, and a symbol is kept without the rest of its file: the
+history usually takes less room than the library itself. Its size is written above the list.
+**Delete older versions…** forgets what comes before the selected version, for ever.
 
 ## Search by part number
 
@@ -322,13 +333,13 @@ name:
   MyLib.kicad_sym     all the symbols
   MyLib.pretty/       one .kicad_mod file per footprint
   MyLib3D/            3D models (STEP, or VRML if there is no STEP)
-  .kimport/           history, backups/ and trash/
+  .kimport/           history, versions/ and trash/
 ```
 
-Deleting a library together with its files moves them to `.kimport/trash/`. kimport never
-empties `trash/` nor `backups/`, which gets a copy of the changed files at every "Apply": do
-it by hand when you no longer need them. A component whose backup was deleted cannot be
-[restored](#restore-a-component).
+Deleting a library together with its files moves them to `.kimport/trash/`. `versions/` holds the
+[history of the library](#history-of-a-library). `backups/` holds the copies made by the former
+versions of kimport, and those made when a library is moved or its project changes. kimport never
+empties `trash/` nor `backups/`: do it by hand when you no longer need them.
 
 The settings are stored in `%APPDATA%\kimport\config.json`, with a copy of the previous
 version in `config.json.bak`. If the file is damaged, it is set aside as

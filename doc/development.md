@@ -23,7 +23,7 @@ models usually cannot be redistributed. An archive only in the old KiCad format,
 at all, fails there: these tests do not use `kicad-cli`.
 
 `tests/test_safety.py` checks what the README promises about the files of the user ("Why an
-LLM?"): nothing written before "Apply", backups identical to the originals, a failed write that
+LLM?"): nothing written before "Apply", the history holds what was there before, a failed write that
 breaks no file, no file written elsewhere. It works on a library already in use, and records
 every file that Python opens for writing. Change a promise and its test together. Two promises
 are checked elsewhere: the pads and the pins in `test_standardize.py`, the copy of the library

@@ -149,7 +149,7 @@ def _apply(imp: Importer, plan: ImportPlan, policy: str) -> bool:
     """Write one plan, through the same code as the window's Review step."""
     plan.resolve(policy)
     staged = review.StagedImport(imp.lib.name, plan, plan.archive.name)
-    report = review.apply_changes(imp.lib, imp, [staged], {})
+    report = review.apply_changes(imp, [staged], {})
     print(report.text(), file=sys.stderr if report.errors else sys.stdout)
     return not report.errors
 
@@ -293,7 +293,7 @@ def cmd_remove(args, cfg: Config) -> int:
     _need(cfg)
     e = _entry(cfg, args.component, args.lib or cfg.active)
     lib = cfg.library(e.library)
-    report = review.apply_changes(lib, Importer(lib), [], {"": e.component})
+    report = review.apply_changes(Importer(lib), [], {"": e.component})
     print(report.text() if report.removed else "Nothing to remove.")
     return 0
 

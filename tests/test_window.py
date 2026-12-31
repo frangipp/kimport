@@ -16,7 +16,9 @@ from kimport.app.config import Config  # noqa: E402
 from kimport.app.session import Session  # noqa: E402
 from kimport.importing import catalog  # noqa: E402
 from kimport.importing.importer import import_archive  # noqa: E402
+from kimport.kicad import items as ki  # noqa: E402
 from kimport.kicad.kicadcli import KicadCli  # noqa: E402
+from kimport.kicad.sexpr import parse  # noqa: E402
 from kimport.search import converter, web  # noqa: E402
 from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
@@ -131,46 +133,68 @@ def test_first_start_to_applied_import(window, tmp_path):
     assert window.session.active_library().symbol_names() == []
 
 
-def test_restore_a_component_from_the_backups(window, tmp_path):
+def _history(frame):
+    """Open the history of the active library."""
+    _click(frame.review_page.history_btn)
+    _wait(frame)
+    return frame.review_page.history_panel
+
+
+def _select(wxlist, *rows):
+    for i in range(wxlist.GetItemCount()):
+        wxlist.Select(i, i in rows)
+    wx.GetApp().ProcessPendingEvents()
+
+
+def _texts(wxlist):
+    return [tuple(wxlist.GetItemText(i, c) for c in range(wxlist.GetColumnCount()))
+            for i in range(wxlist.GetItemCount())]
+
+
+def test_undo_from_the_history(window, tmp_path):
     _configure(window, tmp_path, "One", "Two")
     window.lib_choice.SetStringSelection("One")
     window.on_switch_library(None)
     lib = window.session.active_library()
-    component = import_archive(fx.generic(tmp_path), lib).component
-    page, panel = window.review_page, window.review_page.restore_panel
+    page = window.review_page
     window.go(mw.REVIEW)
-    assert page.restore_btn.IsEnabled()                   # the first import made a backup
-    _click(page.restore_btn)
-    _wait(window)
-    assert panel.IsShown() and panel.rows == [] and "Nothing to restore" in panel.hint.GetLabel()
-    _click(panel.close_btn)
-    assert page.split.IsShown() and not panel.IsShown()
-
+    component = import_archive(fx.generic(tmp_path), lib).component
     lib.remove(component)
     window.reload()
     page.search.SetValue("something else")
-    _click(page.restore_btn)
-    _wait(window)
-    assert [panel.list.GetItemText(0, i) for i in range(3)] == [
-        "MYPART", "symbol, footprint, 3D model", "missing"]
-    assert not panel.restore_btn.IsEnabled() and not page.split.IsShown()
+    panel = _history(window)
+    assert panel.IsShown() and not page.split.IsShown() and "3 versions of One" in \
+        panel.hint.GetLabel()
+    assert [r[0::2] for r in _texts(panel.version_list)] == [
+        ("3", "Removal of MYPART"), ("2", "Import of MYPART"), ("1", "Start of the history")]
+    assert _texts(panel.version_list)[0][3] == "3 removed"
+    assert _texts(panel.change_list)[0] == ("MYPART", "Symbol", "removed", "as after this change")
+    assert panel.undo_btn.IsEnabled() and not panel.back_btn.IsEnabled()
     window.refresh()                                      # a result of another task
     assert not page.split.IsShown()
-    panel.list.Select(0)
-    _click(panel.restore_btn)
+
+    _select(panel.version_list, 1)                        # undone already by the removal
+    assert not panel.undo_btn.IsEnabled() and panel.back_btn.IsEnabled()
+    _select(panel.version_list, 2)
+    assert not panel.undo_btn.IsEnabled() and not panel.forget_btn.IsEnabled()
+    _select(panel.version_list, 0)
+    assert panel.undo_btn.GetLabel() == "Undo this change"
+    _select(panel.change_list, 2)
+    assert panel.undo_btn.GetLabel() == "Undo selected items"
+    _select(panel.change_list)
+
+    _click(panel.undo_btn)
     _wait(window)
     assert lib.symbol_names() == [] and not panel.IsShown()
     assert [g.key for g in page.selected_groups()] == [page.shown_key]
-    assert "waiting for" in page.log.GetValue()
+    assert "are ready" in page.log.GetValue()
     window.go(mw.STANDARDIZE)                             # it comes back as it was
     assert window.standardize_page.staged == []
     window.go(mw.REVIEW)
-    _click(page.restore_btn)
-    _wait(window)
-    assert panel.rows == []                               # it waits already
+    _history(window)
     window.lib_choice.SetStringSelection("Two")           # the panel is about "One"
     window.on_switch_library(None)
-    assert not panel.IsShown() and not page.restore_btn.IsEnabled()
+    assert not panel.IsShown()
     window.lib_choice.SetStringSelection("One")
     window.on_switch_library(None)
     _click(page.apply_btn)
@@ -179,20 +203,73 @@ def test_restore_a_component_from_the_backups(window, tmp_path):
     assert "MYPART restored into One" in page.log.GetValue()
 
 
+def test_changes_outside_kimport_and_old_versions(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    import_archive(fx.generic(tmp_path), lib)
+    lib.write_footprint(parse(fx.fp("HAND")), "HAND")     # drawn in KiCad
+    window.reload()
+    window.go(mw.REVIEW)
+    panel, page = _history(window), window.review_page
+    assert _texts(panel.version_list)[0] == ("not kept yet", "", "Changes made outside kimport",
+                                             "1 added")
+    assert _texts(panel.change_list) == [("HAND", "Footprint", "added", "as after this change")]
+    assert not panel.forget_btn.IsEnabled()
+    _select(panel.version_list, 2)                        # before everything
+    _click(panel.back_btn)
+    _wait(window)
+    _click(page.apply_btn)
+    _wait(window)
+    assert lib.symbol_names() == lib.footprint_names() == []
+
+    _history(window)
+    assert [r[0] for r in _texts(panel.version_list)] == ["4", "3", "2", "1"]
+    _select(panel.version_list, 1)
+    _click(panel.forget_btn)
+    assert len(lib.versions.all()) == 4                   # it asks first
+    _answer(window, "Delete them")
+    _wait(window)
+    assert [r[0] for r in _texts(panel.version_list)] == ["4", "3"]
+    assert "deleted" in page.log.GetValue()
+    _click(panel.undo_btn)
+    _wait(window)
+    _click(page.apply_btn)
+    _wait(window)
+    assert lib.symbol_names() == ["MYPART"] and lib.footprint_names() == ["HAND", "SOT-23-3"]
+
+
+def test_unreadable_history(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    import_archive(fx.generic(tmp_path), lib)
+    lib.sym_file.write_text("(kicad_symbol_lib")
+    window.reload()
+    window.go(mw.REVIEW)
+    panel = _history(window)
+    assert panel.hint.GetLabel() == "The history cannot be read."
+    assert "Cannot read the history of One" in window.review_page.log.GetValue()
+    assert not any(b.IsEnabled() for b in (panel.undo_btn, panel.back_btn, panel.forget_btn))
+    _click(panel.close_btn)
+    assert window.review_page.split.IsShown()
+
+
 def test_resolve_every_conflict_at_once(window, tmp_path):
     """The 3D model of a footprint in conflict has no choice of its own: it stopped the others."""
     _configure(window, tmp_path, "One")
     lib = window.session.active_library()
-    for ref in ("AAA", "BBB"):
-        component = import_archive(fx.generic(tmp_path, ref), lib).component
-    lib.remove(component)
-    (lib.fp_dir / "SOT-23-3.kicad_mod").write_text(fx.fp("SOT-23-3", descr="other"))
+    import_archive(fx.generic(tmp_path), lib)
+    lib.write_symbols(ki.top_symbols(parse(fx.sym("MYPART", extra_props='(property "A" "b")'))),
+                      "20241209", replace=["MYPART"])
+    (lib.model_dir / "SOT-23-3.step").write_text("other")
     window.reload()
+    window.add_archives([fx.generic(tmp_path)])
+    _wait(window)
+    window.stage(window.session.rows[-1:])
+    _wait(window)
     window.go(mw.REVIEW)
     page = window.review_page
-    window.restore(window.session.saved_job()())
-    _wait(window)
-    assert "another version of 1 item(s)" in page.log.GetValue()
+    (group,) = [g for g in page.groups if g.conflicts]
+    assert any(p.kind == "model" and p.item is None for p in group.conflicts)
     assert page.resolve_btn.IsEnabled() and not page.apply_btn.IsEnabled()
     page.resolve_all("replace")
     assert page.apply_btn.IsEnabled() and not page.resolve_btn.IsEnabled()

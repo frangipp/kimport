@@ -14,7 +14,7 @@ from kimport.importing.archive import ArchiveError
 from kimport.importing.importer import Importer, import_archive
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import dumps, parse, parse_file
-from kimport.libraries import registration
+from kimport.libraries import registration, versions
 from test_session import _add, _stage, _update
 
 HANDMADE = fx.sym("HANDMADE", extra_props='(unknown_to_kimport "1.50" (keep yes))')
@@ -55,16 +55,27 @@ def busy(session, tmp_path):
 
 
 def _assert_recoverable(lib, before):
-    """Every file that changed or went away is in the backups, as it was."""
-    saved = [p.read_bytes() for p in (lib.meta_dir / "backups").rglob("*") if p.is_file()]
-    now = _content(lib.root)
+    """Every item that changed or went away is in a version of the history, as it was."""
+    history, now = lib.versions, _content(lib.root)
+    kept = {}
+    for v in history.all():
+        for (kind, name), content in v.tree.items():
+            kept.setdefault((kind, name), []).append(
+                history.read(content) if kind == "model" else dumps(history.node(kind, content)))
     changed = [p for p, data in before.items() if lib.root in p.parents and now.get(p) != data
-               and p != lib.history_file]
-    assert all(before[p] in saved for p in changed)
+               and lib.meta_dir not in p.parents]
+    for p in changed:
+        if p == lib.sym_file:
+            for s in ki.top_symbols(parse(before[p].decode())):
+                assert dumps(s) in kept["symbol", ki.symbol_name(s)]
+        elif p.suffix == ".kicad_mod":
+            assert dumps(parse(before[p].decode())) in kept["footprint", p.stem]
+        else:
+            assert before[p] in kept["model", p.name]
     return {p.name for p in changed}
 
 
-def test_nothing_is_written_before_apply_then_everything_is_backed_up(busy, tmp_path):
+def test_nothing_is_written_before_apply_then_everything_can_come_back(busy, tmp_path):
     session, lib, before = busy
     assert _content(lib.root, tmp_path / "project") == before
 
@@ -99,6 +110,21 @@ def test_a_write_that_fails_breaks_no_file(busy, monkeypatch, name):
     _assert_recoverable(lib, before)
     for p in (lib.sym_file, *lib.fp_dir.glob("*.kicad_mod")):
         parse_file(p)
+
+
+def test_nothing_is_written_if_the_library_cannot_be_kept_first(busy, monkeypatch):
+    session, lib, before = busy
+    (lib.sym_file).write_text(lib.sym_file.read_text() + "\n")    # changed since the last version
+    lib.write_symbols(ki.top_symbols(parse(fx.sym("DRAWN"))), "20241209")
+    before = {p: d for p, d in _content(lib.root).items() if lib.meta_dir not in p.parents}
+
+    def disk_full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(versions.os, "replace", disk_full)
+    with pytest.raises(OSError):
+        session.apply_job()()
+    assert {p: d for p, d in _content(lib.root).items() if lib.meta_dir not in p.parents} == before
 
 
 # --------------------------------------------------------------- where kimport writes
