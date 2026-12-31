@@ -205,6 +205,7 @@ def test_undo_from_the_history(window, tmp_path):
 
 def test_changes_outside_kimport_and_old_versions(window, tmp_path):
     _configure(window, tmp_path, "One")
+    window.look = lambda: None                            # the history is opened before it looks
     lib = window.session.active_library()
     import_archive(fx.generic(tmp_path), lib)
     lib.write_footprint(parse(fx.fp("HAND")), "HAND")     # drawn in KiCad
