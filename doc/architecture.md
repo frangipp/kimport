@@ -96,6 +96,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- | --- |
 | `config.py` | `Config`: the settings file, its backup and its repair | Lose a damaged file (it is set aside) |
 | `settings.py` | `SettingsEdit`: a set of changes to the libraries, checked then applied | Write or move anything before every check has passed |
+| `archive_list.py` | Keeps the archives that are in no library yet from one start to the next | Copy or touch the archives |
 | `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
 | `finder.py` | `Finder`: the search by part number, its results and its jobs | Import `wx`, ask questions |
 | `preview.py` | Cached drawings of symbols and footprints | Write in a library |
@@ -164,6 +165,7 @@ code and the tests of each task. Shared by all of them:
 | `.kimport/` in the root folder of a library | History, `backups/`, `trash/` | `library.py` |
 | Library tables and favourites of KiCad | One entry per library | `tables.py`, for `registration.py` |
 | Settings folder (`%APPDATA%\kimport` on Windows) | `config.json` and its copy | `config.py` |
+| `archives.json` in the settings folder | Paths of the archives that are in no library yet, and what the Import step shows of them | `archive_list.py` |
 | `archives/` in the settings folder | Archives made from search results | `found.py` |
 | `tools/` in the settings folder | `easyeda2kicad`, if the user agreed | `converter.py` |
 | Temporary folders, deleted after use | Extracted archives, conversions, drawings | `reader.py`, `preview.py` |

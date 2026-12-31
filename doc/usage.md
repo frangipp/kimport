@@ -45,6 +45,10 @@ has nothing to do for now.
    step. **Forget selected** (or Del) removes rows from the list (the files stay in the
    libraries). Both buttons are greyed out while no row is selected. A component can also be
    found by its part number, see [Search by part number](#search-by-part-number).
+
+   The list is kept when you close kimport, with the archives that are not imported yet. Only
+   their path is kept: if you move or delete a file, its row says at the next start that the
+   archive is no longer there.
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
    then tick them. What to check comes first, then the main changes; the others are listed
@@ -73,7 +77,8 @@ has nothing to do for now.
      without writing anything. Changes waiting for another library are named at the
      top: choose that library in the band to review them.
 
-Closing the window while a task is running, or with changes not applied, asks first. When
+Closing the window while a task is running, or with changes not applied, asks first. The archives
+of these changes are still in the Import step the next time, ready to be imported again. When
 KiCad closes, kimport closes too, without asking: on Windows its window goes away with the last
 one of KiCad. The task in progress always finishes before the program ends, even with the window
 gone, so no library is left half-written; the tasks still waiting are cancelled.
@@ -273,7 +278,8 @@ it by hand when you no longer need them.
 
 The settings are stored in `%APPDATA%\kimport\config.json`, with a copy of the previous
 version in `config.json.bak`. If the file is damaged, it is set aside as
-`config.damaged-<date>.json`, the copy is used, and kimport tells you.
+`config.damaged-<date>.json`, the copy is used, and kimport tells you. The archives of the Import
+step that are in no library yet are listed beside it, in `archives.json`.
 
 ## 3D models
 

@@ -3,7 +3,9 @@
 import pytest
 
 import fixtures as fx
+from kimport.app import archive_list
 from kimport.app.config import Config
+from kimport.app.session import Session
 from kimport.importing import catalog, review
 from kimport.standard.rules import BUILT_IN, KIMPORT, KLC
 
@@ -169,3 +171,76 @@ def test_configurations(session, tmp_path):
     _update(session, session.delete_standard())
     assert {p.standard for p in Config.load().libraries} == {KIMPORT}
     assert list(Config.load().standards) == ["My configuration"]
+
+
+# --------------------------------------------------------------- the next start
+def _reopen(session):
+    """Close kimport, then open it again."""
+    session.close()
+    again = Session(session.cfg)
+    again.reload()
+    return again
+
+
+def test_archives_not_imported_are_there_at_the_next_start(session, tmp_path):
+    ready, staged = _add(session, fx.samacsys(tmp_path)), _add(session, fx.generic(tmp_path))
+    shown = ready.row(), ready.detail
+    _stage(session, staged)
+    session = _reopen(session)
+    first, second = session.rows
+    assert (first.row(), first.detail) == shown and first.status == catalog.PENDING
+    assert second.archive == staged.archive and second.status == catalog.PENDING
+    assert session.checked(session.missing_job()()) == []        # nothing to analyse again
+
+    # Imported: the history of the library remembers it, and it is there once.
+    _stage(session, first)
+    session.applied(session.apply_job()())
+    session = _reopen(session)
+    assert sorted((r.archive, r.status) for r in session.rows) == [
+        (ready.archive, catalog.IMPORTED), (staged.archive, catalog.PENDING)]
+    assert [r.archive for r in archive_list.load(tmp_path)] == [staged.archive]
+
+    session.forget(session.rows)                                 # forgotten for good
+    assert _reopen(session).rows == []
+
+
+def test_an_archive_that_was_not_analysed_is_analysed_at_the_next_start(session, tmp_path):
+    archive = fx.generic(tmp_path)
+    session.add_archives([archive])                              # closed before the result
+    session = _reopen(session)
+    assert session.checked(session.missing_job()()) == [archive]
+    assert _add(session, archive) is session.rows[0] and session.rows[0].reference == "MYPART"
+    session.close()
+
+
+def test_an_archive_deleted_meanwhile_says_so_until_it_is_back(session, tmp_path):
+    archive = fx.generic(tmp_path)
+    _add(session, archive)
+    content = archive.read_bytes()
+    archive.unlink()
+    session = _reopen(session)
+    session.checked(session.missing_job()())
+    (row,) = session.rows
+    assert row.status == catalog.ERROR and str(archive) in row.detail
+    assert session.prepare([row]) == ([], [])
+    archive.write_bytes(content)
+    session = _reopen(session)
+    assert session.checked(session.missing_job()()) == []
+    assert session.rows[0].status == catalog.PENDING
+
+
+@pytest.mark.parametrize("text", ["", "{", "{}", "null", '[1, {}, {"path": 3}, null]'])
+def test_a_damaged_list_of_archives_does_not_stop_kimport(session, tmp_path, text):
+    (tmp_path / archive_list.FILE_NAME).write_text(text)
+    session = _reopen(session)
+    assert session.rows == [] and session.missing_job() is None
+
+
+def test_a_list_that_cannot_be_written_does_not_stop_kimport(session, tmp_path, monkeypatch):
+    def disk_full(*args):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(archive_list, "atomic_write", disk_full)
+        _add(session, fx.generic(tmp_path))
+    assert len(_reopen(session).rows) == 1                       # written on closing
