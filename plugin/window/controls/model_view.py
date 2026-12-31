@@ -190,15 +190,18 @@ class ModelView(wx.Panel):
     # ------------------------------------------------------------ drawing
     def _paint(self, _):
         wx.PaintDC(self.canvas)                # required, even if nothing is drawn with it
-        if not self.canvas.IsShownOnScreen():
-            return
+        if self.canvas.IsShownOnScreen() and not self.render():
+            wx.CallAfter(self.on_fail)
+
+    def render(self) -> bool:
+        """Draw the scene now. False if the graphics card refuses."""
         if self._context is None:
             self._context = glcanvas.GLContext(self.canvas)
         if not self._context.IsOK() or not self.canvas.SetCurrent(self._context):
-            wx.CallAfter(self.on_fail)
-            return
+            return False
         self._draw(_opengl())
         self.canvas.SwapBuffers()
+        return True
 
     def _draw(self, gl) -> None:
         size = self.canvas.GetClientSize() * self.canvas.GetContentScaleFactor()

@@ -1,6 +1,7 @@
 """3D view: the board given to KiCad, the triangles read from its answer, the window."""
 
 import copy
+import ctypes
 import json
 import struct
 import time
@@ -127,16 +128,40 @@ def test_the_view_turns_moves_and_zooms(dialog):
     assert model.zoom == 1 and model.shift == (0, 0)
 
 
+def _pixel(gl, x, y):
+    """Red, green and blue of a point, from the bottom left corner."""
+    found = (ctypes.c_ubyte * 4)()
+    gl.glReadPixels(x, y, 1, 1, 0x1908, 0x1401, found)
+    return tuple(found[:3])
+
+
 def test_the_scene_is_drawn(dialog):
+    """The right pixels, asked for directly: a machine without a real screen sends no paint
+    event to a window."""
     import wx
+    from window.controls import model_view
+    from window.controls.theme import Dark
+    painted = []
+    plain = wx.Panel(dialog.GetParent())
+    plain.Bind(wx.EVT_PAINT, lambda e: (wx.PaintDC(plain), painted.append(1)))
     dialog.GetParent().Show()
     dialog.Show()
-    dialog.show_scene(read_glb(glb([{"mesh": 0}])))
-    end = time.time() + 5
-    while not dialog.model.drawn and time.time() < end:
+    dialog.show_scene(read_glb(glb([{"mesh": 0}], colour=(1, 0, 0, 1))))
+    dialog.model.look((0.0, 0.0))
+    end = time.time() + 1
+    while time.time() < end:
         wx.GetApp().Yield()
         time.sleep(0.01)
-    canvas, context = dialog.model.canvas, dialog.model._context
-    assert dialog.model.drawn and dialog.model.IsShown(), (
-        dialog.message.GetLabel(), dialog.IsShown(), dialog.model.IsShown(),
-        canvas.IsShownOnScreen(), tuple(canvas.GetSize()), context and context.IsOK())
+    model, gl = dialog.model, model_view._opengl()
+    before = model.drawn
+    drawn = model.render()
+    model._draw(gl)                                          # in the hidden half of the canvas
+    width, height = (int(v * model.canvas.GetContentScaleFactor())
+                     for v in model.canvas.GetClientSize())
+    corner = _pixel(gl, 3, 3)
+    inside = _pixel(gl, int(width * 0.46), int(height * 0.4))
+    gl.glGetString.restype = ctypes.c_char_p
+    seen = (gl.glGetString(0x1F02), gl.glGetString(0x1F01), corner, inside, gl.glGetError())
+    __import__("warnings").warn(f"painted: {bool(painted)} {before} {seen}")
+    assert drawn and seen[-1] == 0, seen
+    assert corner == tuple(Dark.INPUT.Get(False)) and inside[0] > 100 > inside[1], seen
