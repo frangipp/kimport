@@ -5,6 +5,7 @@ import ctypes
 import json
 import struct
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,8 @@ import pytest
 import fixtures as fx
 from kimport.kicad import geometry as geo
 from kimport.kicad import items as ki
-from kimport.kicad.scene import SceneError, board_around, board_edge, read_glb
+from kimport.kicad.scene import (IDENTITY, MASK_BOTTOM, MASK_TOP, Mesh, Scene, SceneError,
+                                 board_around, board_edge, read_glb)
 from kimport.kicad.sexpr import dumps, find, parse
 
 
@@ -159,6 +161,23 @@ def _pixel(gl, x, y):
     return tuple(found[:3])
 
 
+def _painted(dialog, scene) -> bool:
+    """Show a scene. False without a visible screen, as on the Windows machines of GitHub: no
+    window is painted there, and no pixel can be read, but OpenGL takes the orders."""
+    import wx
+    painted = []                                             # by an ordinary panel: a screen
+    plain = wx.Panel(dialog.GetParent())
+    plain.Bind(wx.EVT_PAINT, lambda e: (wx.PaintDC(plain), painted.append(True)))
+    dialog.GetParent().Show()
+    dialog.Show()
+    dialog.show_scene(scene)
+    end = time.time() + 2
+    while not (painted and dialog.model.drawn) and time.time() < end:
+        wx.GetApp().Yield()
+        time.sleep(0.01)
+    return bool(painted)
+
+
 def test_the_orthographic_view_is_kept_for_the_next_window(dialog, monkeypatch):
     import wx
     from window.controls.model_view import ModelDialog
@@ -178,25 +197,13 @@ def test_the_orthographic_view_is_kept_for_the_next_window(dialog, monkeypatch):
 
 @pytest.mark.parametrize("orthographic", [False, True])
 def test_the_scene_is_drawn(dialog, orthographic):
-    """Asked for directly: the Windows machines of GitHub have no visible screen. No window is
-    painted there, and no pixel can be read, but OpenGL takes the orders."""
-    import wx
     from window.controls import model_view
     from window.controls.theme import Dark
-    painted = []                                             # by an ordinary panel: a screen
-    plain = wx.Panel(dialog.GetParent())
-    plain.Bind(wx.EVT_PAINT, lambda e: (wx.PaintDC(plain), painted.append(True)))
-    dialog.GetParent().Show()
-    dialog.Show()
-    dialog.show_scene(read_glb(glb([{"mesh": 0}], colour=(1, 0, 0, 1))))
     model, gl = dialog.model, model_view._opengl()
+    painted = _painted(dialog, read_glb(glb([{"mesh": 0}], colour=(1, 0, 0, 1))))
     model.look((0.0, 0.0))
     model.set_orthographic(orthographic)
-    end = time.time() + 2
-    while not (painted and model.drawn) and time.time() < end:
-        wx.GetApp().Yield()
-        time.sleep(0.01)
-    assert model.drawn == bool(painted)                      # drawn like any other window
+    assert model.drawn == painted                            # drawn like any other window
     assert model.render() and gl.glGetError() == 0
     if painted:
         model._draw(gl)                                      # not shown yet: can be read
@@ -205,6 +212,48 @@ def test_the_scene_is_drawn(dialog, orthographic):
         assert _pixel(gl, 3, 3) == tuple(Dark.INPUT.Get(False))
         red, green, _ = _pixel(gl, int(width * 0.46), int(height * 0.4))
         assert red > 100 > green
+
+
+@pytest.mark.parametrize("tilt", [35, -35])
+def test_nothing_shows_through_the_outline_of_the_board(dialog, tilt):
+    """No dot of the sides behind the board, nor of what is under the mask, along its edge."""
+    from window.controls import model_view
+    board = board_around(parse(fx.fp("SOT")), Path("x.step"))
+    edge = replace(board_edge(board), colour=(1, 0, 0, 1))
+    rect = find(board, "gr_rect")
+    (x1, y1), (x2, y2) = geo.numbers(find(rect, "start")), geo.numbers(find(rect, "end"))
+    thickness = geo.numbers(find(find(board, "general"), "thickness"))[0]
+    height = thickness + MASK_TOP if tilt > 0 else MASK_BOTTOM
+    sheet = [v / 1000 for x, y in ((x1, y1), (x2, y1), (x2, y2), (x1, y2)) for v in (x, height, y)]
+    mask = Mesh((0, 1, 0, 1), IDENTITY, struct.pack("<12f", *sheet),
+                struct.pack("<12f", *(0, 1 if tilt > 0 else -1, 0) * 4),
+                struct.pack("<6I", 0, 1, 2, 0, 2, 3), height / 1000)
+    model, gl = dialog.model, model_view._opengl()
+    painted = _painted(dialog, Scene([mask, edge], (x1 / 1000, 0, y1 / 1000),
+                                     (x2 / 1000, thickness / 1000, y2 / 1000)))
+    assert model.render() and gl.glGetError() == 0
+    if not painted:
+        return
+    scale = model.canvas.GetContentScaleFactor()
+    width, height = (int(v * scale) for v in model.canvas.GetClientSize())
+    seen = 0
+    for turn in (-35, -50, 40, 130):          # two sides in front, two behind
+        model.look((turn, tilt))
+        model._draw(gl)
+        found = (ctypes.c_ubyte * (4 * width * height))()
+        gl.glReadPixels(0, 0, width, height, 0x1908, 0x1401, found)
+        for x in range(0, width, 3):
+            column = [found[4 * (y * width + x):4 * (y * width + x) + 3] for y in range(height)]
+            green = [y for y, (r, g, b) in enumerate(column) if g > 80 and g > 2 * r]
+            if len(green) > 20:
+                seen += 1
+                # the side in front is under the mask, or over it when seen from below
+                inside = column[green[0]:green[-1] + 1]
+                behind = column[green[-1] + 1:] if tilt > 0 else column[:green[0]]
+                assert max(r for r, _, _ in inside) < 60 and max(r for r, _, _ in behind) < 60
+                front = column[green[0] - 1] if tilt > 0 else column[green[-1] + 1]
+                assert max(front) > 60                      # no gap between the two
+    assert seen > 100
 
 
 def test_the_graphics_card_is_freed_when_the_window_closes(dialog):

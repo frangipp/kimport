@@ -67,6 +67,7 @@ class Mesh:
     normals: bytes             # 3 floats per corner
     corners: bytes             # 3 numbers (32 bits) per triangle
     height: float              # of its middle, above the bottom of the board
+    one_sided: bool = False    # drawn only where it faces the user
 
 
 @dataclass(frozen=True)
@@ -78,13 +79,16 @@ class Scene:
 
 def board_edge(board: Node) -> Mesh:
     """The four sides of a board made by ``board_around``, up to the solder mask. Without them,
-    the mask of a small board seems to float over nothing."""
+    the mask of a small board seems to float over nothing.
+
+    They go a little past the mask, or a dotted line shows between the two. ``one_sided``: so
+    the sides behind the board do not stick out of the mask."""
     rect = find(board, "gr_rect")
-    out = 0.005                                    # just in front of the sides made by KiCad
+    out, over = 0.001, 0.005                       # in front of the sides made by KiCad
     (x1, y1), (x2, y2) = (geo.numbers(find(rect, end)) for end in ("start", "end"))
     x1, y1, x2, y2 = x1 - out, y1 - out, x2 + out, y2 + out
-    low = MASK_BOTTOM
-    high = geo.numbers(find(find(board, "general"), "thickness"))[0] + MASK_TOP
+    low = MASK_BOTTOM - over
+    high = geo.numbers(find(find(board, "general"), "thickness"))[0] + MASK_TOP + over
     points, normals, corners = array("f"), array("f"), array("I")
     for (ax, ay), (bx, by), normal in (((x1, y2), (x2, y2), (0, 0, 1)), ((x2, y2), (x2, y1), (1, 0, 0)),
                                        ((x2, y1), (x1, y1), (0, 0, -1)), ((x1, y1), (x1, y2), (-1, 0, 0))):
@@ -94,7 +98,7 @@ def board_edge(board: Node) -> Mesh:
             normals.extend(normal)
         corners.extend(first + i for i in (0, 1, 2, 0, 2, 3))
     return Mesh(EDGE_COLOUR, IDENTITY, points.tobytes(), normals.tobytes(), corners.tobytes(),
-                (low + high) / 2000)
+                (low + high) / 2000, one_sided=True)
 
 
 def read_glb(data: bytes) -> Scene:

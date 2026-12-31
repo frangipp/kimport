@@ -33,7 +33,7 @@ CLOSEST, FARTHEST = 40.0, 0.4  # limits of the zoom
 COLOR_AND_DEPTH = 0x4100
 TRIANGLES, UNSIGNED_INT, FLOAT = 0x4, 0x1405, 0x1406
 DEPTH_TEST, BLEND, LIGHTING, LIGHT0, LIGHT1 = 0xB71, 0xBE2, 0xB50, 0x4000, 0x4001
-NORMALIZE, COLOR_MATERIAL = 0xBA1, 0xB57
+NORMALIZE, COLOR_MATERIAL, CULL_FACE = 0xBA1, 0xB57, 0xB44
 MODELVIEW, PROJECTION = 0x1700, 0x1701
 VERTEX_ARRAY, NORMAL_ARRAY = 0x8074, 0x8075
 AMBIENT, DIFFUSE, SPECULAR, POSITION, SHININESS = 0x1200, 0x1201, 0x1202, 0x1203, 0x1601
@@ -290,6 +290,7 @@ class ModelView(wx.Panel):
             self._lists.append(gl.glGenLists(1))
             gl.glNewList(self._lists[-1], COMPILE)
             for mesh in meshes:
+                (gl.glEnable if mesh.one_sided else gl.glDisable)(CULL_FACE)
                 gl.glPushMatrix()
                 gl.glMultMatrixf(_floats(*mesh.matrix))
                 gl.glColor4f(*mesh.colour)
