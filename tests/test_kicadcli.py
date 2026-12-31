@@ -11,7 +11,7 @@ from kimport.importing.importer import Importer, import_archive
 from kimport.kicad import items as ki
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli, KicadCliError
-from kimport.kicad.scene import board_around
+from kimport.kicad.scene import IDENTITY, board_around
 from kimport.kicad.sexpr import QStr, dumps, find, find_all, parse
 from kimport.libraries.library import Library
 from kimport.libraries.profile import LibraryProfile
@@ -158,7 +158,9 @@ def test_3d_view_of_a_pending_footprint(lib, dl, tmp_path):
         assert previewer.scene(good, item) is flat
         *_, edge = flat.meshes                            # joins the two sheets of solder mask
         heights = [y * 1000 for y in struct.unpack(f"<{len(edge.points) // 4}f", edge.points)[1::3]]
-        sheets = [m.height * 1000 for m in flat.meshes if 0.8 < m.colour[3] < 0.85]
+        sheets = [m.height * 1000 for m in flat.meshes            # green, not moved like a model
+                  if m.colour[1] > 1.1 * m.colour[0] and m.matrix == IDENTITY]
+        assert len(sheets) == 2 and all(m.colour[3] == 1 for m in flat.meshes)
         assert [min(heights), max(heights)] == pytest.approx([min(sheets), max(sheets)], abs=0.001)
         ki.place_model(item.node, "F.step", (0, 0, 50), (0, 0, 0))
         previewer.forget(good)

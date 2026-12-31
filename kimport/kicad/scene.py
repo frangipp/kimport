@@ -155,7 +155,12 @@ class _Reader:
             if len(normals) != len(points) or (corners and max(corners) >= len(points) // 12):
                 raise SceneError("damaged triangles")  # would be read out of the memory
             heights = [y for _, y, _ in self.bounds[first_bound:]]
-            self.meshes.append(Mesh(self._colour(material), matrix, bytes(points),
+            colour = self._colour(material)
+            if max(heights) - min(heights) < 1e-7:
+                # A sheet laid on the board: solder mask or silkscreen. KiCad makes it a little
+                # transparent, and the vias that the mask covers would show through it.
+                colour = (*colour[:3], 1.0)
+            self.meshes.append(Mesh(colour, matrix, bytes(points),
                                     bytes(normals), corners.tobytes(),
                                     (min(heights) + max(heights)) / 2))
 

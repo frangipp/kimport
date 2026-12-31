@@ -50,6 +50,15 @@ def test_triangles_of_one_colour_are_put_together_and_placed():
     assert [round(v, 6) for v in (*scene.low, *scene.high)] == [6, 0, 0, 10, 2, 0]
 
 
+def test_the_solder_mask_hides_the_vias_under_it():
+    """KiCad makes it a little transparent. A clear part of the model stays clear."""
+    half = 0.5 ** 0.5
+    laid = {"mesh": 0, "rotation": [half, 0, 0, half]}       # on the board
+    clear = (0.08, 0.2, 0.14, 0.83)
+    assert read_glb(glb([laid], clear)).meshes[0].colour[3] == 1
+    assert read_glb(glb([{"mesh": 0}], clear)).meshes[0].colour[3] == 0.83
+
+
 @pytest.mark.parametrize("data", [
     b"", b"rubbish" * 9, glb([{"mesh": 0}])[:-60], glb([{"mesh": 0}], corners=(0, 1, 3)),
     glb([{"children": [0]}]), glb([{"name": "empty"}])])
