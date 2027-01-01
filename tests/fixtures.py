@@ -188,6 +188,15 @@ def two_variants(dir_: Path) -> Path:
     })
 
 
+def three_sizes(dir_: Path, footprint="F") -> Path:
+    """Ultra Librarian: one symbol, three footprints with other pad sizes, one 3D model."""
+    return _zip(dir_ / "sizes.zip", {
+        "X.kicad_sym": sym("X", f"L:{footprint}"),
+        "F-L.kicad_mod": fp("F-L"), "F-M.kicad_mod": fp("F-M"), "F.kicad_mod": fp("F"),
+        "F.step": step("F"),
+    })
+
+
 # ------------------------------------------------------------------ search by part number
 KICAD_SYMBOLS = """(kicad_symbol_lib
 	(version 20251024)

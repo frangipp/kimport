@@ -45,7 +45,7 @@ def busy(session, tmp_path):
         z.writestr("SOT-23-3.step", fx.step("other"))
     _stage(session, _add(session, archive))
     (staged,) = session.staged()
-    _update(session, session.set_fix(staged, staged.plan.standard.fixes[0], False))
+    _update(session, session.set_fixes(staged, [staged.plan.standard.fixes[0]], False))
     for item in staged.plan.items:
         item.resolution = "replace"
     old = next(g for g in session.review_groups() if g.title == "TPS62130RGTR")

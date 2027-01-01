@@ -16,6 +16,7 @@ import copy
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from kimport.importing import pinout
 from kimport.importing.archive import ArchiveError
 from kimport.importing.plan import POLICIES, FootprintItem, ImportPlan, ImportResult, SymbolItem
 from kimport.importing.reader import read_archive
@@ -89,6 +90,8 @@ class Importer:
                 s.conflict = "identical" if same_item(existing_syms[s.name],
                                                       self._final_symbol(plan, s)) else "different"
         for f in plan.footprints:
+            if f.left_out:
+                continue
             path = self.lib.fp_dir / f"{f.name}.kicad_mod"
             if path.exists():
                 try:
@@ -107,7 +110,7 @@ class Importer:
     def _final_fp(self, f: FootprintItem, model_path: Optional[Path] = None) -> Node:
         node = copy.deepcopy(f.node)
         if f.model is not None:
-            target = model_path or (self.lib.model_dir / f.model.name)
+            target = model_path or (self.lib.model_dir / f.model_name)
             ki.set_model(node, self.lib.model_ref(target))
         return node
 
@@ -140,13 +143,15 @@ class Importer:
         existing_fps = set(lib.footprint_names())
         fp_rename: Dict[str, str] = {}
         for f in plan.footprints:
+            if f.left_out:
+                continue
             name = f.name
             policy = f.resolution if f.conflict == "different" else None
             if f.conflict == "identical":
                 res.skipped.append(f"footprint {name} (already present, identical)")
                 comp.footprints.append(name)
-                if f.model is not None:
-                    comp.models.append(f.model.name)
+                if f.model is not None and f.model_name not in comp.models:
+                    comp.models.append(f.model_name)
                 continue
             if policy == "skip":
                 res.skipped.append(f"footprint {name} (already exists, kept)")
@@ -156,9 +161,10 @@ class Importer:
                 fp_rename[f.name] = name
             model_path = None
             if f.model is not None:
-                model_path = lib.add_model(f.model, f.model.name, overwrite=(policy == "replace"))
-                res.written.append(f"3D model {model_path.name}")
-                comp.models.append(model_path.name)
+                model_path = lib.add_model(f.model, f.model_name, overwrite=(policy == "replace"))
+                if model_path.name not in comp.models:      # footprints may share it
+                    res.written.append(f"3D model {model_path.name}")
+                    comp.models.append(model_path.name)
             node = self._final_fp(f, model_path)
             ki.rename_footprint(node, name)
             lib.write_footprint(node, name)
@@ -221,7 +227,7 @@ class Importer:
             "items": res.component.to_dict(),
             "written": res.written,
             "skipped": res.skipped,
-            "warnings": plan.warnings,
+            "warnings": plan.warnings + pinout.unlinked(plan) + pinout.errors(plan),
             "choices": {x.name: x.resolution for x in plan.items if x.conflict == "different"},
             "backup": str(res.backup_dir) if res.backup_dir else None,
         })

@@ -13,6 +13,7 @@ from kimport.kicad.sexpr import Node, find, find_all, head
 
 MARK = 1.3                  # largest pin 1 dot, or + sign, drawn beside a component
 TOUCH = 0.05                # drawings this close are parts of the same outline
+Point = Tuple[float, float]
 FP_SHAPES = ("fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve")
 
 
@@ -93,8 +94,7 @@ def layer_of(node: Node) -> str:
 
 def points_of(node: Node) -> List[Tuple[float, float]]:
     """Points that bound a drawing (line, rectangle, circle, arc, polygon), without its
-    line width. An arc is bounded by its ends and its middle, or by its whole circle in
-    the old format."""
+    line width. An arc in the old format is bounded by its whole circle."""
     def xy(name):
         n = numbers(find(node, name))
         return (n[0], n[1]) if len(n) >= 2 else None
@@ -111,7 +111,31 @@ def points_of(node: Node) -> List[Tuple[float, float]]:
             return []
         r = radius[0] if radius else math.dist(center, edge)
         return [(center[0] - r, center[1] - r), (center[0] + r, center[1] + r)]
-    return [p for p in map(xy, ("start", "mid", "end")) if p]
+    ends = [p for p in map(xy, ("start", "mid", "end")) if p]
+    return arc_points(*ends, 90) if kind == "arc" and len(ends) == 3 else ends
+
+
+def arc_points(start: Point, mid: Point, end: Point, step: float) -> List[Point]:
+    """Points along an arc: its ends, its middle, and one at each multiple of ``step``
+    degrees."""
+    (ax, ay), (bx, by), (cx, cy) = start, mid, end
+    d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+    if abs(d) < 1e-9:
+        return [start, mid, end]
+    a, b, c = ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy
+    x = (a * (by - cy) + b * (cy - ay) + c * (ay - by)) / d
+    y = (a * (cx - bx) + b * (ax - cx) + c * (bx - ax)) / d
+    r, turn = math.dist(start, (x, y)), 2 * math.pi
+    first, middle, last = (math.atan2(p[1] - y, p[0] - x) for p in (start, mid, end))
+    if (middle - first) % turn > (last - first) % turn:
+        return arc_points(end, mid, start, step)[::-1]
+    size, step = (last - first) % turn, math.radians(step)
+    angles = {(middle - first) % turn: mid}
+    k = math.ceil(first / step)
+    while k * step < first + size:
+        angles[k * step - first] = (x + r * math.cos(k * step), y + r * math.sin(k * step))
+        k += 1
+    return [start, *(angles[t] for t in sorted(angles) if 1e-6 < t < size - 1e-6), end]
 
 
 def shapes(fp: Node, layer: str) -> List[Node]:
@@ -131,6 +155,7 @@ class Pad:
     shape: str
     box: Box
     hole: Optional[Box] = None
+    layers: Tuple[str, ...] = ()
 
 
 def pads(fp: Node) -> List[Pad]:
@@ -141,7 +166,8 @@ def pads(fp: Node) -> List[Pad]:
             continue
         drill = numbers(find(p, "drill"))
         out.append(Pad(str(p[1]), str(p[2]), str(p[3]), _turned(at, size),
-                       _turned(at, drill) if drill else None))
+                       _turned(at, drill) if drill else None,
+                       tuple(map(str, (find(p, "layers") or [])[1:]))))
     return out
 
 

@@ -8,13 +8,18 @@ receives its result (``ok``, then the result or the exception), in the UI thread
     prepare      -> jobs -> prepared        a row becomes a pending import, standardized
     set_value, set_fix -> jobs -> standardized    the fixes of a pending import change
     apply_job    -> job  -> applied         the pending changes are written
+
+The archives that are in no library yet are kept for the next start (``archive_list.py``):
+``missing_job`` -> job -> ``checked`` looks at the ones of the last time.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+from kimport.app import archive_list
 from kimport.app.config import Config
 from kimport.app.finder import Finder
 from kimport.importing import catalog, review
@@ -29,6 +34,7 @@ from kimport.standard import engine as standardize
 from kimport.standard.rules import BUILT_IN, KIMPORT, Value, Values, clean, free_name
 
 Job = Callable[[], Any]
+MISSING = f"{ERROR_MARK}The archive is no longer there: "
 Updates = List[Tuple[review.StagedImport, Job]]      # jobs that apply the fixes again
 
 
@@ -36,9 +42,11 @@ class Session:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.entries: List[catalog.Entry] = []     # history of every library
-        self.rows: List[ArchiveRow] = []           # one per archive
         self.changes = review.ChangeSet()
         self.finder = Finder(cfg)                  # search by part number
+        # One per archive. ``reload`` adds those of the histories to the ones of the last time.
+        self.rows: List[ArchiveRow] = archive_list.load(self.finder.folder)
+        self._kept = archive_list.dump(self.rows)  # what the file of the archives holds
         self.history_error = ""
         # Called with each plan that leaves the change set (its drawings can be dropped).
         self.on_plan_dropped: Callable[[ImportPlan], None] = lambda plan: None
@@ -115,6 +123,38 @@ class Session:
         self.reload()
 
     # ================================================================ archives
+    def keep_archives(self) -> None:
+        """Write the list of the archives for the next start, if it has changed."""
+        text = archive_list.dump(self.rows)
+        if text == self._kept:
+            return
+        try:
+            archive_list.save(self.finder.folder, text)
+            self._kept = text
+        except OSError:                            # tried again at the next change
+            pass
+
+    def missing_job(self) -> Optional[Job]:
+        """Job that looks for the archives of the last time (None if there are none): they may
+        be on a slow drive. It returns the paths where there is nothing any more."""
+        paths = [r.archive_path for r in archive_list.to_keep(self.rows)]
+        return (lambda: [p for p in paths if not os.path.exists(p)]) if paths else None
+
+    def checked(self, missing: List[str]) -> List[Path]:
+        """Returns the archives still to analyse: kimport was closed before it could."""
+        out = []
+        for r in archive_list.to_keep(self.rows):
+            if r.busy or r.plan is not None or r.staged:    # the user was faster
+                continue
+            if r.archive_path in missing:
+                r.error = f"{MISSING}{r.archive_path}"
+                continue
+            if r.error.startswith(MISSING):        # it is back
+                r.error = ""
+            if not r.analysis and not r.error:
+                out.append(Path(r.archive_path))
+        return out
+
     def add_archives(self, paths: List[Path]) -> List[Tuple[ArchiveRow, Job]]:
         """Rows for these archives or folders, each with the job that analyses it."""
         imp, out = self.importer(), []
@@ -128,6 +168,7 @@ class Session:
                 continue
             row.archive_path, row.task, row.error = str(p), catalog.ANALYZING, ""
             out.append((row, lambda p=p: imp.analyze(p)))
+        self.keep_archives()
         return out
 
     def analyzed(self, row: ArchiveRow, ok: bool, res) -> Optional[ArchiveRow]:
@@ -219,6 +260,7 @@ class Session:
             self.unstage([s for s in self.changes.imports if self._row_of(s) is r])
         self.rows = [r for r in self.rows if all(r is not x for x in rows)]
         self.reload()
+        self.keep_archives()
 
     # ================================================================ pending changes
     def prepare(self, rows: List[ArchiveRow]) -> Tuple[List[Tuple[ArchiveRow, str, Job]], List[str]]:
@@ -340,11 +382,30 @@ class Session:
         self.cfg.save()
         return [self._standardize(s) for s in self.changes.imports if s.library in libraries]
 
-    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool
-                ) -> Updates:
-        """Apply or leave out one fix of a pending import."""
-        staged.plan.standard.choices[fix.key] = on
+    def set_fixes(self, staged: review.StagedImport, fixes: List[standardize.Fix], on: bool
+                  ) -> Updates:
+        """Apply or leave out some fixes of a pending import."""
+        staged.plan.standard.choices.update({f.key: on for f in fixes})
         return [self._standardize(staged)]
+
+    def rename_item(self, staged: review.StagedImport, kind: str, item, name: str
+                    ) -> Tuple[str, Updates]:
+        """Change the name of a symbol, a footprint or a 3D file of a pending import. Returns
+        why it is refused, if it is, and what is left to do."""
+        if name.strip() == standardize.name_of(kind, item):
+            return "", []
+        error = standardize.rename(staged.plan, kind, item, name)
+        return error, [] if error else [self._standardize(staged)]
+
+    def link_footprint(self, staged: review.StagedImport, symbol, footprint) -> Updates:
+        """Another footprint for a symbol of a pending import."""
+        standardize.link(staged.plan, symbol, footprint)
+        return [self._standardize(staged)]
+
+    def leave_out(self, staged: review.StagedImport, footprint, out: bool) -> Updates:
+        """Import a footprint or not, when a pending import has several."""
+        return [self._standardize(staged)] if standardize.leave_out(
+            staged.plan, footprint, out) else []
 
     def _standardize(self, staged: review.StagedImport) -> Tuple[review.StagedImport, Job]:
         options = self.cfg.standard(self.cfg.profile(staged.library))
@@ -422,8 +483,10 @@ class Session:
                 row.analysis = ""
         self.unstage(report.applied)
         self.reload()
+        self.keep_archives()
 
     def close(self) -> None:
+        self.keep_archives()
         for r in self.rows:
             r.discard_plan()
         self.changes.discard_all()

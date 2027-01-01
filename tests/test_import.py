@@ -123,7 +123,7 @@ def test_conflict_policies(lib, dl, tmp_path):
 def test_ambiguous_footprint_is_reported(lib, dl):
     plan = Importer(lib).analyze(fx.two_variants(dl))
     assert plan.symbols[0].footprint is None
-    assert any("choose manually" in w for w in plan.warnings)
+    assert "X: footprint to choose" in plan.summary() and "(A, B)" in plan.summary()
     plan.cleanup()
 
 

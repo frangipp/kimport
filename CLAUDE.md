@@ -55,18 +55,20 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Recognise a provider | `kimport/importing/sources.py`, `tests/fixtures.py` | `test_import.py` |
 | What is read from an archive, how it is linked | `kimport/importing/archive.py`, `reader.py`, `plan.py` | `test_import.py`, `test_kicadcli.py` |
 | 3D models: which one goes with a footprint, `.wrl` | `kimport/importing/reader.py`, `vrml.py` | `test_import.py` |
+| Footprint of a symbol, pins without a pad, pads without a pin | `kimport/importing/pinout.py`, `kimport/kicad/pins.py` | `test_pinout.py`, `test_window.py` |
 | Conflicts, removals, Apply | `kimport/importing/review.py`, `importer.py` | `test_review.py`, `test_import.py` |
 | Review page | `plugin/window/pages/review_page.py`, `kimport/importing/review.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
-| Import page, history | `plugin/window/pages/import_page.py`, `kimport/importing/catalog.py`, `kimport/app/session.py` | `test_catalog.py`, `test_session.py` |
+| Import page, history | `plugin/window/pages/import_page.py`, `kimport/importing/catalog.py`, `kimport/app/session.py`, `archive_list.py` | `test_catalog.py`, `test_session.py`, `test_window.py` |
 | Libraries page, moving or deleting a library | `plugin/window/pages/libraries_page.py`, `kimport/app/settings.py`, `kimport/libraries/` | `test_library.py`, `test_settings.py` |
 | Search by part number | `kimport/search/`, `kimport/app/finder.py`, `session.py`, `plugin/window/pages/search_panel.py`, `sources_panel.py`, `plugin/window/controls/button_list.py` | `test_search.py`, `test_window.py` |
 | Settings file | `kimport/app/config.py` | `test_config.py` |
 | Library tables, favourites | `kimport/kicad/tables.py`, `kimport/libraries/registration.py` | `test_registration.py` |
 | Standardize: configurations, values of the rules | `kimport/standard/rules.py`, `kimport/app/config.py`, `session.py`, `plugin/window/pages/standard_panel.py` | `test_standardize.py`, `test_session.py`, `test_window.py` |
-| Standardize: rules | `kimport/standard/symbols.py`, `stacking.py`, `footprints.py`, `engine.py`, `kimport/kicad/geometry.py`, `items.py` | `test_standardize.py` |
+| Standardize: rules | `kimport/standard/symbols.py`, `stacking.py`, `footprints.py`, `silkscreen.py`, `outline.py`, `engine.py`, `kimport/kicad/geometry.py`, `items.py` | `test_standardize.py` |
 | Standardize: 3D model position | `doc/model-placement.md`, `kimport/standard/model.py`, `placement.py`, `step_model.py` | `test_standardize.py` |
 | Standardize page | `plugin/window/pages/standardize_page.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
 | Symbol and footprint contents | `kimport/kicad/items.py`, `sexpr.py` | `test_sexpr.py`, `test_import.py` |
+| 3D view | `kimport/kicad/scene.py`, `kimport/app/preview.py`, `plugin/window/controls/model_view.py` | `test_scene.py`, `test_kicadcli.py`, `test_window.py` |
 | Conversions and drawings by KiCad | `kimport/kicad/kicadcli.py`, `kimport/app/preview.py`, `plugin/window/controls/drawings.py` | `test_kicadcli.py` |
 | Button, start from KiCad, open project | `tools/install_plugin.py`, `plugin/plugin.json`, `plugin/kimport_action.py`, `kimport/kicad/api.py`, `env.py` | `test_kicad_plugin.py` |
 | Look of the window | `plugin/window/controls/` | `test_controls.py`, `test_window.py` |

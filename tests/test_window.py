@@ -5,6 +5,7 @@ import json
 import threading
 import time
 import webbrowser
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -14,15 +15,17 @@ wx = pytest.importorskip("wx")
 import fixtures as fx  # noqa: E402
 from kimport.app.config import Config  # noqa: E402
 from kimport.app.session import Session  # noqa: E402
-from kimport.importing import catalog  # noqa: E402
+from kimport.importing import catalog, pinout  # noqa: E402
 from kimport.importing.importer import import_archive  # noqa: E402
 from kimport.kicad.kicadcli import KicadCli  # noqa: E402
 from kimport.search import converter, web  # noqa: E402
 from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
+from kimport.standard.rules import RULES  # noqa: E402
 import window.main_window as mw  # noqa: E402
 from window.controls import drawings  # noqa: E402
-from window.controls.widgets import ScrolledPage  # noqa: E402
+from window.controls.theme import Dark  # noqa: E402
+from window.controls.widgets import DropDown, ScrolledPage  # noqa: E402
 
 
 @pytest.fixture
@@ -107,7 +110,7 @@ def test_first_start_to_applied_import(window, tmp_path):
     window.go(mw.STANDARDIZE)
     (staged,) = window.standardize_page.staged
     fix = staged.plan.standard.fixes[0]
-    window.set_fix(staged, fix, not fix.applied)          # computed in the background
+    window.set_fixes(staged, [fix], not fix.applied)          # computed in the background
     window.go(mw.REVIEW)
     assert window.busy and not window.review_page.apply_btn.IsEnabled()
     window.apply_changes()                                # refused: not up to date yet
@@ -129,6 +132,39 @@ def test_first_start_to_applied_import(window, tmp_path):
     window.apply_changes()
     _wait(window)
     assert window.session.active_library().symbol_names() == []
+
+
+def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):
+    _configure(window, tmp_path, "Lib")
+    path = tmp_path / "X.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("X.kicad_sym", fx.sym("X", "L:F"))
+        z.writestr("F.kicad_mod", fx.fp("F").replace('(pad "3"', '(pad "4"'))
+    window.add_archives([path])
+    _wait(window)
+    assert "has no pad for pin 3 (OUT)" in window.session.rows[0].detail
+    window.import_page.on_import(None)
+    _wait(window)
+
+    def labels(panel):
+        return " ".join(" ".join(c.GetLabel().split()) for c in panel.GetChildren())
+
+    page = window.standardize_page
+    assert "the footprint has no pad for pin 3 (OUT)" in labels(page.fixes)
+    assert "the symbol has no pin for pad 4" in labels(page.fixes)
+    assert page.list.GetItemText(0, 1).startswith("✗ pins")
+    assert page.list.GetItemTextColour(0) == Dark.ALERT
+    red = [c.GetLabel() for c in page.fixes.GetChildren() if c.GetForegroundColour() == Dark.ALERT]
+    assert red[0] == pinout.TITLE and len(red) == 3       # title, pin, pad
+    window.go(mw.REVIEW)
+    page = window.review_page
+    page.shown_key = page.groups[0].key
+    page.refresh()
+    assert "1 pin mismatch" in labels(page)
+    assert "✗ pins do not match" in page.rows[0][1] and page.rows[0][3] == Dark.ALERT
+    assert "to choose" not in labels(page) + page.rows[0][1]
+    assert "has no pad for pin 3 (OUT)" in labels(page.inspector)
+    assert page.apply_btn.IsEnabled()                     # the user decides
 
 
 def test_saving_keeps_the_library_chosen_in_the_band(window, tmp_path):
@@ -381,6 +417,134 @@ def test_native_dark_mode_draws_the_disabled_buttons_itself(window, tmp_path):
         frame.Close(force=True)
 
 
+def test_names_in_the_standardize_step(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    fps = {f"{n}.kicad_mod": fx.fp(n) for n in ("FP", "FP-L")}
+    window.add_archives([fx._zip(tmp_path / "two.zip", {"PART.kicad_sym": fx.sym("PART", "FP"),
+                                                        **fps})])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    page = window.standardize_page
+    (staged,) = page.staged
+    assert page.names["symbol"].GetValue() == "PART" and not page.names["model"].IsEnabled()
+    assert page.pickers["footprint"].IsShown() and not page.pickers["symbol"].IsShown()
+    first, second = staged.plan.footprints
+    page.pickers["footprint"]._pick(1)
+    field = page.names["footprint"]
+    assert field.GetValue() == second.name
+    field.SetValue("SMALL")
+    page._rename("footprint")
+    _wait(window)
+    assert second.name == "SMALL" == field.GetValue() and first.name != "SMALL"
+    field.SetValue(first.name)                            # taken
+    page._rename("footprint")
+    assert field.GetValue() == "SMALL" and "already a footprint" in page.log.GetValue()
+
+
+def test_a_click_on_the_3d_model_opens_the_3d_view(window, tmp_path, monkeypatch):
+    if not mw.model_view.available():
+        pytest.skip("no OpenGL")
+    _configure(window, tmp_path, "One")
+    window.add_archives([fx.generic(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    page = window.standardize_page
+    views = [page.views["model", original] for original in (True, False)]
+    assert [v.on_click for v in views] == [None, None]     # kicad-cli is needed
+    opened = []
+    monkeypatch.setattr(window, "open_model", lambda plan, item, original, view:
+                        opened.append((item.model.name, original)))
+    window.previewer.cli = KicadCli(tmp_path / "kicad-cli")
+    page.drawn = None
+    page._show(changed=True)
+    for view in views:
+        view.open()
+    assert opened == [("SOT-23-3.step", True), ("SOT-23-3.step", False)]
+    assert page.views["footprint", True].on_click is None
+    page.staged[0].plan.footprints[0].model = tmp_path / "x.wrl"        # KiCad would refuse
+    page.drawn = None
+    page._show(changed=True)
+    assert [v.on_click for v in views] == [None, None]
+
+
+def test_a_footprint_to_choose_is_not_an_error(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.add_archives([fx.two_variants(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    assert not window.standardize_page.list.GetItemText(0, 1).startswith("✗")
+    window.go(mw.REVIEW)
+    page = window.review_page
+    assert "⚠ footprint to choose" in page.rows[0][1] and page.rows[0][3] != Dark.ALERT
+
+
+def test_choice_among_several_footprints(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.add_archives([fx.three_sizes(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    page = window.standardize_page
+    (staged,) = page.staged
+    small, large, normal = staged.plan.footprints
+    assert page.names["footprint"].GetValue() == "F"      # the one of the symbol, not the first
+
+    def controls(kind):
+        return [c for c in page.fixes.GetChildren() if type(c) is kind]
+
+    (choice,) = controls(DropDown)
+    boxes = [b for b in controls(wx.CheckBox) if b.GetLabel().startswith("F-")]
+    assert choice.GetStringSelection() == "F"
+    assert [b.GetLabel() for b in boxes] == ["F-L  (smaller pads)", "F-M  (larger pads)"]
+
+    def click(box, on):
+        box.SetValue(on)
+        event = wx.CommandEvent(wx.wxEVT_CHECKBOX, box.GetId())
+        event.SetInt(int(on))
+        box.ProcessEvent(event)
+        _wait(window)
+
+    staged.plan.standard.notes[:] = ["F.step: not checked"] * 3
+    page._toggle_others()
+    assert sum("F.step: not checked" in c.GetLabel() for c in page.fixes.GetChildren()) == 1
+    shared = next(b for b in controls(wx.CheckBox) if "(3 footprints)" in b.GetLabel())
+    rule = next(r.id for r in RULES if r.label.lower() in shared.GetLabel())
+    click(shared, False)                                  # one line for the same fix three times
+    assert [f.applied for f in staged.plan.standard.fixes if f.rule == rule] == [False] * 3
+    boxes = [b for b in controls(wx.CheckBox) if b.GetLabel().startswith("F-")]
+    click(boxes[0], False)
+    assert small.left_out and not large.left_out
+    (choice,) = controls(DropDown)
+    choice._pick(1)
+    wx.GetApp().ProcessPendingEvents()
+    _wait(window)
+    assert staged.plan.linked() == [large] and page.names["footprint"].GetValue() == "F-M"
+    window.go(mw.REVIEW)
+    assert [p.name for p in window.review_page.groups[0].parts] == ["X", "F-M", "F", "F.step"]
+
+
+def test_resolve_all_the_conflicts_with_a_3d_model(window, tmp_path):
+    _configure(window, tmp_path, "Lib")
+    import_archive(fx.generic(tmp_path), window.session.active_library())
+    lib = window.session.active_library()
+    path = lib.fp_dir / "SOT-23-3.kicad_mod"
+    path.write_text(path.read_text(encoding="utf-8").replace("1.1)", "1.2)"), encoding="utf-8")
+    window.session.reload()
+    window.add_archives([tmp_path / "MYPART.zip"])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    window.go(mw.REVIEW)
+    page = window.review_page
+    assert any(p.kind == "model" for g in page.groups for p in g.parts
+               if p.change == "conflict")
+    page.resolve_all("replace")
+    assert window.session.conflicts() == 0 and page.apply_btn.IsEnabled()
+
+
 def test_settings_of_the_standard(window, tmp_path):
     _configure(window, tmp_path, "One")
     window.add_archives([fx.generic(tmp_path)])
@@ -408,6 +572,13 @@ def test_settings_of_the_standard(window, tmp_path):
     assert staged.plan.standard.options["silk_line"] == 0.2
 
     page.open_settings()
+    box, mark = panel.boxes["silkscreen"], panel.lists["silk_mark"]
+    assert box.GetLabel() == "Silkscreen (experimental)" and not box.GetValue()
+    assert mark.GetStringSelection() == "Triangle" and not mark.IsEnabled()
+    window.set_value("silkscreen", True)
+    assert box.GetValue() and mark.IsEnabled()
+    mark._pick(1)
+    assert window.session.standard_values()["silk_mark"] == "dot"
     window.set_value("lines", False)
     assert not panel.fields["silk_line"].IsEnabled()
     window.go(mw.REVIEW)                                  # leaving the page closes them
@@ -694,6 +865,35 @@ def test_kimport_hides_and_closes_with_kicad(window, monkeypatch):
     kicad.windows, kicad.process = None, False  # not Windows: only the process is known
     window.on_kicad_timer(None)
     assert ends == ["closed"] * 2
+
+
+def test_archives_are_still_listed_at_the_next_start(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    ready, waiting = fx.generic(tmp_path), fx.samacsys(tmp_path)
+    window.add_archives([ready])
+    _wait(window)
+    window.session.add_archives([waiting])               # closed before its analysis
+    window.Close(force=True)
+    wx.GetApp().ProcessPendingEvents()
+
+    frame = mw.MainFrame()
+    try:
+        page = frame.import_page
+        assert frame.page == mw.IMPORT and page.list.GetItemCount() == 2
+        end = time.time() + 10
+        while time.time() < end and (frame.search_worker.busy or frame.busy):
+            time.sleep(0.01)
+            wx.GetApp().ProcessPendingEvents()
+        assert [(r.reference, r.status) for r in frame.session.rows] == [
+            ("MYPART", catalog.PENDING), ("TPS62130RGTR", catalog.PENDING)]
+        assert frame.steps.badges[mw.IMPORT] == "2"
+        for i in range(2):
+            page.list.Select(i, on=i == 0)
+        _click(page.import_btn)                          # from its archive, read again
+        _wait(frame)
+        assert [s.reference for s in frame.session.staged()] == ["MYPART"]
+    finally:
+        frame.Close(force=True)
 
 
 def test_work_is_shown_and_lists_can_be_sorted(window, tmp_path):

@@ -43,7 +43,9 @@ registers the library in KiCad.
 - **Standardization**: symbols and footprints follow the
   [KiCad Library Convention](https://klc.kicad.org/) (fields, texts, line widths,
   courtyard), and a misplaced 3D model is laid on its pads. Every fix is shown before
-  and after, and can be left out.
+  and after, and can be left out. A click on the 3D model opens a 3D view on its pads.
+- **Pins checked against pads**: a pin without a pad, or a pad without a pin, is told in red
+  before the import: the footprint is to correct by hand.
 - **Review before writing**: imports and removals wait in the Review step, where the
   whole library is shown as a tree (symbols, footprints, 3D models) with what will
   change, a small drawing of the selected part, and a filter. Nothing is written
@@ -51,6 +53,7 @@ registers the library in KiCad.
 - **Conflict handling, item by item**: replace, keep both, or keep the existing one.
   Files are backed up before they are changed.
 - **Archive history**: one row per archive, with every library that holds it.
+  The archives not imported yet are still there the next time you open kimport.
 - **Downloads watcher**: new archives in the Downloads folder are offered for import.
 - **Command line**: the same features without opening KiCad.
 
@@ -104,8 +107,9 @@ Version 0.10.7, under development. What changed: see the
 | Step | State |
 | --- | --- |
 | Archive import, library management, KiCad integration | Working |
-| Standardize: fields, texts, line widths, courtyard, 3D model position | Working |
-| Standardize: silkscreen, pin 1 mark, pins on the grid, KiCad symbols for simple parts | Planned |
+| Standardize: fields, texts, names, line widths, courtyard, 3D model position | Working |
+| Standardize: silkscreen, pin 1 mark | Experimental, off by default |
+| Standardize: pins on the grid, KiCad symbols for simple parts | Planned |
 | Component search by part number | New, to be tested more |
 | Packaging for the KiCad Plugin and Content Manager | Planned |
 
@@ -113,7 +117,8 @@ Current limits:
 
 - Reopen the project in KiCad to see a newly created library.
 - In KiCad 10 the button only appears in the PCB editor.
-- If an archive offers several footprints for one symbol, you choose the link yourself.
+- If an archive has several footprints and none can be told to be the one of the symbol, you
+  choose it in the Standardize step.
 - The position of a 3D model is not checked when its contacts and pins do not match the pads:
   connectors sunk in a cutout of the board, or models drawn without their pins.
 - A VRML (`.wrl`) model is only imported when the archive has no STEP model for the footprint.

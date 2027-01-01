@@ -1,4 +1,5 @@
-"""Small drawings of symbols and footprints, made by ``kicad-cli`` (SVG).
+"""Small drawings of symbols and footprints, made by ``kicad-cli`` (SVG), and the 3D view of a
+footprint with its model (GLB).
 
 Items already in a library are drawn from the library files. Items of a staged
 import are not written yet: they are drawn from a temporary copy of the plan.
@@ -8,14 +9,16 @@ Drawings are cached until the file they come from changes.
 from __future__ import annotations
 
 import re
+import shutil
 import tempfile
 import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from kimport.importing.plan import ImportPlan
+from kimport.importing.plan import FootprintItem, ImportPlan
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
+from kimport.kicad.scene import Scene, board_around, board_edge, read_glb
 from kimport.kicad.sexpr import dumps
 from kimport.libraries.library import Library
 from kimport.standard import engine as standardize
@@ -63,6 +66,7 @@ class Previewer:
         self._tmp = tempfile.TemporaryDirectory(prefix="kimport_preview_")
         self._cache: Dict[Tuple, bytes] = {}
         self._staged: Dict[Tuple, Tuple[Path, Path]] = {}   # plan -> (.kicad_sym, .pretty)
+        self._scene: Optional[Tuple[Tuple, Scene]] = None   # only the last one: they are large
         self._count = 0
         self._lock = threading.Lock()
         self._files_lock = threading.Lock()
@@ -102,6 +106,28 @@ class Previewer:
             self._cache[key] = self._draw(kind, sym_file if kind == "symbol" else pretty, name)
         return self._cache[key]
 
+    def scene(self, plan: ImportPlan, item: FootprintItem, original: bool = False) -> Scene:
+        """The 3D model of a footprint of a plan, on a board with its pads. ``original``: where
+        it was in the archive."""
+        assert item.model is not None
+        node = standardize.original(plan, item)[1] if original else item.node
+        revision = 0 if original or plan.standard is None else plan.standard.revision
+        key = (id(plan), id(item), revision, original)
+        last = self._scene
+        if last is not None and last[0] == key:
+            return last[1]
+        folder = self._out_dir()
+        folder.mkdir(parents=True)
+        try:
+            board, file = board_around(node, item.model), folder / "view.kicad_pcb"
+            file.write_text(dumps(board), encoding="utf-8")
+            scene = read_glb(self.cli.export_glb(file, folder / "view.glb").read_bytes())
+            scene.meshes.append(board_edge(board))
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        self._scene = (key, scene)
+        return scene
+
     def _plan_files(self, plan: ImportPlan, revision: int, original: bool) -> Tuple[Path, Path]:
         key = (id(plan), revision, original)
         if key not in self._staged:
@@ -124,6 +150,8 @@ class Previewer:
 
     def forget(self, plan: Optional[ImportPlan] = None) -> None:
         """Drop the cached drawings (of one plan, or all)."""
+        if plan is None or self._scene is not None and self._scene[0][0] == id(plan):
+            self._scene = None
         if plan is None:
             self._cache.clear()
             self._staged.clear()
@@ -134,4 +162,5 @@ class Previewer:
 
     def close(self) -> None:
         self._cache.clear()
+        self._scene = None
         self._tmp.cleanup()

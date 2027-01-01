@@ -244,6 +244,3 @@ def _link_symbols(plan: ImportPlan) -> None:
             if item:
                 plan.warnings.append(
                     f"{s.name} pointed to \"{current}\": linked to {s.footprint}")
-        elif plan.footprints:
-            plan.warnings.append(f"{s.name}: footprint to choose manually "
-                                 f"({', '.join(fp_names.values())})")

@@ -39,6 +39,7 @@ from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
 from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
 from kimport.standard import model, placement
+from window.controls import model_view
 from window.controls.activity import ActivityIndicator
 from window.controls.dialogs import ask
 from window.controls.drawings import StepBar
@@ -49,7 +50,7 @@ from window.pages.import_page import ImportPage
 from window.pages.libraries_page import LibrariesPage
 from window.pages.review_page import ReviewPage
 from window.pages.standardize_page import StandardizePage
-from window.worker import Worker
+from window.worker import Collector, Worker
 
 # Longest wait for the current task when closing (seconds).
 SHUTDOWN_TIMEOUT = 60
@@ -72,6 +73,7 @@ class MainFrame(wx.Frame):
         super().__init__(None, title=f"kimport {__version__} - Import components into KiCad")
         self.SetIcons(app_icons())
         self.session = Session(Config.load())
+        self.collector = Collector()               # before the threads
         # Writes and analyses: one at a time, in order.
         self.worker = Worker(on_change=self.update_buttons)
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
@@ -143,6 +145,10 @@ class MainFrame(wx.Frame):
         self.go(IMPORT if self.configured else LIBRARIES)
         if self.session.cfg.problem:
             self.tell("⚠ " + self.session.cfg.problem)
+        missing = self.session.missing_job()       # archives of the last time
+        if missing is not None:
+            self.search_worker.submit(missing, self._archives_checked,
+                                      label="Looking for the archives…")
 
     # ================================================================ display
     @property
@@ -209,8 +215,7 @@ class MainFrame(wx.Frame):
         conflicts = self.session.conflicts()
         self.steps.set_badge(REVIEW, f"⚠ {conflicts}" if conflicts else str(count) if count
                              else "")
-        new = sum(1 for r in self.session.rows
-                  if r.status == catalog.PENDING and r.plan is not None)
+        new = sum(1 for r in self.session.rows if r.status == catalog.PENDING)
         self.steps.set_badge(IMPORT, str(new) if new else "")
         preparing = len(self.session.preparing())
         self.steps.set_badge(STANDARDIZE, str(preparing) if preparing else "")
@@ -287,6 +292,13 @@ class MainFrame(wx.Frame):
             self.import_page.say(f"Analysing {names}…")
             self.import_page.refresh(select=[row for row, _ in jobs])
             self._update_steps()
+
+    def _archives_checked(self, ok: bool, res) -> None:
+        """The archives of the last time were looked for on the disk."""
+        todo = self.session.checked(res) if ok else []
+        if todo and self.configured:
+            self.add_archives(todo)
+        self.refresh()
 
     def _analyzed(self, row: ArchiveRow, ok: bool, res) -> None:
         row = self.session.analyzed(row, ok, res)
@@ -510,8 +522,22 @@ class MainFrame(wx.Frame):
         self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
         self._update_fixes(jobs)
 
-    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool) -> None:
-        self._update_fixes(self.session.set_fix(staged, fix, on))
+    def set_fixes(self, staged: review.StagedImport, fixes: List[standardize.Fix],
+                  on: bool) -> None:
+        self._update_fixes(self.session.set_fixes(staged, fixes, on))
+
+    def link_footprint(self, staged: review.StagedImport, symbol, footprint) -> None:
+        self._update_fixes(self.session.link_footprint(staged, symbol, footprint))
+
+    def leave_out(self, staged: review.StagedImport, footprint, out: bool) -> None:
+        self._update_fixes(self.session.leave_out(staged, footprint, out))
+
+    def rename_item(self, staged: review.StagedImport, kind: str, item, name: str) -> str:
+        """Returns why it is refused, if it is."""
+        error, jobs = self.session.rename_item(staged, kind, item, name)
+        if jobs:
+            self._update_fixes(jobs)
+        return error
 
     def _update_fixes(self, jobs) -> None:
         for staged, job in jobs:
@@ -539,6 +565,26 @@ class MainFrame(wx.Frame):
             return placement.top_view(solids, geo.pads(node), place) if solids and place else None
 
         self._draw(view, job, needs_cli=False)
+
+    def model_opener(self, staged, item, original: bool, view):
+        """What a click on the drawing of a 3D model does: open the 3D view. None where there is
+        nothing to show in 3D (KiCad does not convert the VRML models)."""
+        if (item is None or item.model is None or item.model.suffix.lower() == ".wrl"
+                or not self.previewer.available or not model_view.available()):
+            return None
+        return lambda: self.open_model(staged.plan, item, original, view)
+
+    def open_model(self, plan, item, original: bool, view) -> None:
+        """Show the 3D model of a pending footprint on its pads, in a window of its own."""
+        with model_view.ModelDialog(self, f"{item.model.stem}: {view.caption.split(', ')[-1]}",
+                                    view.svg, view.card) as dialog:
+            def done(ok, res):
+                if dialog:                     # not closed in the meantime
+                    dialog.show_scene(res) if ok else dialog.show_error(str(res))
+
+            self.preview_worker.submit(lambda: self.previewer.scene(plan, item, original), done,
+                                       label="Preparing the 3D view…")
+            dialog.ShowModal()
 
     def _draw(self, view, job, needs_cli: bool = True) -> None:
         """Run ``job`` in the background, then show the drawing it returns in ``view`` (an
@@ -666,6 +712,7 @@ class MainFrame(wx.Frame):
             self.preview_worker.shutdown(timeout=5)
             self.fix_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
+        self.collector.stop()
         self.session.close()
         self.previewer.close()
         evt.Skip()

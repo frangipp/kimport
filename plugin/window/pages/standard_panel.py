@@ -33,6 +33,7 @@ class StandardPanel(wx.Panel):
         self.session, self.window, self.on_close = session, window, on_close
         self.boxes: Dict[str, wx.CheckBox] = {}
         self.fields: Dict[str, wx.TextCtrl] = {}
+        self.lists: Dict[str, DropDown] = {}
         self.klc: list = []                        # values of the convention, beside ours
         self.shown = ""                            # configuration on display
         self._typed: Dict[str, float] = {}         # values to apply once the user stops
@@ -91,11 +92,14 @@ class StandardPanel(wx.Panel):
         for rule in RULES:
             if rule.kind not in kinds:
                 continue
-            col.Add(self._box(rule.id, rule.label, rule.help), 0, wx.TOP, 8)
+            label = f"{rule.label} (experimental)" if rule.experimental else rule.label
+            col.Add(self._box(rule.id, label, rule.help), 0, wx.TOP, 8)
             under = wx.BoxSizer(wx.VERTICAL)       # its values, further to the right
             grid = wx.FlexGridSizer(cols=4, vgap=3, hgap=6)
             for s in rule.settings:
-                if not isinstance(s.default, bool):
+                if s.choices:
+                    under.Add(self._list(s), 0, wx.TOP, 3)
+                elif not isinstance(s.default, bool):
                     self._field(grid, s)
             if grid.GetItemCount():
                 under.Add(grid, 0, wx.TOP, 3)
@@ -124,6 +128,17 @@ class StandardPanel(wx.Panel):
                   wx.StaticText(self.body, label=s.unit), klc):
             grid.Add(w, 0, wx.ALIGN_CENTER_VERTICAL)
 
+    def _list(self, s: Setting) -> wx.Sizer:
+        choice = DropDown(self.body, [label for _, label in s.choices])
+        choice.SetToolTip(s.help)
+        choice.Bind(wx.EVT_CHOICE, lambda e: self._then(
+            self.window.set_value, s.id, s.choices[choice.GetSelection()][0]))
+        self.lists[s.id] = choice
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        row.Add(wx.StaticText(self.body, label=s.label), 0, wx.ALIGN_CENTER_VERTICAL | wx.RIGHT, 6)
+        row.Add(choice)
+        return row
+
     # ------------------------------------------------------------ display
     def refresh(self) -> None:
         session = self.session
@@ -144,10 +159,12 @@ class StandardPanel(wx.Panel):
         for key, field in self.fields.items():
             if (other or not field.HasFocus()) and self._number(key) != values[key]:
                 field.ChangeValue(f"{values[key]:g}")
+        for key, choice in self.lists.items():
+            choice.SetSelection([c for c, _ in SETTINGS[key].choices].index(values[key]))
         for rule in RULES:
             set_enabled(self.boxes[rule.id], mine)
             for s in rule.settings:
-                set_enabled(self.boxes.get(s.id) or self.fields[s.id],
+                set_enabled(self.boxes.get(s.id) or self.lists.get(s.id) or self.fields[s.id],
                             mine and bool(values[rule.id]))
         for text in self.klc:
             text.SetForegroundColour(Dark.MUTED)
