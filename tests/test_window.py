@@ -43,12 +43,12 @@ def window(tmp_path, monkeypatch):
     app.ProcessPendingEvents()
 
 
-@pytest.mark.parametrize("origin, note", [("feature/x, 1a2b3c4", " (feature/x, 1a2b3c4)"),
+@pytest.mark.parametrize("origin, note", [("branch x | 1a2b3c4", " - branch x | 1a2b3c4"),
                                           ("", "")])
 def test_title_tells_the_branch(monkeypatch, request, origin, note):
     monkeypatch.setattr(checkout, "origin", lambda root: origin)
     frame = request.getfixturevalue("window")
-    assert frame.GetTitle() == f"kimport {__version__}{note} - Import components into KiCad"
+    assert frame.GetTitle() == f"kimport {__version__} - Import components into KiCad{note}"
 
 
 def _wait(frame):

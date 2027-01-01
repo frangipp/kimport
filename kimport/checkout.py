@@ -15,14 +15,15 @@ BRANCH = "ref: refs/heads/"
 
 
 def title_note(root: Optional[Path] = None) -> str:
-    """``" (branch, commit)"``, or nothing on ``main`` and in a released version."""
+    """``" - branch NAME | COMMIT"``, or nothing on ``main`` and in a released version."""
     text = origin(root or Path(__file__).resolve().parents[1])
-    return f" ({text})" if text else ""
+    return f" - {text}" if text else ""
 
 
 def origin(root: Path) -> str:
-    """Branch and commit of ``root``, the folder that holds the ``kimport`` package. Only the
-    commit if git is on no branch. Empty on ``main``, or if it is not known."""
+    """Branch and commit of ``root``, the folder that holds the ``kimport`` package. The
+    kind of branch (``feature/``) is left out. Only the commit if git is on no
+    branch. Empty on ``main``, or if it is not known."""
     try:
         if (root / INSTALLED_FROM).is_file():
             return (root / INSTALLED_FROM).read_text(encoding="utf-8").strip()
@@ -36,12 +37,13 @@ def _read_git(git: Path) -> str:
         git = git.parent / git.read_text(encoding="utf-8").strip()[len("gitdir: "):]
     head = (git / "HEAD").read_text(encoding="utf-8").strip()
     if not head.startswith(BRANCH):
-        return head[:7]
+        return f"commit {head[:7]}"
     branch = head[len(BRANCH):]
     if branch == "main":
         return ""
     commit = _commit(git, head[len("ref: "):])
-    return f"{branch}, {commit[:7]}" if commit else branch
+    name = branch.partition("/")[2] or branch
+    return f"branch {name} | {commit[:7]}" if commit else f"branch {name}"
 
 
 def _commit(git: Path, ref: str) -> str:

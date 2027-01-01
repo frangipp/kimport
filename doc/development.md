@@ -49,10 +49,10 @@ Close KiCad, run `tools/install_plugin.py` again (see the [README](../README.md)
 restart. The script copies `plugin/` and `kimport/` into KiCad's plugins folder; `--dest`
 selects another folder.
 
-The title of the window shows the branch and the commit that were installed, for example
-`kimport 0.10.7 (feature/3d-view, 1a2b3c4)`. On `main`, and in a release, it shows the version
-only. Changes that are not committed are not told. A `.zip` downloaded from GitHub does not know
-its branch either.
+The title of the window ends with the branch and the commit that were installed: for
+`feature/3d-view`, `- branch 3d-view | 1a2b3c4`. On `main`, and in a release, it does not.
+Changes that are not committed are not told. A `.zip` downloaded from GitHub does not know its
+branch either.
 
 To leave your own settings alone, start a second KiCad with its own folders: set
 `KICAD_CONFIG_HOME`, `KICAD_DOCUMENTS_HOME`, `KICAD_CACHE_HOME`, `KIMPORT_CONFIG`, `TEMP`

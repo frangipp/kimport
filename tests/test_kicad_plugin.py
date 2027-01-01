@@ -87,14 +87,14 @@ def test_branch_and_commit_of_a_checkout(tmp_path):
         return checkout.origin(_git(tmp_path / name, head, **files))
 
     assert origin("branch", "ref: refs/heads/feature/x",
-                  refs__heads__feature__x=COMMIT) == "feature/x, 1a2b3c4"
+                  refs__heads__feature__x=COMMIT) == "branch x | 1a2b3c4"
     packed = {"packed-refs": f"# pack-refs with: peeled\n{OTHER} refs/heads/feature/x-2\n"
                              f"{COMMIT} refs/heads/feature/x"}
-    assert origin("packed", "ref: refs/heads/feature/x", **packed) == "feature/x, 1a2b3c4"
-    assert origin("detached", COMMIT) == "1a2b3c4"
+    assert origin("packed", "ref: refs/heads/feature/x", **packed) == "branch x | 1a2b3c4"
+    assert origin("detached", COMMIT) == "commit 1a2b3c4"
     assert origin("main", "ref: refs/heads/main", refs__heads__main=COMMIT) == ""
     assert checkout.title_note(tmp_path / "main") == ""
-    assert checkout.title_note(tmp_path / "branch") == " (feature/x, 1a2b3c4)"
+    assert checkout.title_note(tmp_path / "branch") == " - branch x | 1a2b3c4"
     assert checkout.origin(tmp_path / "release") == ""                # no .git at all
 
 
@@ -105,14 +105,14 @@ def test_branch_and_commit_of_a_worktree(tmp_path):
     side.mkdir()
     (side / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'side'}\n",
                                encoding="utf-8")
-    assert checkout.origin(side) == "side, 1a2b3c4"
+    assert checkout.origin(side) == "branch side | 1a2b3c4"
 
 
 def test_installed_plugin_knows_its_branch(tmp_path, monkeypatch):
-    monkeypatch.setattr(checkout, "_read_git", lambda git: "feature/x, 1a2b3c4")
+    monkeypatch.setattr(checkout, "_read_git", lambda git: "branch x | 1a2b3c4")
     target = install_plugin.install(tmp_path, None)
     monkeypatch.undo()
-    assert checkout.origin(target) == "feature/x, 1a2b3c4"
+    assert checkout.origin(target) == "branch x | 1a2b3c4"
     monkeypatch.setattr(checkout, "_read_git", lambda git: "")        # installed again from main
     assert checkout.origin(install_plugin.install(tmp_path, None)) == ""
 
