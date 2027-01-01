@@ -23,7 +23,7 @@ from typing import Callable, List, Set
 
 import wx
 
-from kimport import __version__
+from kimport import __version__, checkout
 from kimport.app.config import Config
 from kimport.app.preview import Previewer
 from kimport.app.session import Session
@@ -69,7 +69,8 @@ RESTART_NOTE = ("⚠ Restart KiCad to see the change in its libraries (for a loc
 class MainFrame(wx.Frame):
     def __init__(self, native_dark: bool = False):
         THEME["native"] = native_dark              # before any control is built
-        super().__init__(None, title=f"kimport {__version__} - Import components into KiCad")
+        super().__init__(None, title=f"kimport {__version__} - Import components into KiCad"
+                                     f"{checkout.title_note()}")
         self.SetIcons(app_icons())
         self.session = Session(Config.load())
         # Writes and analyses: one at a time, in order.

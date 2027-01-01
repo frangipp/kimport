@@ -32,6 +32,7 @@ never the opposite.
 Each folder is a layer: it uses only those listed before it, and `files.py` (atomic writes,
 path comparison, free names). One exception: a library profile takes the name of the default configuration
 from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line, is on top.
+`checkout.py` uses nothing: it finds the git branch and commit shown in the title of the window.
 
 `kicad/`, the files and programs of KiCad:
 

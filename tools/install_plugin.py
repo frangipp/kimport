@@ -25,6 +25,7 @@ from typing import Optional
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from kimport import checkout  # noqa: E402
 from kimport.kicad.env import find_kicad_cli, plugins_dir  # noqa: E402
 
 FOLDER = "io.github.kimport.importer"
@@ -61,6 +62,7 @@ def install(base: Path, pythonw: Optional[Path]) -> Path:
     skip = shutil.ignore_patterns("__pycache__")
     shutil.copytree(ROOT / "plugin", target, ignore=skip)
     shutil.copytree(ROOT / "kimport", target / "kimport", ignore=skip)
+    (target / checkout.INSTALLED_FROM).write_text(checkout.origin(ROOT), encoding="utf-8")
     if pythonw:
         use_launcher(target, pythonw)
     return target

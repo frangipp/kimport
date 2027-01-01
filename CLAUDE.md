@@ -70,6 +70,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Symbol and footprint contents | `kimport/kicad/items.py`, `sexpr.py` | `test_sexpr.py`, `test_import.py` |
 | Conversions and drawings by KiCad | `kimport/kicad/kicadcli.py`, `kimport/app/preview.py`, `plugin/window/controls/drawings.py` | `test_kicadcli.py` |
 | Button, start from KiCad, open project | `tools/install_plugin.py`, `plugin/plugin.json`, `plugin/kimport_action.py`, `kimport/kicad/api.py`, `env.py` | `test_kicad_plugin.py` |
+| Branch and commit in the title of the window | `kimport/checkout.py`, `tools/install_plugin.py`, `plugin/window/main_window.py` | `test_kicad_plugin.py`, `test_window.py` |
 | Look of the window | `plugin/window/controls/` | `test_controls.py`, `test_window.py` |
 | Promises of the README on the files of the user | "Why an LLM?" in `README.md` | `test_safety.py` |
 | Tests run by GitHub, badge | `.github/workflows/tests.yml`, [doc/development.md](doc/development.md) | |
