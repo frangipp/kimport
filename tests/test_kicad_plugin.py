@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import install_plugin
+from kimport import checkout
 from kimport.kicad import api as kicad_api, env as kicad_env
 from kimport.kicad.api import decode, encode
 from kimport.kicad.env import KICAD_EXES, KicadProcess, find_ancestor, process_alive
@@ -67,6 +68,53 @@ def test_installed_plugin_is_complete(tmp_path):
         assert (target / action["entrypoint"]).is_file()
     launcher = (target / install_plugin.LAUNCHER).read_text(encoding="utf-8")
     assert f'"{exe}" "%~dp0kimport_action.py"' in launcher
+
+
+COMMIT, OTHER = "1a2b3c4" + "0" * 33, "9f8e7d6" + "0" * 33
+
+
+def _git(root: Path, head: str, **files: str) -> Path:
+    """A made-up checkout: HEAD, and other files of git (``__`` stands for ``/``)."""
+    for name, text in {"HEAD": head, **files}.items():
+        path = root / ".git" / name.replace("__", "/")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text + "\n", encoding="utf-8")
+    return root
+
+
+def test_branch_and_commit_of_a_checkout(tmp_path):
+    def origin(name, head, **files):
+        return checkout.origin(_git(tmp_path / name, head, **files))
+
+    assert origin("branch", "ref: refs/heads/feature/x",
+                  refs__heads__feature__x=COMMIT) == "feature/x, 1a2b3c4"
+    packed = {"packed-refs": f"# pack-refs with: peeled\n{OTHER} refs/heads/feature/x-2\n"
+                             f"{COMMIT} refs/heads/feature/x"}
+    assert origin("packed", "ref: refs/heads/feature/x", **packed) == "feature/x, 1a2b3c4"
+    assert origin("detached", COMMIT) == "1a2b3c4"
+    assert origin("main", "ref: refs/heads/main", refs__heads__main=COMMIT) == ""
+    assert checkout.title_note(tmp_path / "main") == ""
+    assert checkout.title_note(tmp_path / "branch") == " (feature/x, 1a2b3c4)"
+    assert checkout.origin(tmp_path / "release") == ""                # no .git at all
+
+
+def test_branch_and_commit_of_a_worktree(tmp_path):
+    main = _git(tmp_path / "main", "ref: refs/heads/main", refs__heads__side=COMMIT,
+                worktrees__side__HEAD="ref: refs/heads/side", worktrees__side__commondir="../..")
+    side = tmp_path / "side"
+    side.mkdir()
+    (side / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'side'}\n",
+                               encoding="utf-8")
+    assert checkout.origin(side) == "side, 1a2b3c4"
+
+
+def test_installed_plugin_knows_its_branch(tmp_path, monkeypatch):
+    monkeypatch.setattr(checkout, "_read_git", lambda git: "feature/x, 1a2b3c4")
+    target = install_plugin.install(tmp_path, None)
+    monkeypatch.undo()
+    assert checkout.origin(target) == "feature/x, 1a2b3c4"
+    monkeypatch.setattr(checkout, "_read_git", lambda git: "")        # installed again from main
+    assert checkout.origin(install_plugin.install(tmp_path, None)) == ""
 
 
 def test_find_kicad_ancestor_through_venv_launcher():

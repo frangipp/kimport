@@ -12,6 +12,7 @@ import pytest
 wx = pytest.importorskip("wx")
 
 import fixtures as fx  # noqa: E402
+from kimport import __version__, checkout  # noqa: E402
 from kimport.app.config import Config  # noqa: E402
 from kimport.app.session import Session  # noqa: E402
 from kimport.importing import catalog  # noqa: E402
@@ -40,6 +41,14 @@ def window(tmp_path, monkeypatch):
     yield frame
     frame.Close(force=True)
     app.ProcessPendingEvents()
+
+
+@pytest.mark.parametrize("origin, note", [("feature/x, 1a2b3c4", " (feature/x, 1a2b3c4)"),
+                                          ("", "")])
+def test_title_tells_the_branch(monkeypatch, request, origin, note):
+    monkeypatch.setattr(checkout, "origin", lambda root: origin)
+    frame = request.getfixturevalue("window")
+    assert frame.GetTitle() == f"kimport {__version__}{note} - Import components into KiCad"
 
 
 def _wait(frame):
