@@ -78,7 +78,7 @@ def place_model(plan: ImportPlan, state: State, options, item: FootprintItem, na
               f"{verdict.placement} (pads with a contact or a pin: {verdict.current:.0%} → "
               f"{verdict.best:.0%})", verdict.sure, note=verdict.note)
     state.fixes.append(fix)
-    if state.choices.get(fix.key, fix.sure):
+    if state.ticked(fix):
         fix.applied = True
         ki.place_model(fp, item.model.name, verdict.placement.offset, verdict.placement.rotate)
     return fp

@@ -653,6 +653,22 @@ def test_the_drawing_is_the_one_of_the_archive(monkeypatch):
     assert {(round(x), round(y)) for x, y, _ in case} == set(outline)
 
 
+def test_a_doubtful_position_is_ticked_until_the_user_unticks_it(monkeypatch):
+    solids = [_block(-3, -1.5, 0, 2.5, 1.5, 4), PINS[0], PINS[1]]
+    solids = _moved(solids, Placement((7, 0, 0), (90, 0, 0)))
+    monkeypatch.setattr("kimport.standard.model.read_solids", lambda path: solids)
+    plan = _plan(footprints=[parse(
+        '(footprint "F" (pad "1" thru_hole rect (at -2 -1) (size 1.6 1.6) (drill 1)) '
+        '(pad "2" thru_hole circle (at -2 1) (size 1.6 1.6) (drill 1)))')])
+    plan.footprints[0].model = Path("F.step")
+    fix = _fixes(plan)["model"]
+    assert fix.applied and fix.doubtful and not fix.sure and "pin 1" in fix.note
+    assert ki.footprint_models(plan.footprints[0].node)
+    plan.standard.choices[fix.key] = False
+    assert not _fixes(plan)["model"].applied
+    assert not ki.footprint_models(plan.footprints[0].node)
+
+
 def test_the_pegs_give_the_position():
     """A PCIe connector: its pegs are lower than its contacts, and not in the middle."""
     pegs = [_block(x - .3, .7, -2, x + .3, 1.3, 0.5) for x in (-1, .5)]

@@ -51,8 +51,10 @@ has nothing to do for now.
    archive is no longer there.
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
-   then tick them. Below the drawings come, in this order, the pins that do not match the pads
-   (in red), what to check, then the main changes; the others are listed on request. One line
+   then tick them. The position of a 3D model is ticked already: untick it if it is wrong.
+   In the list, a component is red when its pins do not match the pads, and yellow when it
+   has something to check. Below the drawings come, in this order, the pins that do not match
+   the pads (in red), what to check, then the main changes; the others are listed on request. One line
    stands for all the footprints that get the same fix. The names of the symbol, footprint and 3D model can be changed above the
    drawings. **Settings…** shows the configuration that the library follows. Click a
    drawing to enlarge it, or the one of the 3D model to see it [in 3D](#3d-view). See [Standardization](#standardization).
@@ -239,7 +241,8 @@ import, a small list chooses which one is shown. A name that another item of the
 refused. A name that the library has already is a conflict, to resolve in the Review step.
 
 **3D model position.** Works for surface mount parts, through-hole parts, and parts with both.
-The fix is ticked when one place clearly fits. It is not ticked when you have to decide:
+The fix is always ticked. It is in yellow when kimport is not sure: look at the model, and untick
+the fix if the place of the archive was better. The reasons are:
 
 - "several angles fit: check where pin 1 is": the pins also go in the other way round, and
   neither the model nor the drawing of the footprint tells which way is right. Compare the

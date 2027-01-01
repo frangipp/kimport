@@ -40,13 +40,16 @@ mount parts need nothing special.
 
 ## What the user sees
 
+The fix is always ticked (`State.ticked`). One that is not sure is in yellow, and so is the
+component in the list: the user looks at it, and unticks it if it is wrong.
+
 | Result | In the list of fixes |
 | --- | --- |
 | The current place is good, even if the pins hold the part above the board | A line says so, nothing to do |
-| One place serves at least 90 % of the pads | Fix, ticked |
-| Several angles fit, and nothing tells which one (step 8) | Fix, not ticked: "check where pin 1 is" |
-| The pins are in the holes at the wrong height | Fix, not ticked: "only the height looks wrong" |
-| Pins in every hole, or at least 60 % of the pads, but less than 90 % | Fix, not ticked |
+| One place serves at least 90 % of the pads | Fix, sure |
+| Several angles fit, and nothing tells which one (step 8) | Fix, in yellow: "check where pin 1 is" |
+| The pins are in the holes at the wrong height | Fix, in yellow: "only the height looks wrong" |
+| Pins in every hole, or at least 60 % of the pads, but less than 90 % | Fix, in yellow |
 | Anything else | "not checked", the model stays where it is |
 
 If the angle of the archive is among those that fit, it is kept without a question.
@@ -73,7 +76,7 @@ At the top of `placement.py`, in millimetres:
 
 ## Results
 
-344 footprints from the archives of suppliers: 188 already good, 79 corrected and ticked, 63 to
+344 footprints from the archives of suppliers: 188 already good, 79 corrected and sure, 63 to
 confirm, 14 not checked. The corrections were looked at in 3D, for one footprint per archive.
 
 379 official KiCad models (206 with pins, 173 surface mount), put in a wrong place on purpose:
@@ -88,7 +91,7 @@ confirm, 14 not checked. The corrections were looked at in 3D, for one footprint
 | Not checked | 11 | 12 |
 
 "Another height" is mostly parts that KiCad holds above the board. Among those turned round or
-wrong, 3 and 8 were ticked: look at the result before "Apply".
+wrong, 3 and 8 were sure, so not in yellow: look at the result before "Apply".
 
 ## Mistakes that were corrected
 
@@ -104,7 +107,7 @@ wrong, 3 and 8 were ticked: look at the result before "Apply".
 ## Known limits
 
 - **Direction of a symmetric part.** Pins alone do not tell it, and the drawing of the footprint
-  does not always help: the fix is then not ticked.
+  does not always help: the fix is then in yellow.
 - **Connectors sunk in a cutout of the board** (`2340901-1`, `USB4520`): the part goes below the
   board without a hole. Nothing is proposed.
 - **Flanges and screws under the board** are taken for the bottom of the case: 5 connectors of
@@ -112,6 +115,6 @@ wrong, 3 and 8 were ticked: look at the result before "Apply".
 - **Leads and tab more than 0.12 mm apart in height**: the higher ones do not count. For
   `SIHFR120` (0.25 mm), 2 pads of 3 are touched, and the place of the archive is kept.
 - **Height of a part already in its holes.** For the terminal block `LIB_282837-2`, the height
-  proposed is wrong (not ticked).
+  proposed is wrong (in yellow).
 - **Models without pins**, or with pins that do not match the holes: not checked.
 - Only quarter turns are tried, and scaled or VRML models are not checked.
