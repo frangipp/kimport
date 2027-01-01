@@ -147,7 +147,7 @@ def test_removal_of_selected_parts_only(cfg, dl):
 
     rep = review.apply_changes(lib, Importer(lib), [], changes.removals["A"])
     assert lib.symbol_names() == [] and lib.footprint_names() == ["QFN50P300X300X100-17N"]
-    assert (lib.model_dir / "TPS62130RGTR.stp").is_file()
+    assert (lib.model_dir / "TPS62130RGTR.step").is_file()
     assert rep.removed == ["symbol A:TPS62130RGTR"]
 
 

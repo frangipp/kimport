@@ -194,7 +194,10 @@ class Library:
         """Copy a 3D model. Returns the final path (reuses an identical file)."""
         dst = self.model_dir / name
         if dst.exists():
-            if filecmp.cmp(src, dst, shallow=False):
+            same = filecmp.cmp(src, dst, shallow=False)
+            if same or overwrite:
+                self._fix_case(dst)
+            if same:
                 return dst
             if overwrite:
                 self._backup(dst)
@@ -204,6 +207,17 @@ class Library:
         shutil.copy2(src, tmp)
         os.replace(tmp, dst)
         return dst
+
+    def _fix_case(self, path: Path) -> None:
+        """On Windows, ``part.step`` is also found under the name ``part.STEP``: write it as
+        asked. The footprints that use the old name still find it."""
+        names = [p.name for p in path.parent.iterdir()]
+        if path.name not in names:
+            for name in names:
+                if name.lower() == path.name.lower():
+                    self._backup(path.with_name(name))
+                    os.replace(path.with_name(name), path)
+                    return
 
     def remove(self, comp: Component) -> List[str]:
         """Remove a component: symbols (except those a remaining symbol derives from),
