@@ -55,7 +55,7 @@ has nothing to do for now.
    (in red), what to check, then the main changes; the others are listed on request. One line
    stands for all the footprints that get the same fix. The names of the symbol, footprint and 3D model can be changed above the
    drawings. **Settings…** shows the configuration that the library follows. Click a
-   drawing to enlarge it. See [Standardization](#standardization).
+   drawing to enlarge it, or the one of the 3D model to see it [in 3D](#3d-view). See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
    - Components are grouped: symbol, footprint, 3D model. A small hollow circle marks
      the ones added outside kimport; the kimport icon marks the imported ones; a blue
@@ -240,7 +240,7 @@ refused. A name that the library has already is a conflict, to resolve in the Re
 
 **3D model position.** The fix is not ticked for you when kimport is not sure: less than 90 %
 of the pads are under a contact, or the part fits at several angles and nothing shows where
-pin 1 is. Look at the drawing from above, then tick it. The position is not checked, and a
+pin 1 is. Look at the drawing from above or at the [3D view](#3d-view), then tick it. The position is not checked, and a
 line says why, when:
 
 - the footprint has through-hole pads;
@@ -360,6 +360,19 @@ boards may use them.
 STEP is preferred. A VRML model (`.wrl`) is used only when there is no STEP: KiCad shows it in
 3D, but leaves it out when you export the board to STEP. Some of these files are written in
 metres, and KiCad would draw them as a dot: the footprint then gets the right scale.
+
+### 3D view
+
+In the Standardize step, click the drawing of the 3D model, before or after the fixes: a window
+shows the model on a small board, with the pads and the silkscreen of the footprint. Drag to
+turn, drag with the right button to move, use the wheel to zoom, double click to reset the view. The
+buttons give the usual views, and **2D drawing** the drawing from above.
+**Orthographic** removes the perspective, to compare sizes and alignments; the choice is kept
+until kimport closes.
+
+KiCad prepares the view (`kicad-cli` is needed): about a second, up to ten for a very detailed model.
+A VRML model cannot be shown, because KiCad does not convert it. The texts of the footprint are
+left out, and the board is thinner than a real one under a small surface-mount part.
 
 ### Paths
 

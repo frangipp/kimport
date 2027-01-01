@@ -68,6 +68,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Standardize: 3D model position | `kimport/standard/model.py`, `placement.py`, `step_model.py` | `test_standardize.py` |
 | Standardize page | `plugin/window/pages/standardize_page.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
 | Symbol and footprint contents | `kimport/kicad/items.py`, `sexpr.py` | `test_sexpr.py`, `test_import.py` |
+| 3D view | `kimport/kicad/scene.py`, `kimport/app/preview.py`, `plugin/window/controls/model_view.py` | `test_scene.py`, `test_kicadcli.py`, `test_window.py` |
 | Conversions and drawings by KiCad | `kimport/kicad/kicadcli.py`, `kimport/app/preview.py`, `plugin/window/controls/drawings.py` | `test_kicadcli.py` |
 | Button, start from KiCad, open project | `tools/install_plugin.py`, `plugin/plugin.json`, `plugin/kimport_action.py`, `kimport/kicad/api.py`, `env.py` | `test_kicad_plugin.py` |
 | Branch and commit in the title of the window | `kimport/checkout.py`, `tools/install_plugin.py`, `plugin/window/main_window.py` | `test_kicad_plugin.py`, `test_window.py` |

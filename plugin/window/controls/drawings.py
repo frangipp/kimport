@@ -189,15 +189,19 @@ class SvgView(wx.Panel):
         self._bitmap: Optional[wx.Bitmap] = None           # the drawing, at the size shown
         self._fit = (0, 0)
         self.message = ""
+        self.on_click: Optional[Callable[[], None]] = None     # instead of a large drawing
         self.request: object = None      # last drawing asked for, see MainFrame._draw
         self.SetBackgroundStyle(wx.BG_STYLE_PAINT)
         self.SetMinSize(self.FromDIP(wx.Size(*size)))
         self.Bind(wx.EVT_PAINT, self._paint)
         self.Bind(wx.EVT_SIZE, lambda e: self.Refresh())
-        self.Bind(wx.EVT_LEFT_UP, self._enlarge)
+        self.Bind(wx.EVT_LEFT_UP, lambda e: self.open())
 
-    def _enlarge(self, _) -> None:
-        """A click shows the drawing in a large window."""
+    def open(self) -> None:
+        """A click shows the drawing in a large window, or does ``on_click``."""
+        if self.on_click is not None:
+            self.on_click()
+            return
         if not self.svg or isinstance(self.GetParent(), wx.Dialog):
             return
         with wx.Dialog(self, title=self.caption,
@@ -215,15 +219,22 @@ class SvgView(wx.Panel):
     def set_svg(self, data: Optional[bytes], message: str = "", reason: str = "") -> None:
         """Show a drawing, or ``message`` if there is none (``reason``: in the tooltip)."""
         if data is not None and data == self.svg:
+            self._show_click(reason)
             return
         self._bitmap = None
         self.svg = data if data and self._render(data, 16, 16, 1) else None
         if data and not self.svg:
             message = message or "cannot display the drawing"
         self.message = message
-        self.SetToolTip("Click to enlarge" if self.svg else reason[:500])
-        self.SetCursor(wx.Cursor(wx.CURSOR_MAGNIFIER) if self.svg else wx.NullCursor)
+        self._show_click(reason)
         self.Refresh()
+
+    def _show_click(self, reason: str) -> None:
+        """Tell what a click does, if it does something."""
+        self.SetToolTip("Click to see it in 3D" if self.on_click else
+                        "Click to enlarge" if self.svg else reason[:500])
+        self.SetCursor(wx.Cursor(wx.CURSOR_MAGNIFIER) if self.svg or self.on_click
+                       else wx.NullCursor)
 
     @staticmethod
     def _render(data: bytes, max_w: int, max_h: int, density: float) -> Optional[wx.Bitmap]:

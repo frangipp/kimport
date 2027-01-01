@@ -43,7 +43,8 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `pins.py` | Units and pins of a symbol, pad numbers of a pin | Change anything |
 | `geometry.py` | Positions and sizes of pads and drawings; outline of the part (`body_box`), without the marks beside it | Change anything |
 | `tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
-| `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
+| `scene.py` | 3D view: the small board given to `kicad-cli`, the triangles read from its answer | Change the footprint received |
+| `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings, 3D view | Be required: the import works without it, except for legacy formats |
 | `api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
 | `env.py` | KiCad folders, executables and parent process | |
 
@@ -104,7 +105,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `archive_list.py` | Keeps the archives that are in no library yet from one start to the next | Copy or touch the archives |
 | `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
 | `finder.py` | `Finder`: the search by part number, its results and its jobs | Import `wx`, ask questions |
-| `preview.py` | Cached drawings of symbols and footprints | Write in a library |
+| `preview.py` | Cached drawings of symbols and footprints, last 3D view | Write in a library |
 
 ### Window (`plugin/`)
 
@@ -118,7 +119,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role |
 | --- | --- |
 | `main_window.py` | `MainFrame`: step band, active library; runs the jobs of the session, asks the questions, tells the pages to redraw |
-| `worker.py` | Background threads. A task may have a label (`submit(..., label="Searching EasyEDA…")`): `activity()` lists those still running, for the animated sign |
+| `worker.py` | Background threads. A task may have a label (`submit(..., label="Searching EasyEDA…")`): `activity()` lists those still running, for the animated sign. `Collector`: garbage collection in the UI thread only |
 
 `window/pages/`:
 
@@ -137,6 +138,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `cover.py` | What is behind a panel shown over a page |
 | `widgets.py` | Shared controls: banner (messages and questions at the top of the window), lists, logs, copyable texts, path fields |
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
+| `model_view.py` | 3D view turned with the mouse, and its window |
 | `button_list.py` | List with small buttons at the start of each row |
 | `dialogs.py` | Questions asked in several places |
 | `activity.py` | `Spinner` (turning ring, `start`/`stop`) and `ActivityIndicator` (spinner and text that follow a function giving the labels of the tasks). The window shows one in the band, fed by `MainFrame.tasks` |
@@ -238,6 +240,10 @@ the same kind of plan from an existing library.
   of its faces is tried, with a few moves (centred on the body, on the pads). The score is the
   share of the pads under a corner of the model that touches the board, or under the centre of
   a contact larger than its pad. From 90 %, the fix is sure; under 60 %, nothing is proposed.
+- **KiCad builds the 3D view, kimport only shows it.** `kicad-cli` puts the footprint and its model
+  on a small board and gives the triangles (GLB file). They are drawn with OpenGL 1.1, called
+  through `ctypes`: KiCad's Python has the drawing area (`wx.glcanvas`), not the `OpenGL` package.
+  Without OpenGL or `kicad-cli`, a click enlarges the 2D drawing.
 - **Configurations are flat.** One value per rule and per setting (`rules.py`), kept in the
   settings file next to the libraries, which only name the one they follow. A missing or
   unusable value is replaced by the one of kimport.
@@ -258,6 +264,10 @@ the same kind of plan from an existing library.
   On closing, the current task is given time to finish and the pending ones are dropped.
   Drawings, searches and the fixes ticked by the user have their own threads, so they never
   wait behind an import.
+- **Objects of the window die in the UI thread.** Python may run its garbage collector in any
+  thread, and wxWidgets crashes if a bitmap or an OpenGL context is destroyed outside the UI
+  thread. So `Collector` turns the automatic collection off and does it from a timer, and
+  the 3D window gives its context back when it closes.
 - **The window stays free.** A result coming from the background redraws the page in front
   only. `engine.compute` works on copies, in the background; `engine.commit` puts
   the result in the plan, in the UI thread. "Apply" waits for the last result.

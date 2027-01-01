@@ -1,5 +1,6 @@
 """Controls of the window and its background worker, each one alone."""
 
+import gc
 import threading
 import time
 
@@ -10,7 +11,7 @@ wx = pytest.importorskip("wx")
 from window.controls.cover import Cover  # noqa: E402
 from window.controls.theme import Dark  # noqa: E402
 from window.controls.widgets import DropDown, line_colour  # noqa: E402
-from window.worker import Worker  # noqa: E402
+from window.worker import Collector, Worker  # noqa: E402
 
 
 def test_log_line_colours():
@@ -176,3 +177,32 @@ def test_what_is_behind_a_panel_is_the_page_as_it_is_now():
             assert seen[channel] > 50 and sum(seen) == seen[channel]
     finally:
         frame.Destroy()
+
+
+def test_garbage_is_collected_in_the_ui_thread_only():
+    """A bitmap or an OpenGL context destroyed by another thread crashes kimport on Windows."""
+    app = wx.GetApp() or wx.App(False)  # noqa: F841
+    seen, done = [], threading.Event()
+
+    def note(phase, _):
+        seen.append(threading.current_thread() is threading.main_thread())
+
+    def litter():
+        for _ in range(20_000):                    # far more than what starts a collection
+            loop = []
+            loop.append(loop)
+        done.set()
+
+    gc.callbacks.append(note)
+    collector = Collector()
+    worker = Worker()
+    try:
+        worker.submit(litter, lambda ok, r: None)
+        assert done.wait(10) and worker.shutdown(timeout=10)
+        assert seen == []
+        collector.Notify()
+        assert seen and all(seen)
+    finally:
+        gc.callbacks.remove(note)
+        collector.stop()
+    assert gc.isenabled()

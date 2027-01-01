@@ -39,6 +39,7 @@ from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
 from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
 from kimport.standard import model, placement
+from window.controls import model_view
 from window.controls.activity import ActivityIndicator
 from window.controls.dialogs import ask
 from window.controls.drawings import StepBar
@@ -49,7 +50,7 @@ from window.pages.import_page import ImportPage
 from window.pages.libraries_page import LibrariesPage
 from window.pages.review_page import ReviewPage
 from window.pages.standardize_page import StandardizePage
-from window.worker import Worker
+from window.worker import Collector, Worker
 
 # Longest wait for the current task when closing (seconds).
 SHUTDOWN_TIMEOUT = 60
@@ -73,6 +74,7 @@ class MainFrame(wx.Frame):
                                      f"{checkout.title_note()}")
         self.SetIcons(app_icons())
         self.session = Session(Config.load())
+        self.collector = Collector()               # before the threads
         # Writes and analyses: one at a time, in order.
         self.worker = Worker(on_change=self.update_buttons)
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
@@ -565,6 +567,26 @@ class MainFrame(wx.Frame):
 
         self._draw(view, job, needs_cli=False)
 
+    def model_opener(self, staged, item, original: bool, view):
+        """What a click on the drawing of a 3D model does: open the 3D view. None where there is
+        nothing to show in 3D (KiCad does not convert the VRML models)."""
+        if (item is None or item.model is None or item.model.suffix.lower() == ".wrl"
+                or not self.previewer.available or not model_view.available()):
+            return None
+        return lambda: self.open_model(staged.plan, item, original, view)
+
+    def open_model(self, plan, item, original: bool, view) -> None:
+        """Show the 3D model of a pending footprint on its pads, in a window of its own."""
+        with model_view.ModelDialog(self, f"{item.model.stem}: {view.caption.split(', ')[-1]}",
+                                    view.svg, view.card) as dialog:
+            def done(ok, res):
+                if dialog:                     # not closed in the meantime
+                    dialog.show_scene(res) if ok else dialog.show_error(str(res))
+
+            self.preview_worker.submit(lambda: self.previewer.scene(plan, item, original), done,
+                                       label="Preparing the 3D view…")
+            dialog.ShowModal()
+
     def _draw(self, view, job, needs_cli: bool = True) -> None:
         """Run ``job`` in the background, then show the drawing it returns in ``view`` (an
         SvgView). Only the last drawing asked for a view is shown."""
@@ -691,6 +713,7 @@ class MainFrame(wx.Frame):
             self.preview_worker.shutdown(timeout=5)
             self.fix_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
+        self.collector.stop()
         self.session.close()
         self.previewer.close()
         evt.Skip()

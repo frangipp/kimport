@@ -451,6 +451,33 @@ def test_names_in_the_standardize_step(window, tmp_path):
     assert field.GetValue() == "SMALL" and "already a footprint" in page.log.GetValue()
 
 
+def test_a_click_on_the_3d_model_opens_the_3d_view(window, tmp_path, monkeypatch):
+    if not mw.model_view.available():
+        pytest.skip("no OpenGL")
+    _configure(window, tmp_path, "One")
+    window.add_archives([fx.generic(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    page = window.standardize_page
+    views = [page.views["model", original] for original in (True, False)]
+    assert [v.on_click for v in views] == [None, None]     # kicad-cli is needed
+    opened = []
+    monkeypatch.setattr(window, "open_model", lambda plan, item, original, view:
+                        opened.append((item.model.name, original)))
+    window.previewer.cli = KicadCli(tmp_path / "kicad-cli")
+    page.drawn = None
+    page._show(changed=True)
+    for view in views:
+        view.open()
+    assert opened == [("SOT-23-3.step", True), ("SOT-23-3.step", False)]
+    assert page.views["footprint", True].on_click is None
+    page.staged[0].plan.footprints[0].model = tmp_path / "x.wrl"        # KiCad would refuse
+    page.drawn = None
+    page._show(changed=True)
+    assert [v.on_click for v in views] == [None, None]
+
+
 def test_a_footprint_to_choose_is_not_an_error(window, tmp_path):
     _configure(window, tmp_path, "One")
     window.add_archives([fx.two_variants(tmp_path)])
