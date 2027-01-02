@@ -134,6 +134,8 @@ def test_an_older_kicad_gives_the_name_of_the_project(monkeypatch, tmp_path):
     assert kicad_api.ask_project_dir() is None                        # no such file
     settings.parent.mkdir()
     history = [str(p) for p in (other / "Other.kicad_pro", demo / "Demo.kicad_pro")]
+    for path in history:
+        Path(path).write_text("{}")
     settings.write_text(json.dumps({"system": {"open_projects": history[:1],
                                                "file_history": history}}), encoding="utf-8")
     assert kicad_api.ask_project_dir() == demo                        # of the same name only
@@ -237,6 +239,65 @@ def test_find_kicad_ancestor_through_venv_launcher():
     assert find_ancestor(50, table, KICAD_EXES) == 30
     assert find_ancestor(40, {40: (1, "explorer.exe"), 1: (0, "x")}, KICAD_EXES) is None
     assert process_alive(os.getpid())
+
+
+def test_projects_with_the_same_name(monkeypatch, tmp_path):
+    """Open in two KiCad for example: the lock file tells which ones are open."""
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path))
+    projects = [tmp_path / name / "Demo.kicad_pro" for name in ("a", "b", "c")]
+    for p in projects:
+        p.parent.mkdir()
+        p.write_text("{}")
+    a, b, c = (p.parent for p in projects)
+    (tmp_path / "10.0").mkdir()
+    (tmp_path / "10.0" / "kicad.json").write_text(json.dumps(
+        {"system": {"open_projects": [str(projects[1])], "file_history": [*map(str, projects)]}}))
+    find = kicad_api.recent_project
+    assert find("Demo") == str(b) and find("Demo", str(a)) == str(a) and find("Other") is None
+    (c / "~Demo.kicad_pro.lck").write_text("{}")
+    assert find("Demo") == str(c) and find("Demo", str(a)) == str(c)      # a was closed
+    (a / "~Demo.kicad_pro.lck").write_text("{}")
+    assert find("Demo", str(a)) == str(a) and find("Demo", str(c)) == str(c)
+
+
+def test_project_in_the_title_of_kicad():
+    for title, name in (("my board \u2014 KiCad 10.0", "my board"), ("a-b \u2014 KiCad", "a-b"),
+                        ("x [y] [Lecture seule] \u2014 KiCad 10.0", "x [y]"),
+                        ("my board [x/] \u2014 PCB Editor", ""), ("KiCad 10.0", "")):
+        assert kicad_env.project_in_title(title) == name
+    assert kicad_env.shown_project(None) == ""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="both KiCad have one address: Windows only")
+def test_each_kimport_follows_its_own_kicad(monkeypatch, tmp_path):
+    """The second KiCad gives the address of the first one, which refuses its token."""
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path))
+    monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{tmp_path / 'api.sock'}")
+    code = ("import ctypes, os, sys; print(os.getpid()); u = ctypes.windll.user32; "
+            "u.CreateWindowExW.restype = ctypes.c_void_p; "
+            "u.CreateWindowExW(0, 'STATIC', sys.argv[1] + chr(0x2014) + ' KiCad 10.0', 0x10CF0000, "
+            "0, 0, 200, 200, None, None, None, None); print('open', flush=True); "
+            "sys.stdin.readline()")
+    paths, programs = [], []
+    try:
+        for name in "One", "Two":
+            paths.append(tmp_path / name.lower() / f"{name}.kicad_pro")
+            paths[-1].parent.mkdir()
+            paths[-1].write_text("{}")
+            programs.append(subprocess.Popen([sys.executable, "-c", code, f"{name} "], text=True,
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+        (tmp_path / "10.0").mkdir()
+        (tmp_path / "10.0" / "kicad.json").write_text(
+            json.dumps({"system": {"file_history": [*map(str, paths)]}}))
+        for program, path in zip(programs, paths):
+            pid = int(program.stdout.readline())
+            assert program.stdout.readline().strip() == "open"
+            assert kicad_api.ask_project_dir(pid=pid) == path.parent
+            assert kicad_api.open_project_dir(str(tmp_path), pid) == path.parent
+    finally:
+        for program in programs:
+            program.kill()
+            program.communicate()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="windows of a process: Windows only")

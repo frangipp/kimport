@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -226,7 +227,7 @@ class KicadProcess:
         if platform.system() != "Windows":
             return None
         if self._window is None or not _shows(self._window, self.pid):
-            self._window = _window_of(self.pid)
+            self._window = next(iter(_windows_of(self.pid, only_first=True)), None)
         return self._window is not None
 
 
@@ -242,16 +243,39 @@ def _shows(window: int, pid: int) -> bool:
             and user32.GetWindowTextLengthW(wintypes.HWND(window)) > 0)
 
 
-def _window_of(pid: int) -> Optional[int]:
+def _windows_of(pid: int, only_first: bool = False) -> List[int]:
     import ctypes
     from ctypes import wintypes
-    found = []
+    found: List[int] = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def look(window, _):
         if _shows(window, pid):
             found.append(window)
-        return not found                        # the first one is enough
+        return not (found and only_first)
 
     ctypes.windll.user32.EnumWindows(look, 0)
-    return found[0] if found else None
+    return found
+
+
+def _title(window: int) -> str:
+    """Given by Windows: it does not wait for the program."""
+    import ctypes
+    from ctypes import wintypes
+    text = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.user32.GetWindowTextW(wintypes.HWND(window), text, len(text))
+    return text.value
+
+
+def project_in_title(title: str) -> str:
+    """``my_board — KiCad 10.0`` or ``my_board [Read Only] — KiCad 10.0``: title of the main
+    window. The editors end with their own name."""
+    found = re.fullmatch(r"(.+?)(?: \[[^\]]*\])? \u2014 KiCad(?: \d\S*)?", title)
+    return found[1] if found else ""
+
+
+def shown_project(pid: Optional[int]) -> str:
+    """Name of the project in the main window of this KiCad, on Windows. Empty if unknown."""
+    if pid is None or platform.system() != "Windows":
+        return ""
+    return next(filter(None, (project_in_title(_title(w)) for w in _windows_of(pid))), "")

@@ -295,7 +295,11 @@ class MainFrame(wx.Frame):
         """Ask KiCad which project it has open: the user may have changed it there. One question
         at a time."""
         if api.from_kicad() and not self.project_worker.busy:
-            self.project_worker.submit(api.ask_project_dir, self._project_seen)
+            self.project_worker.submit(self._project_job(api.ask_project_dir), self._project_seen)
+
+    def _project_job(self, ask) -> Callable[[], Optional[Path]]:
+        current, pid = self.kicad_project, self.kicad.pid if self.kicad else None
+        return lambda: ask(current, pid)
 
     def _project_seen(self, ok: bool, res) -> None:
         if ok and res is not None and not same_folder(str(res), self.kicad_project):
@@ -334,7 +338,7 @@ class MainFrame(wx.Frame):
                 self.tell("No open project found: kimport must be started from the PCB editor or "
                           "the schematic editor. Choose the folder manually.")
 
-        self.search_worker.submit(api.open_project_dir, found, label="Asking KiCad…")
+        self.search_worker.submit(self._project_job(api.open_project_dir), found, label="Asking KiCad…")
 
     def open_project(self, folder: str) -> None:
         """Work in another project, with its own libraries. Asks first if something would be

@@ -700,7 +700,7 @@ def test_each_project_shows_its_libraries(window, tmp_path, monkeypatch):
     window.stage(list(window.session.rows))
     _wait(window)
     window.go(mw.LIBRARIES)
-    monkeypatch.setattr(mw.api, "open_project_dir", lambda: other)
+    monkeypatch.setattr(mw.api, "open_project_dir", lambda *_: other)
     window.find_project()                                 # "Project open in KiCad"
     _wait_search(window)
     assert "1 change not applied yet" in window.banner.text
@@ -736,7 +736,7 @@ def test_message_when_kicad_opens_another_project(window, tmp_path, monkeypatch)
     window.go(mw.IMPORT)
     monkeypatch.setenv("KICAD_API_SOCKET", "ipc://none")
     now = [None]
-    monkeypatch.setattr(mw.api, "ask_project_dir", lambda: now[0])
+    monkeypatch.setattr(mw.api, "ask_project_dir", lambda *_: now[0])
 
     def watch(project):
         now[0] = project

@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
-from kimport.kicad.env import config_dir
+from kimport.kicad.env import config_dir, shown_project
 
 DOCTYPE_PCB, DOCTYPE_PROJECT = 3, 6
 STATUS_OK = 1
@@ -205,9 +205,20 @@ def launch_project_dir() -> Optional[Path]:
     return Path(folder) if folder and os.path.isdir(folder) else None
 
 
-def ask_project_dir(timeout: float = 3.0) -> Optional[Path]:
-    """Ask KiCad which project is open now. None if it does not say. It answers from its UI
-    thread: a dialog open there makes it wait, on Windows without any limit of time."""
+def ask_project_dir(current: str = "", pid: Optional[int] = None, timeout: float = 3.0
+                    ) -> Optional[Path]:
+    """Which project is open now in the KiCad that launched kimport (process ``pid``)? None if
+    there is no way to know. ``current``: the last answer.
+
+    On Windows, the title of its window comes first: when two KiCad are open, both give the
+    address of the first one, which refuses the token of the other. Otherwise KiCad answers from
+    its UI thread: a dialog open there makes it wait, on Windows without any limit of time."""
+    name = shown_project(pid)
+    folder = (recent_project(name, current) if name else None) or _asked(current, timeout)
+    return Path(folder) if folder and os.path.isdir(folder) else None
+
+
+def _asked(current: str, timeout: float) -> Optional[str]:
     address, token = os.environ.get("KICAD_API_SOCKET"), os.environ.get("KICAD_API_TOKEN", "")
     if not address:
         return None
@@ -219,29 +230,34 @@ def ask_project_dir(timeout: float = 3.0) -> Optional[Path]:
             return nothing                # an older KiCad, or no board open
 
     folder, name = ask(project_request, project_answer, ("", ""))
-    folder = (folder or ask(open_documents_request, project_path, None)
-              or (recent_project(name) if name else None))
-    return Path(folder) if folder and os.path.isdir(folder) else None
+    return (folder or ask(open_documents_request, project_path, None)
+            or (recent_project(name, current) if name else None))
 
 
-def recent_project(name: str) -> Optional[str]:
-    """Folder of the last project of this name that KiCad has opened."""
+def recent_project(name: str, current: str = "") -> Optional[str]:
+    """Folder of the project of this name that is open: ``current``, or one of the last that KiCad
+    has opened. Several may have this name: KiCad puts a lock beside those that are open."""
+    paths = [Path(current, f"{name}.kicad_pro")] if current else []
     try:
         system = json.loads((config_dir() / "kicad.json").read_text(encoding="utf-8"))["system"]
-        paths = [p for key in ("open_projects", "file_history") for p in system.get(key) or ()]
-        return next((str(Path(p).parent) for p in paths if Path(p).stem == name), None)
+        paths += [Path(p) for key in ("open_projects", "file_history")
+                  for p in system.get(key) or ()]
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return None                       # being written: the next time
+        pass                              # being written: the next time
+    named = [p for p in paths if p.stem == name and p.is_file()]
+    is_open = [p for p in named if p.with_name(f"~{p.name}.lck").exists()]
+    return str((is_open or named)[0].parent) if named else None
 
 
-def open_project_dir(timeout: float = 3.0) -> Optional[Path]:
-    """Folder of the project open now in the KiCad that launched the plugin. If KiCad does not
-    say in time, the one it was launched from. None outside KiCad."""
+def open_project_dir(current: str = "", pid: Optional[int] = None, timeout: float = 3.0
+                     ) -> Optional[Path]:
+    """Folder of the project open now in the KiCad that launched the plugin. If it is not known
+    in time, the one it was launched from. None outside KiCad."""
     if not from_kicad():
         return None
     found: List[Optional[Path]] = []
     # Reading a Windows pipe has no timeout: it is left to a thread.
-    thread = threading.Thread(target=lambda: found.append(ask_project_dir(timeout)),
+    thread = threading.Thread(target=lambda: found.append(ask_project_dir(current, pid, timeout)),
                               name="kimport-api", daemon=True)
     thread.start()
     thread.join(timeout)
