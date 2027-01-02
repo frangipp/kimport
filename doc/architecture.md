@@ -354,8 +354,8 @@ of the project: the folder comes from the open board, else from the list of the 
 `kicad.json`, which KiCad writes as soon as it opens one.
 
 On Windows, two KiCad open at the same time give the same address, which only reaches the first one:
-it refuses the token of the other. So there, kimport first reads the name of the project in the
-title of the main window of its own KiCad, and finds the folder in `kicad.json`.
+it refuses the token of the other. So there, kimport first reads the variable `KIPRJMOD` in the
+process of its own KiCad, which KiCad changes each time it opens a project (`env.project_of`).
 
 Each project has its own libraries in `config.json`: `project_dir`, `libraries` and `active` are those
 of the open project, `projects` holds the others. Two windows can be open on two projects, so

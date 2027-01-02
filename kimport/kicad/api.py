@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
-from kimport.kicad.env import config_dir, shown_project
+from kimport.kicad.env import config_dir, project_of
 
 DOCTYPE_PCB, DOCTYPE_PROJECT = 3, 6
 STATUS_OK = 1
@@ -210,11 +210,10 @@ def ask_project_dir(current: str = "", pid: Optional[int] = None, timeout: float
     """Which project is open now in the KiCad that launched kimport (process ``pid``)? None if
     there is no way to know. ``current``: the last answer.
 
-    On Windows, the title of its window comes first: when two KiCad are open, both give the
-    address of the first one, which refuses the token of the other. Otherwise KiCad answers from
-    its UI thread: a dialog open there makes it wait, on Windows without any limit of time."""
-    name = shown_project(pid)
-    folder = (recent_project(name, current) if name else None) or _asked(current, timeout)
+    On Windows, its process tells. The API cannot: when two KiCad are open, both give the address
+    of the first one, which refuses the token of the other. Elsewhere KiCad answers from its UI
+    thread: a dialog open there makes it wait."""
+    folder = project_of(pid) or _asked(current, timeout)
     return Path(folder) if folder and os.path.isdir(folder) else None
 
 
