@@ -728,6 +728,58 @@ def test_window_opens_on_the_project_of_kicad(tmp_path, monkeypatch, request):
             frame.Close(force=True)
 
 
+def test_message_when_kicad_opens_another_project(window, tmp_path, monkeypatch):
+    _configure(window, tmp_path, "One")
+    here, other = tmp_path / "project", tmp_path / "other"
+    other.mkdir()
+    window.kicad_project = str(here)
+    window.go(mw.IMPORT)
+    monkeypatch.setenv("KICAD_API_SOCKET", "ipc://none")
+    now = [None]
+    monkeypatch.setattr(mw.api, "ask_project_dir", lambda: now[0])
+
+    def watch(project):
+        now[0] = project
+        window.watch_project()
+        end = time.time() + 10
+        while window.project_worker.busy and time.time() < end:
+            time.sleep(0.01)
+            wx.GetApp().ProcessPendingEvents()
+
+    note = window.project_note
+    watch(None)                                           # a dialog is open in KiCad
+    watch(here)
+    assert not note.open
+    watch(other)
+    assert note.IsShown() and str(other) in note.text and not window.restart.IsShown()
+    buttons = note.buttons
+    watch(other)
+    assert note.buttons is buttons                        # not drawn again each time
+    window.tell("Something else")
+    assert window.banner.IsShown() and not note.IsShown() and not window.restart.IsShown()
+    window.drop_question()
+    _click(buttons[1])                                    # "Stay here"
+    watch(other)
+    assert not note.open and window.configured
+    assert window.restart.IsShown()                       # it waited behind
+
+    watch(here)
+    watch(other)                                          # opened again: asked again
+    _click(note.buttons[0])
+    assert window.session.cfg.project_dir == str(other) and not window.configured
+    assert window.page == mw.LIBRARIES and not note.open
+    window.libraries_page.choose_project(str(here))       # the user's choice: nothing to say
+    watch(other)
+    assert window.session.cfg.project_dir == str(here) and not note.open
+
+
+def test_kicad_had_no_project_at_start(window, tmp_path, monkeypatch):
+    monkeypatch.setenv("KICAD_API_SOCKET", "ipc://none")
+    window._project_seen(True, tmp_path / "project")
+    assert window.libraries_page.project.GetPath() == str(tmp_path / "project")
+    assert not window.project_note.open
+
+
 def test_detect_the_libraries_of_the_user(window, tmp_path, monkeypatch):
     for name, models in ("Power", "../libs/3d"), ("Logic", "../gone/3d"):
         fx.local_library(tmp_path / "libs", name, models)

@@ -24,7 +24,7 @@ from typing import Callable, List, Optional, Set, Tuple
 import wx
 
 from kimport import __version__, checkout
-from kimport.app.config import Config
+from kimport.app.config import Config, same_folder
 from kimport.app.preview import Previewer
 from kimport.app.session import Session, first_settings
 from kimport.importing import catalog, review
@@ -60,6 +60,8 @@ SHUTDOWN_TIMEOUT = 60
 # kimport closes even if its process goes on (seconds).
 KICAD_CHECK = 200
 KICAD_GONE = 5
+# How often KiCad is asked which project is open (milliseconds).
+PROJECT_CHECK = 2000
 STEPS = ("Libraries", "Import", "Standardize", "Review")
 LIBRARIES, IMPORT, STANDARDIZE, REVIEW = range(4)
 # KiCad 10 reads the library tables when it starts or opens the project, and writes its own
@@ -83,6 +85,9 @@ class MainFrame(wx.Frame):
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
         self.preview_worker = Worker(threads=2)    # drawings: never wait behind an import
         self.search_worker = Worker(threads=4)     # searches and downloads
+        self.project_worker = Worker()             # waits for KiCad, when a dialog is open there
+        self.kicad_project = str(project or "")    # the last one that KiCad had open
+        self.keep_project = False                  # the user does not want to follow KiCad to it
         self._fetching: Set[Found] = set()         # results being downloaded
         self._search_note = ""                     # what was done with a result, for the log
         self._look_later = False                   # asked while kimport was writing
@@ -113,8 +118,9 @@ class MainFrame(wx.Frame):
         self.notice.SetForegroundColour(Dark.WARN)
         v.Add(self.notice, 0, wx.LEFT | wx.RIGHT, 10)
         self.restart = Banner(panel)           # KiCad must be restarted
-        self.banner = Banner(panel, behind=self.restart)       # last message or question
-        for banner in (self.restart, self.banner):
+        self.project_note = Banner(panel, behind=self.restart)     # KiCad has another project
+        self.banner = Banner(panel, behind=self.project_note)      # last message or question
+        for banner in (self.restart, self.project_note, self.banner):
             v.Add(banner, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
 
         self.book = wx.Simplebook(panel)
@@ -145,6 +151,10 @@ class MainFrame(wx.Frame):
         self.Bind(wx.EVT_TIMER, self.on_kicad_timer, self.kicad_timer)
         if self.kicad:
             self.kicad_timer.Start(KICAD_CHECK)
+        self.project_timer = wx.Timer(self)
+        self.Bind(wx.EVT_TIMER, lambda e: self.watch_project(), self.project_timer)
+        if api.from_kicad():
+            self.project_timer.Start(PROJECT_CHECK)
         self.Bind(wx.EVT_CLOSE, self.on_close)
         self.Bind(wx.EVT_ACTIVATE, self.on_activate)
         self.activity.watch(self.tasks)
@@ -153,8 +163,6 @@ class MainFrame(wx.Frame):
         self.go(IMPORT if self.configured else LIBRARIES)
         if self.session.cfg.problem:
             self.tell("⚠ " + self.session.cfg.problem)
-        if project is None and api.from_kicad():
-            self.find_project(quiet=True)
         missing = self.session.missing_job()       # archives of the last time
         if missing is not None:
             self.search_worker.submit(missing, self._archives_checked,
@@ -283,12 +291,46 @@ class MainFrame(wx.Frame):
         if self.page == LIBRARIES and self.configured:
             self.search_worker.submit(self.session.sizes_job(), show)
 
-    def find_project(self, quiet: bool = False) -> None:
+    def watch_project(self) -> None:
+        """Ask KiCad which project it has open: the user may have changed it there. One question
+        at a time."""
+        if api.from_kicad() and not self.project_worker.busy:
+            self.project_worker.submit(api.ask_project_dir, self._project_seen)
+
+    def _project_seen(self, ok: bool, res) -> None:
+        if ok and res is not None and not same_folder(str(res), self.kicad_project):
+            first, self.kicad_project = not self.kicad_project, str(res)
+            self.keep_project = False
+            if first:                              # KiCad had none when it launched kimport
+                self.libraries_page.choose_project(self.kicad_project)
+        self._note_project()
+
+    def _note_project(self) -> None:
+        """Invite the user to follow KiCad to its project, unless they said no."""
+        now, here = self.kicad_project, self.session.cfg.project_dir
+        if not now or self.keep_project or same_folder(now, here) or same_folder(
+                now, self.libraries_page.project.GetPath()):
+            self.project_note.hide()
+            return
+        text = (f"KiCad has another project open now: {now}\n"
+                f"kimport is still on {here or 'no project'}.")
+        if not self.project_note.open or text != self.project_note.text:
+            self.project_note.show(text, (
+                ("Switch to this project", lambda: self.libraries_page.choose_project(now)),
+                ("Stay here", self._stay)))
+
+    def _stay(self) -> None:
+        """Until KiCad opens another project again."""
+        self.keep_project = True
+        self.libraries_page.stay()
+        self._note_project()
+
+    def find_project(self) -> None:
         """Ask KiCad which project is open now, and open it here."""
         def found(ok: bool, res) -> None:
             if ok and res is not None:
                 self.libraries_page.choose_project(str(res))
-            elif not quiet:
+            else:
                 self.tell("No open project found: kimport must be started from the PCB editor or "
                           "the schematic editor. Choose the folder manually.")
 
@@ -299,7 +341,7 @@ class MainFrame(wx.Frame):
         lost."""
         page, session = self.libraries_page, self.session
         waiting = session.changes.count()
-        stay = ("Stay in this project", page.stay)
+        stay = ("Stay in this project", self._stay)
         if self.busy:
             page.stay()
             self.tell("A task is running. Choose the project again when it has finished.")
@@ -334,6 +376,8 @@ class MainFrame(wx.Frame):
         if not self.configured:
             self.go(LIBRARIES)
         self.measure()
+        self.keep_project = not same_folder(folder, self.kicad_project)     # the user chose
+        self._note_project()
 
     def detect_libraries(self, project: Optional[Path], folder: Optional[Path],
                          show: Callable[[bool, object], None]) -> None:
@@ -707,6 +751,7 @@ class MainFrame(wx.Frame):
         evt.Skip()
         if evt.GetActive():
             self.look()
+            self.watch_project()
 
     def look(self) -> None:
         """Look if the active library was changed outside kimport, show it, and keep it as a
@@ -914,8 +959,10 @@ class MainFrame(wx.Frame):
                 return
         self.timer.Stop()
         self.kicad_timer.Stop()
+        self.project_timer.Stop()
         self.Hide()
         with wx.BusyCursor():
+            self.project_worker.shutdown(timeout=0)    # it only waits for an answer
             self.search_worker.shutdown(timeout=1)     # it writes nothing in a library
             self.preview_worker.shutdown(timeout=5)
             self.fix_worker.shutdown(timeout=5)

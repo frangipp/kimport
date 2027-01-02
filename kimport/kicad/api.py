@@ -1,18 +1,21 @@
-"""One question to KiCad's IPC API: which project is open?
+"""Questions to KiCad's IPC API: which project is open?
 
 KiCad gives the plugin the address of its API (``KICAD_API_SOCKET``) and a token. The
 API speaks protobuf messages over the nng "request/reply" protocol. The official client
-(``kicad-python``) needs compiled packages that KiCad does not ship; the single request
-used here is short enough to be written by hand, with the standard library only.
+(``kicad-python``) needs compiled packages that KiCad does not ship; the two requests
+used here are short enough to be written by hand, with the standard library only.
 
-Only the PCB editor can answer. But KiCad also leaves the folder of its project in the environment
-of the programs it starts (``KIPRJMOD``), from any editor: see ``launch_project_dir``.
+Since KiCad 10.0.7, ``ExpandTextVariables`` gives the folder of the project, even if no editor is
+open. Before, only the PCB editor tells it, with ``GetOpenDocuments``. KiCad also leaves this folder
+in the environment of the programs it starts (``KIPRJMOD``): see ``launch_project_dir``.
 
 Message layout (``kiapi.common``, KiCad 10)::
 
     ApiRequest   header=1 {kicad_token=1, client_name=2}  message=2 (Any)
     ApiResponse  header=1  status=2 {status=1, error_message=2}  message=3 (Any)
     Any          type_url=1  value=2
+    ExpandTextVariables          document=1 {type=1}  text=2  expand_env_vars=3
+    ExpandTextVariablesResponse  text=1
     GetOpenDocuments          type=1
     GetOpenDocumentsResponse  documents=1 {type=1, board_filename=4, project=5 {name=1, path=2}}
 """
@@ -27,10 +30,10 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Union
 
-DOCTYPE_PCB = 3
+DOCTYPE_PCB, DOCTYPE_PROJECT = 3, 6
 STATUS_OK = 1
 CLIENT_NAME = "kimport"
-_TYPE_URL = "type.googleapis.com/kiapi.common.commands.GetOpenDocuments"
+_TYPES = "type.googleapis.com/kiapi.common.commands."
 _REQ, _REP = 0x30, 0x31          # nng protocol numbers
 
 
@@ -104,20 +107,36 @@ def _text(message: Dict[int, list], number: int) -> str:
     return values[-1].decode("utf-8", "replace") if values else ""
 
 
+def _request(token: str, command: str, content: bytes) -> bytes:
+    return encode({1: encode({1: token, 2: CLIENT_NAME}), 2: encode({1: _TYPES + command, 2: content})})
+
+
+def project_request(token: str) -> bytes:
+    return _request(token, "ExpandTextVariables",
+                    encode({1: encode({1: DOCTYPE_PROJECT}), 2: "${KIPRJMOD}", 3: 1}))
+
+
 def open_documents_request(token: str) -> bytes:
-    command = encode({1: DOCTYPE_PCB})
-    return encode({1: encode({1: token, 2: CLIENT_NAME}),
-                   2: encode({1: _TYPE_URL, 2: command})})
+    return _request(token, "GetOpenDocuments", encode({1: DOCTYPE_PCB}))
 
 
-def project_path(response: bytes) -> Optional[str]:
-    """Project folder of the first open board in the answer."""
+def _content(response: bytes) -> Dict[int, list]:
     message = decode(response)
     status = _sub(message, 2)
     if status.get(1, [0])[-1] != STATUS_OK:
         raise KicadApiError(_text(status, 2) or "KiCad refused the request")
-    documents = decode(_sub(message, 3).get(2, [b""])[-1])
-    for doc in documents.get(1, []):
+    return decode(_sub(message, 3).get(2, [b""])[-1])
+
+
+def expanded_path(response: bytes) -> Optional[str]:
+    """Answer to ``project_request``. Before 10.0.7, KiCad gives the text back as it is."""
+    path = _text(_content(response), 1)
+    return path if path and not path.startswith("$") else None
+
+
+def project_path(response: bytes) -> Optional[str]:
+    """Answer to ``open_documents_request``: project folder of the first open board."""
+    for doc in _content(response).get(1, []):
         path = _text(_sub(decode(doc), 5), 2)
         if path:
             return path
@@ -179,26 +198,31 @@ def launch_project_dir() -> Optional[Path]:
     return Path(folder) if folder and os.path.isdir(folder) else None
 
 
-def open_project_dir(timeout: float = 3.0) -> Optional[Path]:
-    """Folder of the project whose board is open now in the KiCad that launched the plugin. If
-    KiCad does not say (no board open, or a dialog that blocks it), the one it was launched from.
-    None outside KiCad."""
-    address = os.environ.get("KICAD_API_SOCKET")
+def ask_project_dir(timeout: float = 3.0) -> Optional[Path]:
+    """Ask KiCad which project is open now. None if it does not say. It answers from its UI
+    thread: a dialog open there makes it wait, on Windows without any limit of time."""
+    address, token = os.environ.get("KICAD_API_SOCKET"), os.environ.get("KICAD_API_TOKEN", "")
     if not address:
         return None
-    found: List[Path] = []
-
-    def ask() -> None:
+    for message, read in ((project_request, expanded_path), (open_documents_request, project_path)):
         try:
-            token = os.environ.get("KICAD_API_TOKEN", "")
-            path = project_path(request(address, open_documents_request(token), timeout))
-            if path:
-                found.append(Path(path))
-        except Exception:  # noqa: BLE001 - optional information, never blocks the window
-            pass
+            path = read(request(address, message(token), timeout))
+        except (KicadApiError, OSError, ValueError, struct.error):
+            continue                      # an older KiCad, or no board open
+        if path and os.path.isdir(path):
+            return Path(path)
+    return None
 
+
+def open_project_dir(timeout: float = 3.0) -> Optional[Path]:
+    """Folder of the project open now in the KiCad that launched the plugin. If KiCad does not
+    say in time, the one it was launched from. None outside KiCad."""
+    if not from_kicad():
+        return None
+    found: List[Optional[Path]] = []
     # Reading a Windows pipe has no timeout: it is left to a thread.
-    thread = threading.Thread(target=ask, name="kimport-api", daemon=True)
+    thread = threading.Thread(target=lambda: found.append(ask_project_dir(timeout)),
+                              name="kimport-api", daemon=True)
     thread.start()
     thread.join(timeout)
-    return found[0] if found else launch_project_dir()
+    return found[0] if found and found[0] else launch_project_dir()

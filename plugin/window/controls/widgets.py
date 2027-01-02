@@ -57,16 +57,21 @@ class Banner(wx.Panel):
             self.open = False
             self._place()
 
+    def _covered(self) -> bool:
+        return self.front is not None and (self.front.open or self.front._covered())
+
     def _place(self) -> None:
-        """Show or hide this banner and the one behind, in one drawing: otherwise Windows
+        """Show or hide this banner and those behind, in one drawing: otherwise Windows
         would move the page below together with the pixels of a banner drawn over it."""
         parent = self.GetParent()
         parent.Freeze()
         try:
-            for banner in filter(None, (self, self.behind)):
-                banner.Show(banner.open and not (banner.front and banner.front.open))
+            banner, hidden = self, self._covered()
+            while banner is not None:
+                banner.Show(banner.open and not hidden)
                 if banner.IsShown():
                     banner._wrap()
+                banner, hidden = banner.behind, hidden or banner.open
             parent.Layout()
         finally:
             parent.Thaw()

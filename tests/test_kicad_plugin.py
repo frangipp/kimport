@@ -42,6 +42,27 @@ def test_request_layout():
     assert decode(encode({1: 300})) == {1: [300]}                     # number on several bytes
 
 
+def test_project_without_an_editor():
+    """KiCad 10.0.7 and later: the folder, even if only the main window is open."""
+    message = decode(kicad_api.project_request("secret"))
+    command = decode(message[2][0])
+    assert command[1] == [b"type.googleapis.com/kiapi.common.commands.ExpandTextVariables"]
+    assert decode(command[2][0]) == {1: [b"\x08\x06"], 2: [b"${KIPRJMOD}"], 3: [1]}
+    assert kicad_api.expanded_path(_answer(encode({1: "C:/Zoé/Demo"}), {1: 1})) == "C:/Zoé/Demo"
+    assert kicad_api.expanded_path(_answer(encode({1: "${KIPRJMOD}"}), {1: 1})) is None   # older
+    assert kicad_api.expanded_path(_answer(b"", {1: 1})) is None                      # no project
+
+
+def test_an_older_kicad_tells_the_project_of_the_board(monkeypatch, tmp_path):
+    board = encode({1: kicad_api.DOCTYPE_PCB, 5: encode({1: "Demo", 2: str(tmp_path)})})
+    answers = [_answer(encode({1: "${KIPRJMOD}"}), {1: 1}), _answer(encode({1: board}), {1: 1}),
+               _answer(b"", {1: 5, 2: "unknown"}), _answer(b"", {1: 5, 2: "no board"})]
+    monkeypatch.setattr(kicad_api, "request", lambda *_: answers.pop(0))
+    monkeypatch.setenv("KICAD_API_SOCKET", "ipc://x")
+    assert kicad_api.ask_project_dir() == tmp_path
+    assert kicad_api.ask_project_dir() is None and not answers
+
+
 def test_no_project_outside_kicad(monkeypatch, tmp_path):
     monkeypatch.delenv("KICAD_API_SOCKET", raising=False)
     assert kicad_api.open_project_dir() is None

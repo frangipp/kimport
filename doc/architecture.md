@@ -46,7 +46,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `variables.py` | Path variables of KiCad: where a path of a table or of a footprint leads | Write in the settings of KiCad |
 | `scene.py` | 3D view: the small board given to `kicad-cli`, the triangles read from its answer | Change the footprint received |
 | `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings, 3D view | Be required: the import works without it, except for legacy formats |
-| `api.py` | Which project is open: the one KiCad was on when it launched kimport (`KIPRJMOD`), or the answer of the running KiCad | Change anything in KiCad |
+| `api.py` | Which project is open: the one KiCad was on when it launched kimport (`KIPRJMOD`), or the one the running KiCad has now | Change anything in KiCad |
 | `env.py` | KiCad folders, executables and parent process | |
 
 `libraries/`, the user's libraries:
@@ -345,9 +345,12 @@ launcher, `kimport.cmd`, which starts `kimport_action.py` with KiCad's own Pytho
 installs the plugin as `exec`. The `plugin.json` of the repository keeps the `python`
 type, for the other systems.
 
-KiCad gives the plugin the address of its API in the environment. `kicad/api.py` sends it
-one request (the open documents) without the `kicad-python` package. Only the PCB editor tells the
-project in its answer, so kimport first reads `KIPRJMOD`, that KiCad sets for the programs it starts.
+KiCad gives the plugin the address of its API in the environment, and the folder of its project
+(`KIPRJMOD`), which kimport opens at start. KiCad does not tell when another project is opened:
+`MainFrame.watch_project` asks it every two seconds, in a thread of its own, one question at a time,
+because a dialog open in KiCad delays the answer. `kicad/api.py` sends the requests without the
+`kicad-python` package: the text `${KIPRJMOD}` to expand (KiCad 10.0.7 and later), else the open
+board.
 
 Each project has its own libraries in `config.json`: `project_dir`, `libraries` and `active` are those
 of the open project, `projects` holds the others. Two windows can be open on two projects, so
