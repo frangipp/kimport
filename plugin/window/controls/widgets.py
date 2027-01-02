@@ -311,15 +311,20 @@ class LogView(wx.TextCtrl):
 class PathPicker(wx.BoxSizer):
     """Folder: field + "Browse…" button. The path is shown relative to the project
     (``${KIPRJMOD}/…``) when ``project`` is given; the value stays absolute
-    (GetPath)."""
+    (GetPath). ``on_done``: the user has finished to type the path, or has chosen a folder."""
 
     def __init__(self, parent, project: Optional[Callable[[], str]] = None,
-                 on_change: Optional[Callable[[], None]] = None):
+                 on_change: Optional[Callable[[], None]] = None,
+                 on_done: Optional[Callable[[], None]] = None):
         super().__init__(wx.HORIZONTAL)
         self.parent, self.project, self.on_change = parent, project, on_change
         self._abs = ""
-        self.text = wx.TextCtrl(parent)
+        self.on_done = on_done or (lambda: None)
+        self.text = wx.TextCtrl(parent, style=wx.TE_PROCESS_ENTER if on_done else 0)
         self.text.Bind(wx.EVT_TEXT, self._edited)
+        if on_done:
+            self.text.Bind(wx.EVT_TEXT_ENTER, lambda e: on_done())
+            self.text.Bind(wx.EVT_KILL_FOCUS, self._left)
         browse = wx.Button(parent, label="Browse…")
         browse.Bind(wx.EVT_BUTTON, self._browse)
         self.Add(self.text, 1, wx.EXPAND | wx.RIGHT, 6)
@@ -354,3 +359,9 @@ class PathPicker(wx.BoxSizer):
                           style=wx.DD_DEFAULT_STYLE) as dlg:
             if dlg.ShowModal() == wx.ID_OK:
                 self.SetPath(dlg.GetPath())
+                self.on_done()
+
+    def _left(self, evt) -> None:
+        evt.Skip()
+        if not self.text.IsBeingDeleted():
+            self.on_done()

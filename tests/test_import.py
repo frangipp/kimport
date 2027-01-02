@@ -45,7 +45,7 @@ def test_import_samacsys_creates_layout_and_links(lib, dl):
     root = lib.root
     assert (root / "MyLib.kicad_sym").is_file()
     assert (root / "MyLib.pretty" / "QFN50P300X300X100-17N.kicad_mod").is_file()
-    assert (root / "MyLib3D" / "TPS62130RGTR.step").is_file()
+    assert (root / "MyLib.3dshapes" / "TPS62130RGTR.step").is_file()
 
     symlib = parse_file(root / "MyLib.kicad_sym")
     (s,) = ki.top_symbols(symlib)
@@ -56,7 +56,7 @@ def test_import_samacsys_creates_layout_and_links(lib, dl):
     fpn = parse_file(root / "MyLib.pretty" / "QFN50P300X300X100-17N.kicad_mod")
     (model,) = ki.footprint_models(fpn)
     # Path relative to the project folder, without a variable.
-    assert str(model[1]) == "../libs/MyLib3D/TPS62130RGTR.step"
+    assert str(model[1]) == "../libs/MyLib.3dshapes/TPS62130RGTR.step"
     # The original model's rotation is preserved.
     assert "(rotate (xyz -90 0 0))" in dumps(fpn)
     assert any("symbol MyLib:TPS62130RGTR" in w for w in res.written)
@@ -75,7 +75,7 @@ def test_import_ultralibrarian_relinks_footprint_lib(lib, dl):
     assert ki.get_property(s, "Footprint") == "MyLib:TO-220-3_UL"
     fpn = parse_file(lib.fp_dir / "TO-220-3_UL.kicad_mod")
     # No model in the original footprint: one is added (same name as the footprint).
-    assert str(ki.footprint_models(fpn)[0][1]).endswith("MyLib3D/TO-220-3_UL.step")
+    assert str(ki.footprint_models(fpn)[0][1]).endswith("MyLib.3dshapes/TO-220-3_UL.step")
 
 
 def test_several_imports_accumulate_in_one_library(lib, dl):
@@ -144,7 +144,7 @@ def test_absolute_model_path_without_project(tmp_path, dl, monkeypatch):
     import_archive(fx.generic(dl), lib)
     fpn = parse_file(lib.fp_dir / "SOT-23-3.kicad_mod")
     path = str(ki.footprint_models(fpn)[0][1])
-    assert Path(path).is_absolute() and path.replace("\\", "/").endswith("/b/Lib3D/SOT-23-3.step")
+    assert Path(path).is_absolute() and path.replace("\\", "/").endswith("/b/Lib.3dshapes/SOT-23-3.step")
 
 
 def test_watcher_ignores_existing_and_waits_for_stable_size(dl):

@@ -6,7 +6,7 @@
 | --- | --- |
 | Python ≥ 3.9, standard library only | The core (`kimport/`) |
 | wxPython, shipped with KiCad | The plugin window |
-| KiCad IPC API | Launching the plugin from the PCB editor, finding the open project |
+| KiCad IPC API | Launching the plugin from the PCB or schematic editor, finding the open project |
 | `kicad-cli` | Converting legacy and older file formats, drawing the previews |
 | `easyeda2kicad` | Converting EasyEDA parts; a separate program, downloaded only if the user agrees |
 | pytest, GitHub Actions | Tests |
@@ -46,7 +46,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `variables.py` | Path variables of KiCad: where a path of a table or of a footprint leads | Write in the settings of KiCad |
 | `scene.py` | 3D view: the small board given to `kicad-cli`, the triangles read from its answer | Change the footprint received |
 | `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings, 3D view | Be required: the import works without it, except for legacy formats |
-| `api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
+| `api.py` | Which project is open: the one KiCad was on when it launched kimport (`KIPRJMOD`), or the answer of the running KiCad | Change anything in KiCad |
 | `env.py` | KiCad folders, executables and parent process | |
 
 `libraries/`, the user's libraries:
@@ -105,7 +105,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 
 | Module | Role | Must not |
 | --- | --- | --- |
-| `config.py` | `Config`: the settings file, its backup and its repair | Lose a damaged file (it is set aside) |
+| `config.py` | `Config`: the settings file, its backup and its repair; the libraries of each project | Lose a damaged file (it is set aside), or what another window wrote for another project |
 | `settings.py` | `SettingsEdit`: a set of changes to the libraries, checked then applied | Write or move anything before every check has passed |
 | `archive_list.py` | Keeps the archives that are in no library yet from one start to the next | Copy or touch the archives |
 | `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
@@ -346,7 +346,12 @@ installs the plugin as `exec`. The `plugin.json` of the repository keeps the `py
 type, for the other systems.
 
 KiCad gives the plugin the address of its API in the environment. `kicad/api.py` sends it
-one request (the open documents) without the `kicad-python` package.
+one request (the open documents) without the `kicad-python` package. Only the PCB editor tells the
+project in its answer, so kimport first reads `KIPRJMOD`, that KiCad sets for the programs it starts.
+
+Each project has its own libraries in `config.json`: `project_dir`, `libraries` and `active` are those
+of the open project, `projects` holds the others. Two windows can be open on two projects, so
+`Config.save` reads the file again and keeps what the other window wrote.
 
 Libraries are registered in `sym-lib-table` and `fp-lib-table`, either the project's
 (with `${KIPRJMOD}` paths) or the global ones. They can also be pinned as favourites, in

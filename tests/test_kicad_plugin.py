@@ -47,6 +47,18 @@ def test_no_project_outside_kicad(monkeypatch, tmp_path):
     assert kicad_api.open_project_dir() is None
     monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{tmp_path / 'none.sock'}")
     assert kicad_api.open_project_dir(timeout=1) is None
+    assert kicad_api.launch_project_dir() is None
+
+
+def test_project_that_kicad_gives_at_start(monkeypatch, tmp_path):
+    monkeypatch.setenv("KIPRJMOD", str(tmp_path))
+    monkeypatch.delenv("KICAD_API_SOCKET", raising=False)
+    assert kicad_api.launch_project_dir() is None                     # a variable of the user
+    monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{tmp_path / 'none.sock'}")
+    assert kicad_api.launch_project_dir() == tmp_path
+    assert kicad_api.open_project_dir(timeout=1) == tmp_path          # no board open
+    monkeypatch.setenv("KIPRJMOD", str(tmp_path / "gone"))
+    assert kicad_api.launch_project_dir() is None
 
 
 def test_plugins_dir_override(monkeypatch, tmp_path):

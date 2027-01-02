@@ -25,7 +25,7 @@ has nothing to do for now.
    unsaved changes asks whether to save them. A message at the top tells when KiCad must be
    restarted to see the change.
    - **New**, **Duplicate** and **Delete** manage the libraries, chosen in the list next
-     to them. Only one KiCad project is set at a time, and it is the only absolute path
+     to them. Each project [has its own](#projects). The project is the only absolute path
      shown: the others are written from it, `${KIPRJMOD}/...`.
    - **Detect…** finds the libraries you already have, see
      [below](#libraries-you-already-have).
@@ -131,6 +131,22 @@ Each content is kept once, compressed, and a symbol is kept without the rest of 
 history usually takes less room than the library itself. Its size is written above the list, and in the Libraries step beside
 the size of the library.
 **Delete older versions…** forgets what comes before the selected version, for ever.
+
+## Projects
+
+kimport opens on the project that is open in KiCad, and shows the libraries of this project only.
+Each project has its own list:
+
+- A project that kimport has never seen has no library, not even the global ones. Add those you want
+  with **Detect…**, or make a new one.
+- To work in another project, start kimport from it, or choose its folder in the Libraries step: its
+  libraries come back at once. If something is not saved or not applied yet, kimport asks first.
+- Started without KiCad, kimport opens the last project.
+- If you move a project to another folder, it is a new one for kimport: **Detect…** finds its
+  libraries again. Their history is not lost, it is in the folder of each library.
+
+The libraries set up with kimport 0.10.7 or before belong to the project that was set then. If some of them
+are for another project, take them out with **Delete**, then **Remove from settings**: their files stay.
 
 ## Libraries you already have
 
@@ -380,8 +396,8 @@ python -m kimport search TPS62130 --get C43590 --converter
 
 | Command | Purpose |
 | --- | --- |
-| `setup` | Create or edit a library and register it in KiCad |
-| `libs` / `use NAME` | List the libraries / choose the active one |
+| `setup` | Create or edit a library and register it in KiCad. `--project` opens [another project](#projects) |
+| `libs` / `use NAME` | List the libraries of the project / choose the active one |
 | `detect ZIP...` | Analyse archives without writing anything |
 | `import ZIP...` | Import archives into the active library (`--lib` for another one) |
 | `search REF` | Find a component by its part number. `--get ID` imports the result with this identifier (first column), `--converter` agrees to download `easyeda2kicad`, `--offline` leaves EasyEDA out |
@@ -417,9 +433,14 @@ name:
 <root>/
   MyLib.kicad_sym     all the symbols
   MyLib.pretty/       one .kicad_mod file per footprint
-  MyLib3D/            3D models (STEP, or VRML if there is no STEP)
+  MyLib.3dshapes/     3D models (STEP, or VRML if there is no STEP)
   .kimport/           history, versions/ and trash/
 ```
+
+Up to version 0.10.7, the 3D folder of a new library was `MyLib3D`. These libraries keep it, and
+their layout is shown as **Custom**. To change it, choose **Side by side**, then **Save**: kimport
+moves the files and corrects the library. In a board made before, update the footprints from the library
+(**Tools > Update Footprints from Library**, with the 3D models), or their 3D models are not found.
 
 Deleting a library together with its files moves them to `.kimport/trash/`. `versions/` holds the
 [history of the library](#history-of-a-library). `backups/` holds the copies made by the former
@@ -461,12 +482,12 @@ left out, and the board is thinner than a real one under a small surface-mount p
 ### Paths
 
 Footprints store the path of their 3D model relative to the KiCad project folder, for
-example `../Libraries/MyLib3D/part.step`. It stays valid as long as the project and the
+example `../Libraries/MyLib.3dshapes/part.step`. It stays valid as long as the project and the
 libraries keep the same relative position. If they are on different Windows drives, the
 path is absolute.
 
-Only one project is configured at a time. When you change it, the paths of existing
-footprints are updated.
+A library used by two projects at different places can only have paths that are right for one of
+them, unless they use a variable of KiCad: see [above](#libraries-you-already-have).
 
 ## Troubleshooting
 

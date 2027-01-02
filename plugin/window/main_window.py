@@ -26,10 +26,11 @@ import wx
 from kimport import __version__, checkout
 from kimport.app.config import Config
 from kimport.app.preview import Previewer
-from kimport.app.session import Session
+from kimport.app.session import Session, first_settings
 from kimport.importing import catalog, review
 from kimport.importing.catalog import ERROR_MARK, ArchiveRow
 from kimport.importing.watcher import DownloadWatcher
+from kimport.kicad import api
 from kimport.kicad import geometry as geo
 from kimport.kicad.env import KicadProcess, kicad_pid
 from kimport.libraries import registration
@@ -74,7 +75,8 @@ class MainFrame(wx.Frame):
         super().__init__(None, title=f"kimport {__version__} - Import components into KiCad"
                                      f"{checkout.title_note()}")
         self.SetIcons(app_icons())
-        self.session = Session(Config.load())
+        project = api.launch_project_dir()         # kimport follows the project open in KiCad
+        self.session = Session(first_settings(project))
         self.collector = Collector()               # before the threads
         # Writes and analyses: one at a time, in order.
         self.worker = Worker(on_change=self.update_buttons)
@@ -151,6 +153,8 @@ class MainFrame(wx.Frame):
         self.go(IMPORT if self.configured else LIBRARIES)
         if self.session.cfg.problem:
             self.tell("⚠ " + self.session.cfg.problem)
+        if project is None and api.from_kicad():
+            self.find_project(quiet=True)
         missing = self.session.missing_job()       # archives of the last time
         if missing is not None:
             self.search_worker.submit(missing, self._archives_checked,
@@ -270,10 +274,66 @@ class MainFrame(wx.Frame):
     # ================================================================ step 1: settings
     def measure(self) -> None:
         """Show the room taken by each library, in the Libraries step."""
+        project = self.session.cfg.project_dir
+
+        def show(ok: bool, res) -> None:
+            if ok and project == self.session.cfg.project_dir:
+                self.libraries_page.show_sizes(res)
+
         if self.page == LIBRARIES and self.configured:
-            self.search_worker.submit(
-                self.session.sizes_job(),
-                lambda ok, res: self.libraries_page.show_sizes(res) if ok else None)
+            self.search_worker.submit(self.session.sizes_job(), show)
+
+    def find_project(self, quiet: bool = False) -> None:
+        """Ask KiCad which project is open now, and open it here."""
+        def found(ok: bool, res) -> None:
+            if ok and res is not None:
+                self.libraries_page.choose_project(str(res))
+            elif not quiet:
+                self.tell("No open project found: kimport must be started from the PCB editor or "
+                          "the schematic editor. Choose the folder manually.")
+
+        self.search_worker.submit(api.open_project_dir, found, label="Asking KiCad…")
+
+    def open_project(self, folder: str) -> None:
+        """Work in another project, with its own libraries. Asks first if something would be
+        lost."""
+        page, session = self.libraries_page, self.session
+        waiting = session.changes.count()
+        stay = ("Stay in this project", page.stay)
+        if self.busy:
+            page.stay()
+            self.tell("A task is running. Choose the project again when it has finished.")
+        elif page.unsaved:
+            self.ask("The library settings of this project have unsaved changes.", (
+                ("Save and continue", lambda: self._save_then_open(folder)),
+                ("Discard them", lambda: self._discard_then_open(folder)), stay))
+        elif waiting:
+            self.ask(f"{waiting} change{'s' if waiting > 1 else ''} not applied yet (see Review) "
+                     "will be dropped if you open another project.",
+                     (("Open the project", lambda: self._open_project(folder)), stay))
+        else:
+            self._open_project(folder)
+
+    def _save_then_open(self, folder: str) -> None:
+        self.libraries_page.stay()
+        self.libraries_page.save(then=lambda: self.libraries_page.choose_project(folder))
+
+    def _discard_then_open(self, folder: str) -> None:
+        self.libraries_page.load(self.session.cfg)
+        self.libraries_page.choose_project(folder)
+
+    def _open_project(self, folder: str) -> None:
+        self.session.open_project(folder)
+        self.drop_question()
+        self.review_page.close_history()
+        self.review_page.clear_selection()
+        self.previewer.forget()
+        self.libraries_page.show_sizes({})
+        self.libraries_page.load(self.session.cfg)
+        self.reload()
+        if not self.configured:
+            self.go(LIBRARIES)
+        self.measure()
 
     def detect_libraries(self, project: Optional[Path], folder: Optional[Path],
                          show: Callable[[bool, object], None]) -> None:

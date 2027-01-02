@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from kimport.app import archive_list
-from kimport.app.config import Config
+from kimport.app.config import Config, same_folder
 from kimport.app.finder import Finder
 from kimport.importing import catalog, restore, review
 from kimport.importing.catalog import ERROR_MARK, ArchiveRow, Entry
@@ -65,6 +65,24 @@ class Look(NamedTuple):
     begun: bool                                    # there is a history
 
 
+def first_settings(project: Optional[Path]) -> Config:
+    """The settings when kimport starts, with the libraries of this project: the one open in
+    KiCad. None: those of the last time."""
+    cfg = Config.load()
+    if project is not None and not same_folder(cfg.project_dir, str(project)):
+        cfg.open_project(str(project))
+        if not cfg.problem:                        # else, do not write over the file
+            _save(cfg)
+    return cfg
+
+
+def _save(cfg: Config) -> None:
+    try:
+        cfg.save()
+    except OSError:                                # said at the next "Save"
+        pass
+
+
 class Session:
     def __init__(self, cfg: Config):
         self.cfg = cfg
@@ -98,6 +116,17 @@ class Session:
     def switch_library(self, name: str) -> None:
         self.cfg.active = name
         self.cfg.save()
+
+    def open_project(self, folder: str) -> None:
+        """Work in another project, with its own libraries. The changes waiting for the libraries
+        of the former one are dropped: two projects may have a library of the same name."""
+        for name in self.changes.libraries():
+            self.discard(name)
+        self.outside.clear()
+        self.cfg.open_project(folder)
+        _save(self.cfg)
+        self.finder.set_config(self.cfg)
+        self.reload()
 
     def kicad_cli(self) -> KicadCli:
         return KicadCli(find_kicad_cli(self.cfg.kicad_cli))
@@ -450,7 +479,7 @@ class Session:
         if name.lower() in (n.lower() for n in self.cfg.standard_names() if n != old):
             return f"there is already a configuration named {name}"
         self.cfg.standards[name] = self.cfg.standards.pop(old)
-        for p in self.cfg.libraries:
+        for p in self.cfg.every_profile():
             if p.standard == old:
                 p.standard = name
         self.cfg.save()
@@ -459,11 +488,12 @@ class Session:
     def delete_standard(self) -> Updates:
         """The libraries that followed it go back to the default one."""
         old = self.standard_name()
-        users = [p for p in self.cfg.libraries if p.standard == old]
+        users = [p.name for p in self.cfg.libraries if p.standard == old]
         self.cfg.standards.pop(old, None)
-        for p in users:
-            p.standard = KIMPORT
-        return self._standard_changed([p.name for p in users])
+        for p in self.cfg.every_profile():
+            if p.standard == old:
+                p.standard = KIMPORT
+        return self._standard_changed(users)
 
     def set_value(self, key: str, value: Value) -> Updates:
         """Change a rule or a setting of the current configuration, for every library that

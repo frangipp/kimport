@@ -52,9 +52,9 @@ def test_relink_converts_old_absolute_paths(lib, dl):
     import_archive(fx.generic(dl), lib)
     path = lib.fp_dir / "SOT-23-3.kicad_mod"
     absolute = (lib.model_dir / "SOT-23-3.step").as_posix()
-    path.write_text(path.read_text().replace("../libs/MyLib3D/SOT-23-3.step", absolute))
+    path.write_text(path.read_text().replace("../libs/MyLib.3dshapes/SOT-23-3.step", absolute))
     assert lib.relink_models() == 1
-    assert '"../libs/MyLib3D/SOT-23-3.step"' in path.read_text()
+    assert '"../libs/MyLib.3dshapes/SOT-23-3.step"' in path.read_text()
     assert lib.relink_models() == 0
 
 
@@ -120,7 +120,7 @@ def test_delete_never_touches_root_project_or_kimport(tmp_path, dl):
 def test_layout_tree_is_sorted_and_relative_to_project(tmp_path):
     w = tmp_path / "w"
     assert layout_tree(LibraryProfile("Lib", str(w / "libs")), w / "proj") == [
-        "${KIPRJMOD}/../libs/", "├── .kimport/", "├── Lib.pretty/", "├── Lib3D/",
+        "${KIPRJMOD}/../libs/", "├── .kimport/", "├── Lib.3dshapes/", "├── Lib.pretty/",
         "└── Lib.kicad_sym"]
     x = tmp_path / "x"
     nested = LibraryProfile("Lib", str(x), symbols="sym/{name}.kicad_sym",

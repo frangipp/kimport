@@ -5,6 +5,9 @@ API speaks protobuf messages over the nng "request/reply" protocol. The official
 (``kicad-python``) needs compiled packages that KiCad does not ship; the single request
 used here is short enough to be written by hand, with the standard library only.
 
+Only the PCB editor can answer. But KiCad also leaves the folder of its project in the environment
+of the programs it starts (``KIPRJMOD``), from any editor: see ``launch_project_dir``.
+
 Message layout (``kiapi.common``, KiCad 10)::
 
     ApiRequest   header=1 {kicad_token=1, client_name=2}  message=2 (Any)
@@ -164,10 +167,22 @@ def request(address: str, payload: bytes, timeout: float) -> bytes:
         return _read(stream, size)[4:]
 
 
+def from_kicad() -> bool:
+    """KiCad launched kimport."""
+    return bool(os.environ.get("KICAD_API_SOCKET"))
+
+
+def launch_project_dir() -> Optional[Path]:
+    """Folder of the project that was open in KiCad when it launched the plugin. Nothing is asked
+    to KiCad. None outside KiCad, or without a project."""
+    folder = os.environ.get("KIPRJMOD") if from_kicad() else ""
+    return Path(folder) if folder and os.path.isdir(folder) else None
+
+
 def open_project_dir(timeout: float = 3.0) -> Optional[Path]:
-    """Folder of the project whose board is open in the KiCad that launched the plugin.
-    None outside KiCad, without a board, or if KiCad does not answer in time (it answers
-    from its UI thread: a dialog open there blocks it)."""
+    """Folder of the project whose board is open now in the KiCad that launched the plugin. If
+    KiCad does not say (no board open, or a dialog that blocks it), the one it was launched from.
+    None outside KiCad."""
     address = os.environ.get("KICAD_API_SOCKET")
     if not address:
         return None
@@ -186,4 +201,4 @@ def open_project_dir(timeout: float = 3.0) -> Optional[Path]:
     thread = threading.Thread(target=ask, name="kimport-api", daemon=True)
     thread.start()
     thread.join(timeout)
-    return found[0] if found else None
+    return found[0] if found else launch_project_dir()

@@ -66,8 +66,8 @@ def _snapshot(folder: Path):
 
 
 @pytest.mark.parametrize("symbols, footprints, models, layout, kept", [
-    ("Lib.kicad_sym", "Lib.pretty", "Lib3D", SIDE_BY_SIDE, "{name}3D"),
-    ("Lib.kicad_sym", "Lib.pretty", "Lib.3dshapes", "", "{name}.3dshapes"),
+    ("Lib.kicad_sym", "Lib.pretty", "Lib.3dshapes", SIDE_BY_SIDE, "{name}.3dshapes"),
+    ("Lib.kicad_sym", "Lib.pretty", "Lib3D", "", "{name}3D"),
     ("symbols/Lib.kicad_sym", "footprints/Lib.pretty", "3dmodels/Lib.3dshapes", BY_TYPE,
      "3dmodels/{name}.3dshapes"),
     ("symbols/Lib.kicad_sym", "footprints/Lib.pretty", "3dmodels", "", "3dmodels"),
@@ -125,7 +125,7 @@ def test_models_that_cannot_be_used(disk):
     _footprints(disk / "libs" / "Lib.pretty", "../libs/Lib.pretty/3d")
     _models(disk / "libs" / "Lib.pretty" / "3d")
     (lib,) = detect(disk / "project", disk / "libs")
-    assert lib.profile.models == "{name}3D" and "cannot use yet" in lib.notes[0]
+    assert lib.profile.models == "{name}.3dshapes" and "cannot use yet" in lib.notes[0]
 
 
 def test_tables_of_kicad(disk):

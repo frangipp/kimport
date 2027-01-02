@@ -1,7 +1,10 @@
 """First step of the window: the project folder, the libraries (add, delete,
 layout) and the KiCad integration of each library.
 
-The page edits a copy of the settings (``kimport.app.settings.SettingsEdit``): nothing is
+Each project has its own libraries. Another project is opened at once (``choose_project``), with
+the libraries that it had the last time.
+
+The page edits a copy of the settings (``kimport.app.settings.SettingsEdit``): nothing else is
 written before "Save". The window asks what to do with unsaved changes (``dirty``) when
 the page is left. It is called back once the settings are written
 (``on_settings_saved``). Questions are asked in the banner of the window (``window.ask``),
@@ -17,10 +20,9 @@ from typing import TYPE_CHECKING, Callable, Collection, Dict, List, Optional
 
 import wx
 
-from kimport.app.config import Config
+from kimport.app.config import Config, same_folder
 from kimport.app.session import Session
 from kimport.app.settings import SettingsEdit
-from kimport.kicad.api import open_project_dir
 from kimport.libraries.library import Library, Sizes
 from kimport.files import norm_path
 from kimport.libraries.profile import (DEFAULT_LAYOUT, LAYOUTS, LibraryProfile,
@@ -36,8 +38,8 @@ if TYPE_CHECKING:
 
 TREE_LINES = 10
 CUSTOM = "Custom"                      # shows the path of each part
-WELCOME = ("Do you already have KiCad libraries? Click Detect…: kimport finds them and fills in "
-           "these fields.")
+WELCOME = ("This project has no library in kimport yet. Click Detect… to use the ones you already "
+           "have, or fill in these fields for a new one.")
 
 
 class LibrariesPage(wx.Panel):
@@ -53,6 +55,7 @@ class LibrariesPage(wx.Panel):
         self.loading = False
         self.sizes: Dict[str, Sizes] = {}
         self.custom = False                    # the paths are shown
+        self.asked = ""                        # a click on the answer must not ask it again
         self.main = main = wx.Panel(self)
         self.cover = Cover(self, self.close_detect)
         self.detect = DetectPanel(self.cover, window, self.add_found, self.close_detect)
@@ -99,10 +102,6 @@ class LibrariesPage(wx.Panel):
             self.edit.add(LibraryProfile())
         names = self.cfg.names()
         self.cur = names.index(self.cfg.active) if self.cfg.active in names else 0
-        if not self.cfg.project_dir:
-            detected = open_project_dir()
-            if detected:
-                self.cfg.project_dir = str(detected)
         self.choice.Set(self.cfg.names())
         self.project.SetPath(self.cfg.project_dir)
         self._load(self.cur)
@@ -126,6 +125,13 @@ class LibrariesPage(wx.Panel):
     def dirty(self) -> bool:
         return self.saved is None or self._state() != self.saved
 
+    @property
+    def unsaved(self) -> bool:
+        """Something was typed about the libraries of this project."""
+        if self.saved is None:
+            return bool(self._read().root)
+        return self._state()[1:] != self.saved[1:]
+
     def show_sizes(self, sizes: Dict[str, Sizes]) -> None:
         """Room on the disk, measured in the background: name of a library -> its sizes."""
         self.sizes = sizes
@@ -135,7 +141,9 @@ class LibrariesPage(wx.Panel):
         self.choice.notes = {}
         for i, p in enumerate(self.cfg.libraries):     # a library may have a new name here
             s = self._size_of(i)
-            if s:
+            if self.edit.original(i) is None:
+                self.choice.notes[self.choice.GetString(i)] = "new, not saved"
+            elif s:
                 self.choice.notes[self.choice.GetString(i)] = readable_size(s.files)
         s = self._size_of(self.cur)
         text = "" if self.session.cfg.configured or self._profile().root else WELCOME
@@ -172,14 +180,16 @@ class LibrariesPage(wx.Panel):
         box = wx.StaticBoxSizer(wx.VERTICAL, self.body, "KiCad project")
         sb = box.GetStaticBox()
         row = wx.BoxSizer(wx.HORIZONTAL)
-        self.project = PathPicker(sb, on_change=self.on_project)  # the only absolute path
+        self.project = PathPicker(sb, on_change=self.on_project,      # the only absolute path
+                                  on_done=self.on_project_done)
         row.Add(self.project, 1, wx.EXPAND | wx.RIGHT, 6)
         b = wx.Button(sb, label="Project open in KiCad")
-        b.Bind(wx.EVT_BUTTON, self.on_detect_project)
+        b.Bind(wx.EVT_BUTTON, lambda e: self.window.find_project())
         row.Add(b)
         box.Add(row, 0, wx.EXPAND | wx.ALL, 6)
-        box.Add(CopyableText(sb, "Folder of the .kicad_pro file. Other paths are relative to it: "
-                                 "${KIPRJMOD} is KiCad's project folder variable."),
+        box.Add(CopyableText(sb, "Folder of the .kicad_pro file. Each project has its own "
+                                 "libraries. Other paths are relative to it: ${KIPRJMOD} is "
+                                 "KiCad's project folder variable."),
                 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
         return box
 
@@ -300,9 +310,37 @@ class LibrariesPage(wx.Panel):
         self.cfg.project_dir = self.project.GetPath().strip()
 
     def on_project(self):
+        self.asked = ""
         if hasattr(self, "problems"):  # not while the window is being built
             self.root.refresh()   # library path relative to the new project
             self._edited()
+
+    def on_project_done(self) -> None:
+        """Enter, or another field: the path is complete. One that leads nowhere waits."""
+        folder = self.project.GetPath().strip()
+        if not self.loading and folder and folder != self.asked and Path(folder).is_dir():
+            self.choose_project(folder)
+
+    def choose_project(self, folder: str) -> None:
+        """Show the libraries of this project."""
+        if folder != self.project.GetPath():
+            self.project.SetPath(folder)
+        if self._has_others(folder):
+            self.asked = folder
+            self.window.open_project(folder)
+        else:
+            self._update_preview()
+
+    def _has_others(self, folder: str) -> bool:
+        """This project does not share the libraries that are shown. The first ones, not saved
+        yet or set up without a project, are for the project that is chosen with them."""
+        cfg = self.session.cfg
+        return not same_folder(folder, cfg.project_dir) and (
+            cfg.knows_project(folder) or bool(cfg.project_dir and cfg.configured))
+
+    def stay(self) -> None:
+        """Back to the project that is open."""
+        self.project.SetPath(self.session.cfg.project_dir)
 
     def on_field(self, _=None):
         # The typed name shows up in the library list right away.
@@ -393,6 +431,9 @@ class LibrariesPage(wx.Panel):
 
     # ------------------------------------------------------------ libraries already there
     def open_detect(self) -> None:
+        if self._has_others(self.project.GetPath()):
+            self.choose_project(self.project.GetPath())
+            return
         self._commit()
         libs = [Library(p, self.cfg.project) for p in self.cfg.libraries if p.root]
         self.cover.take(self)
@@ -418,15 +459,6 @@ class LibrariesPage(wx.Panel):
         self.log.SetValue(f"Added: {', '.join(p.name for p in self.cfg.libraries[first:])}. "
                           "Click Save to keep them.")
 
-    def on_detect_project(self, _):
-        found = open_project_dir()
-        if found:
-            self.project.SetPath(str(found))
-            self._update_preview()
-        else:
-            self.window.tell("No open project found: kimport must be started from the PCB "
-                             "editor. Choose the folder manually.")
-
     def save(self, move: Optional[Collection[str]] = None,
              then: Callable[[], None] = lambda: None,
              relink: Optional[Collection[str]] = None) -> bool:
@@ -436,6 +468,14 @@ class LibrariesPage(wx.Panel):
         corrected)."""
         if self.window.busy:
             self.log.SetValue("! Not saved: a task is running. Click Save when it has finished.")
+            return False
+        folder = self.project.GetPath().strip()
+        if self._has_others(folder):
+            if folder and not Path(folder).is_dir():
+                self.log.SetValue(f"✗ Settings not saved: the project folder {folder} was not "
+                                  "found.")
+            else:
+                self.window.open_project(folder)
             return False
         self._commit()
         errors = self.edit.errors()

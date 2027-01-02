@@ -15,8 +15,9 @@ from kimport.standard.rules import KIMPORT
 DEFAULT_LAYOUT = {
     "symbols": "{name}.kicad_sym",
     "footprints": "{name}.pretty",
-    "models": "{name}3D",
+    "models": "{name}.3dshapes",            # as KiCad names them
 }
+FORMER_MODELS = "{name}3D"                  # up to 0.10.7
 SIDE_BY_SIDE, BY_TYPE, OWN_FOLDER = "Side by side", "By type", "One folder per library"
 # The usual ways to arrange a library. Any other one is "custom".
 LAYOUTS: Dict[str, Dict[str, str]] = {
@@ -144,8 +145,8 @@ def layout_tree(profile: LibraryProfile, project_dir: Optional[Path] = None) -> 
 
         ${KIPRJMOD}/../Libraries/
         ├── .kimport/
+        ├── MyLib.3dshapes/
         ├── MyLib.pretty/
-        ├── MyLib3D/
         └── MyLib.kicad_sym
     """
     lay = profile.layout()

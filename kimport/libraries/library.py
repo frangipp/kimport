@@ -7,7 +7,7 @@ by the library name). By default::
     <root>/
       <name>.kicad_sym     all the symbols
       <name>.pretty/       one .kicad_mod file per footprint
-      <name>3D/            3D models (.step)
+      <name>.3dshapes/     3D models (.step)
       .kimport/            history of the imports, versions, trash
 
 The 3D model paths written in the footprints are relative to the KiCad project

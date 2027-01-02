@@ -146,7 +146,7 @@ def test_keep_both(lib, dl, tmp_path):
     _apply(lib, _undo(lib, version), "rename")
     assert lib.symbol_names() == ["MYPART", "MYPART_1"]
     path = lib.fp_dir / "SOT-23-3_1.kicad_mod"
-    assert str(ki.footprint_models(parse_file(path))[0][1]) == "../libs/MyLib3D/SOT-23-3_1.step"
+    assert str(ki.footprint_models(parse_file(path))[0][1]) == "../libs/MyLib.3dshapes/SOT-23-3_1.step"
     symbols = {ki.symbol_name(s): s for s in ki.top_symbols(lib.load_symbols())}
     assert ki.get_property(symbols["MYPART_1"], "Footprint") == "MyLib:SOT-23-3_1"
 
@@ -156,7 +156,7 @@ def test_paths_of_kicad_stay(lib, dl):
     lib.ensure()
     fp = parse(fx.fp("HAND", "${KICAD10_3DMODEL_DIR}/a/B.step"))
     ki.footprint_models(fp)
-    fp.append(["model", QStr("../libs/MyLib3D/own.step")])
+    fp.append(["model", QStr("../libs/MyLib.3dshapes/own.step")])
     lib.write_footprint(fp, "HAND")
     (lib.model_dir / "own.step").write_text("own")
     text = (lib.fp_dir / "HAND.kicad_mod").read_text()

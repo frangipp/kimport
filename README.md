@@ -36,8 +36,8 @@ registers the library in KiCad.
   where the KiCad libraries are, or add your other libraries by writing their path.
 - **Automatic linking**: symbol → footprint → 3D model, with 3D paths relative to
   the KiCad project.
-- **Several libraries**, each with its own folder layout, registered in the project
-  tables or the global ones.
+- **Several libraries** for [each project](doc/usage.md#projects), each with its own folder layout,
+  registered in the project tables or the global ones. kimport opens on the project open in KiCad.
 - **Your libraries are [found for you](doc/usage.md#libraries-you-already-have)**: kimport reads
   the tables of KiCad, or a folder, and fills in the paths. Adding a library changes none of its
   files.
@@ -87,8 +87,8 @@ your own (line widths, rounded pads, pin length…).
    & "C:\Program Files\KiCad\10.0\bin\python.exe" tools\install_plugin.py
    ```
 4. Start KiCad and open the PCB editor: **Import components** is in the toolbar.
-5. Click it. The first time, the **Libraries** step opens: choose your project folder,
-   then a name and a folder for your library, and click **Save**. If you already have
+5. Click it. The first time, the **Libraries** step opens on your project: choose a name and
+   a folder for your library, and click **Save**. If you already have
    libraries, click **Detect…** instead of writing their paths.
 
 To update, do steps 1 and 3 again with the new version: your settings and your libraries

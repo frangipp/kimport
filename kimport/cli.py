@@ -64,7 +64,7 @@ def _importer(cfg: Config, lib_name: Optional[str] = None) -> Importer:
 
 def cmd_setup(args, cfg: Config) -> int:
     if args.project is not None:
-        cfg.project_dir = str(Path(args.project).expanduser().resolve()) if args.project else ""
+        cfg.open_project(str(Path(args.project).expanduser().resolve()) if args.project else "")
     old = cfg.profile(args.name) if args.name else cfg.profile()
     prof = replace(old or LibraryProfile(), **({"name": args.name} if args.name else {}))
     if args.root:
@@ -340,7 +340,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("setup", help="create/edit a library and add it to KiCad")
-    s.add_argument("--project", help="KiCad project folder (base of relative 3D paths)")
+    s.add_argument("--project", help="KiCad project folder: each project has its own "
+                                     "libraries")
     s.add_argument("--name", help="library name (created if unknown, becomes active)")
     s.add_argument("--root", help="library root folder")
     s.add_argument("--symbols", help=f"symbol file (default {DEFAULT_LAYOUT['symbols']})")
