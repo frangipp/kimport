@@ -36,14 +36,15 @@ def ask_project_dir(current="", pid=None, timeout=3.0):
         note(("asking", pid, current, [env._title(w) for w in env._windows_of(pid)] if pid else None, shown_project(pid)))
         r = _ask(current, pid, timeout)
         dt = time.time() - t
-        note(("answer", str(r), "SLOW %.1f" % dt if dt > .3 else ""))
-        _last[0] = ("asking", pid, str(r or current), [env._title(w) for w in env._windows_of(pid)] if pid else None, shown_project(pid))
+        if str(r) != current or dt > .3: note(("answer", str(r), "%.2f s" % dt))
+        _last[0] = _last[0] if r is None else ("asking", pid, str(r), [env._title(w) for w in env._windows_of(pid)] if pid else None, shown_project(pid))
         return r
     except BaseException as e:
         note(("error", repr(e))); raise
 ''')
 with open(inst / "window" / "main_window.py", "a", encoding="utf-8") as f:
     f.write('''
+PROJECT_CHECK = 40
 _note, _was = MainFrame._note_project, [None]
 def _noted(self):
     import tempfile
@@ -142,10 +143,25 @@ def show():
     s = json.loads((cfg / "kicad.json").read_text(encoding="utf-8"))["system"]; print({k: s[k] for k in ("file_history", "open_projects")}, flush=True)
 try:
     N = sorted(pro, key=lambda n: pro[n].with_suffix(".kicad_pcb").stat().st_size); a, b, c, d = N[0], N[1], N[-1], N[2]
-    copy = shutil.copytree(pro[c].parent, work / "copy"); pro["copy"] = Path(copy) / pro[c].name
-    first = start(a); k1 = kimport(*first, a)
-    answer[0] = "&Cancel"; second = start(); shot("second"); answer[0] = "&Open Anyway"
-    switch(*second, b); k2 = kimport(*second, b); shot(b + "-kimport")
-    switch(*second, c, k2); switch(*second, "copy", k2); switch(*second, a, k2); switch(*first, d, k1)
+    for n in "xyz": pro[n] = Path(shutil.copytree(pro[b].parent, work / n)) / pro[b].name
+    def ask(label):
+        from kimport.kicad import api
+        os.environ["KICAD_API_SOCKET"] = "ipc://" + str(Path(tempfile.gettempdir()) / "kicad" / "api.sock"); os.environ["KICAD_API_TOKEN"] = "other"
+        done = []; t = time.time()
+        def run():
+            try: done.append(api.request(os.environ["KICAD_API_SOCKET"], api.project_request("other"), 3))
+            except Exception as e: done.append(e)
+        import threading; th = threading.Thread(target=run, daemon=True); th.start(); th.join(8)
+        print("  API with a wrong token,", label, done, round(time.time() - t, 2), "s", flush=True)
+    stem = pro[b].stem; pro_name = dict(pro)
+    first = start("x") if False else None
+    def open_(n):
+        k = subprocess.Popen([str(B / "kicad.exe"), str(pro[n])]); print("===== start", n, k.pid, time.strftime("%X"), flush=True)
+        main = wait(main_title(stem, k), n); time.sleep(5); return k, main
+    first = open_("x"); k1 = kimport(*first, stem)
+    second = open_("y"); k2 = kimport(*second, stem); ask("idle"); shot("both"); show()
+    switch(*second, "z", k2)
+    front(first[1]); pg.hotkey("ctrl", "o"); time.sleep(3); ask("KiCad 1 has the Open dialog"); pg.press("esc"); time.sleep(1)
+    switch(*second, c, k2); switch(*second, "y", k2); switch(*first, d, k1)
 finally:
     shot("end"); show()
