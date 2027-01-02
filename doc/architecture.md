@@ -349,8 +349,9 @@ KiCad gives the plugin the address of its API in the environment, and the folder
 (`KIPRJMOD`), which kimport opens at start. KiCad does not tell when another project is opened:
 `MainFrame.watch_project` asks it every two seconds, in a thread of its own, one question at a time,
 because a dialog open in KiCad delays the answer. `kicad/api.py` sends the requests without the
-`kicad-python` package: the text `${KIPRJMOD}` to expand (KiCad 10.0.7 and later), else the open
-board.
+`kicad-python` package: a text to expand, `${KIPRJMOD}`. Before 10.0.7, KiCad only expands the name
+of the project: the folder comes from the open board, else from the list of the last projects in
+`kicad.json`, which KiCad writes as soon as it opens one.
 
 Each project has its own libraries in `config.json`: `project_dir`, `libraries` and `active` are those
 of the open project, `projects` holds the others. Two windows can be open on two projects, so

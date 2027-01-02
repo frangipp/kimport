@@ -6,8 +6,10 @@ API speaks protobuf messages over the nng "request/reply" protocol. The official
 used here are short enough to be written by hand, with the standard library only.
 
 Since KiCad 10.0.7, ``ExpandTextVariables`` gives the folder of the project, even if no editor is
-open. Before, only the PCB editor tells it, with ``GetOpenDocuments``. KiCad also leaves this folder
-in the environment of the programs it starts (``KIPRJMOD``): see ``launch_project_dir``.
+open. Before, it gives the name of the project only, and the PCB editor tells the folder with
+``GetOpenDocuments``. Without this editor, the folder is found by its name in ``kicad.json``, where
+KiCad writes the projects as soon as it opens them. KiCad also leaves the folder in the environment
+of the programs it starts (``KIPRJMOD``): see ``launch_project_dir``.
 
 Message layout (``kiapi.common``, KiCad 10)::
 
@@ -22,13 +24,16 @@ Message layout (``kiapi.common``, KiCad 10)::
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import struct
 import threading
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Optional, Tuple, Union
+
+from kimport.kicad.env import config_dir
 
 DOCTYPE_PCB, DOCTYPE_PROJECT = 3, 6
 STATUS_OK = 1
@@ -112,8 +117,9 @@ def _request(token: str, command: str, content: bytes) -> bytes:
 
 
 def project_request(token: str) -> bytes:
-    return _request(token, "ExpandTextVariables",
-                    encode({1: encode({1: DOCTYPE_PROJECT}), 2: "${KIPRJMOD}", 3: 1}))
+    """One text for the folder and the name: a folder cannot have a line break."""
+    return _request(token, "ExpandTextVariables", encode(
+        {1: encode({1: DOCTYPE_PROJECT}), 2: "${KIPRJMOD}\n${PROJECTNAME}", 3: 1}))
 
 
 def open_documents_request(token: str) -> bytes:
@@ -128,10 +134,11 @@ def _content(response: bytes) -> Dict[int, list]:
     return decode(_sub(message, 3).get(2, [b""])[-1])
 
 
-def expanded_path(response: bytes) -> Optional[str]:
-    """Answer to ``project_request``. Before 10.0.7, KiCad gives the text back as it is."""
-    path = _text(_content(response), 1)
-    return path if path and not path.startswith("$") else None
+def project_answer(response: bytes) -> Tuple[str, str]:
+    """Answer to ``project_request``: folder and name. A variable that KiCad does not know, or has
+    no value for, comes back as it is: the folder before 10.0.7, both without a project."""
+    folder, _, name = _text(_content(response), 1).partition("\n")
+    return tuple("" if text.startswith("${") else text for text in (folder, name))
 
 
 def project_path(response: bytes) -> Optional[str]:
@@ -204,14 +211,27 @@ def ask_project_dir(timeout: float = 3.0) -> Optional[Path]:
     address, token = os.environ.get("KICAD_API_SOCKET"), os.environ.get("KICAD_API_TOKEN", "")
     if not address:
         return None
-    for message, read in ((project_request, expanded_path), (open_documents_request, project_path)):
+
+    def ask(message, read, nothing):
         try:
-            path = read(request(address, message(token), timeout))
+            return read(request(address, message(token), timeout))
         except (KicadApiError, OSError, ValueError, struct.error):
-            continue                      # an older KiCad, or no board open
-        if path and os.path.isdir(path):
-            return Path(path)
-    return None
+            return nothing                # an older KiCad, or no board open
+
+    folder, name = ask(project_request, project_answer, ("", ""))
+    folder = (folder or ask(open_documents_request, project_path, None)
+              or (recent_project(name) if name else None))
+    return Path(folder) if folder and os.path.isdir(folder) else None
+
+
+def recent_project(name: str) -> Optional[str]:
+    """Folder of the last project of this name that KiCad has opened."""
+    try:
+        system = json.loads((config_dir() / "kicad.json").read_text(encoding="utf-8"))["system"]
+        paths = [p for key in ("open_projects", "file_history") for p in system.get(key) or ()]
+        return next((str(Path(p).parent) for p in paths if Path(p).stem == name), None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None                       # being written: the next time
 
 
 def open_project_dir(timeout: float = 3.0) -> Optional[Path]:

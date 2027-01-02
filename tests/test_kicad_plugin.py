@@ -2,8 +2,11 @@
 
 import json
 import os
+import socket
+import struct
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -43,24 +46,102 @@ def test_request_layout():
 
 
 def test_project_without_an_editor():
-    """KiCad 10.0.7 and later: the folder, even if only the main window is open."""
+    """The folder since KiCad 10.0.7, the name before."""
     message = decode(kicad_api.project_request("secret"))
     command = decode(message[2][0])
     assert command[1] == [b"type.googleapis.com/kiapi.common.commands.ExpandTextVariables"]
-    assert decode(command[2][0]) == {1: [b"\x08\x06"], 2: [b"${KIPRJMOD}"], 3: [1]}
-    assert kicad_api.expanded_path(_answer(encode({1: "C:/Zoé/Demo"}), {1: 1})) == "C:/Zoé/Demo"
-    assert kicad_api.expanded_path(_answer(encode({1: "${KIPRJMOD}"}), {1: 1})) is None   # older
-    assert kicad_api.expanded_path(_answer(b"", {1: 1})) is None                      # no project
+    assert decode(command[2][0]) == {1: [b"\x08\x06"], 2: [b"${KIPRJMOD}\n${PROJECTNAME}"], 3: [1]}
+    for text, expected in (("C:/Zoé/Demo\nDemo", ("C:/Zoé/Demo", "Demo")),
+                           ("${KIPRJMOD}\nDemo", ("", "Demo")),
+                           ("${KIPRJMOD}\n${PROJECTNAME}", ("", "")), ("", ("", ""))):
+        assert kicad_api.project_answer(_answer(encode({1: text}), {1: 1})) == expected
 
 
-def test_an_older_kicad_tells_the_project_of_the_board(monkeypatch, tmp_path):
-    board = encode({1: kicad_api.DOCTYPE_PCB, 5: encode({1: "Demo", 2: str(tmp_path)})})
-    answers = [_answer(encode({1: "${KIPRJMOD}"}), {1: 1}), _answer(encode({1: board}), {1: 1}),
-               _answer(b"", {1: 5, 2: "unknown"}), _answer(b"", {1: 5, 2: "no board"})]
-    monkeypatch.setattr(kicad_api, "request", lambda *_: answers.pop(0))
-    monkeypatch.setenv("KICAD_API_SOCKET", "ipc://x")
-    assert kicad_api.ask_project_dir() == tmp_path
-    assert kicad_api.ask_project_dir() is None and not answers
+class _Kicad:
+    """A KiCad that gives these answers, one for each connection: a socket, or a pipe of Windows
+    as the library of KiCad makes them."""
+
+    def __init__(self, address, answers):
+        self.address, self.answers, self.ready = address, answers, threading.Event()
+        self.thread = threading.Thread(target=self._pipe if os.name == "nt" else self._socket,
+                                       daemon=True)
+        self.thread.start()
+        assert self.ready.wait(5)
+
+    @staticmethod
+    def _talk(read, write, answer):
+        write(b"\0SP\0\0\x31\0\0")
+        assert read(8) == b"\0SP\0\0\x30\0\0"
+        kind, size = struct.unpack(">BQ", read(9))
+        ident = read(size)[:4]
+        write(struct.pack(">BQ", 1, 4 + len(answer)) + ident + answer)
+
+    def _socket(self):
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+            server.bind(self.address)
+            server.listen()
+            self.ready.set()
+            for answer in self.answers:
+                stream = server.accept()[0].makefile("rwb", buffering=0)
+                self._talk(stream.read, stream.write, answer)
+
+    def _pipe(self):
+        import _winapi as win
+
+        def instance():
+            return win.CreateNamedPipe("\\\\.\\pipe\\" + self.address, win.PIPE_ACCESS_DUPLEX, 0,
+                                       win.PIPE_UNLIMITED_INSTANCES, 4096, 4096, 0, 0)
+
+        pipe = instance()
+        self.ready.set()
+        for answer in self.answers:
+            try:
+                win.ConnectNamedPipe(pipe)
+            except OSError as e:
+                if e.winerror != 535:                 # the client was faster
+                    raise
+            following = instance()
+
+            def read(size):
+                data = b""
+                while len(data) < size:
+                    data += win.ReadFile(pipe, size - len(data))[0]
+                return data
+
+            self._talk(read, lambda data: win.WriteFile(pipe, data), answer)
+            try:
+                win.ReadFile(pipe, 1)                 # until the client has read the answer
+            except OSError:
+                pass
+            win.CloseHandle(pipe)
+            pipe = following
+
+
+def test_an_older_kicad_gives_the_name_of_the_project(monkeypatch, tmp_path):
+    """Before 10.0.7: the board tells the folder, else ``kicad.json`` does."""
+    demo, other = tmp_path / "a" / "x", tmp_path / "b" / "y"
+    for folder in demo, other:
+        folder.mkdir(parents=True)
+    monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path))
+    named = _answer(encode({1: "${KIPRJMOD}\nDemo"}), {1: 1})
+    no_board = _answer(b"", {1: 5, 2: "no handler available"})
+    board = encode({1: kicad_api.DOCTYPE_PCB, 5: encode({1: "Demo", 2: str(other)})})
+    address = str(tmp_path / "api.sock")
+    monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{address}")
+    kicad = _Kicad(address, [named, no_board] * 3 + [named, _answer(encode({1: board}), {1: 1})])
+
+    settings = tmp_path / "10.0" / "kicad.json"
+    assert kicad_api.ask_project_dir() is None                        # no such file
+    settings.parent.mkdir()
+    history = [str(p) for p in (other / "Other.kicad_pro", demo / "Demo.kicad_pro")]
+    settings.write_text(json.dumps({"system": {"open_projects": history[:1],
+                                               "file_history": history}}), encoding="utf-8")
+    assert kicad_api.ask_project_dir() == demo                        # of the same name only
+    settings.write_text('{"system": ', encoding="utf-8")              # being written
+    assert kicad_api.ask_project_dir() is None
+    assert kicad_api.ask_project_dir() == other                       # a board is open
+    kicad.thread.join(5)
+    assert not kicad.thread.is_alive()
 
 
 def test_no_project_outside_kicad(monkeypatch, tmp_path):

@@ -142,8 +142,7 @@ Each project has its own list:
 - To work in another project, start kimport from it, or choose its folder in the Libraries step: its
   libraries come back at once. If something is not saved or not applied yet, kimport asks first.
 - If you open another project in KiCad while kimport is open, a message at the top of kimport offers to
-  switch to it. **Stay here** keeps the current one, until KiCad changes again. Before KiCad 10.0.7, the message only
-  comes once the PCB editor is open.
+  switch to it. **Stay here** keeps the current one, until KiCad changes again.
 - Started without KiCad, kimport opens the last project.
 - If you move a project to another folder, it is a new one for kimport: **Detect…** finds its
   libraries again. Their history is not lost, it is in the folder of each library.
