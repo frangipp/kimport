@@ -17,6 +17,21 @@ DEFAULT_LAYOUT = {
     "footprints": "{name}.pretty",
     "models": "{name}3D",
 }
+SIDE_BY_SIDE, BY_TYPE, OWN_FOLDER = "Side by side", "By type", "One folder per library"
+# The usual ways to arrange a library. Any other one is "custom".
+LAYOUTS: Dict[str, Dict[str, str]] = {
+    SIDE_BY_SIDE: DEFAULT_LAYOUT,
+    BY_TYPE: {                                 # like the packages of KiCad
+        "symbols": "symbols/{name}.kicad_sym",
+        "footprints": "footprints/{name}.pretty",
+        "models": "3dmodels/{name}.3dshapes",
+    },
+    OWN_FOLDER: {
+        "symbols": "{name}/{name}.kicad_sym",
+        "footprints": "{name}/{name}.pretty",
+        "models": "{name}/{name}.3dshapes",
+    },
+}
 
 
 def clean_library_name(name: str) -> str:
@@ -43,9 +58,20 @@ class LibraryProfile:
     favorite: bool = True
     # Configuration of the Standardize step that the library follows (``standard/rules.py``).
     standard: str = KIMPORT
+    # Of a library that was there before kimport: its name in KiCad, kept as it is (it may have
+    # spaces), and its 3D folder as its footprints write it ("${MYLIBS}/3d"; empty: relative to
+    # the project).
+    kicad_name: str = ""
+    model_path: str = ""
 
     def __post_init__(self):
-        self.name = clean_library_name(self.name)
+        if not self.name or self.name != self.kicad_name:
+            self.name = clean_library_name(self.name)
+
+    def layout_name(self) -> str:
+        """Its layout in ``LAYOUTS``, or an empty text."""
+        mine = {k: getattr(self, k).strip() for k in DEFAULT_LAYOUT}
+        return next((name for name, lay in LAYOUTS.items() if lay == mine), "")
 
     def layout(self) -> Dict[str, str]:
         """Paths relative to the root, with ``{name}`` replaced."""

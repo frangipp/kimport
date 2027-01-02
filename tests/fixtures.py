@@ -323,3 +323,19 @@ def main(argv):
         z.writestr("easyeda2kicad/__init__.py", "")
         z.writestr("easyeda2kicad/__main__.py", code)
     return buffer.getvalue()
+
+
+def local_library(folder: Path, name: str, models: str) -> None:
+    """A library that the user already has, with one component. ``models``: the 3D folder, as the
+    footprint writes it. The model is in the folder ``3d``."""
+    pretty = folder / f"{name}.pretty"
+    pretty.mkdir(parents=True)
+    (folder / "3d").mkdir(exist_ok=True)
+    (folder / "3d" / "P1.step").write_text("model")
+    (folder / f"{name}.kicad_sym").write_text(
+        f'(kicad_symbol_lib (version 20241209) (generator "x")\n(symbol "P1" '
+        f'(property "Footprint" "{name}:P1" (at 0 0 0)) (symbol "P1_1_1")))\n')
+    (pretty / "P1.kicad_mod").write_text(
+        f'(footprint "P1" (version 20241229) (generator "x") (layer "F.Cu")\n'
+        f'(model "{models}/P1.step" (offset (xyz 0 0 0)) (scale (xyz 1 1 1)) '
+        f'(rotate (xyz 0 0 0))))\n')

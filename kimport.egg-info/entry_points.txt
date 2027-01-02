@@ -1,0 +1,2 @@
+[console_scripts]
+kimport = kimport.cli:main

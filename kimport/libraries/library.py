@@ -11,7 +11,8 @@ by the library name). By default::
       .kimport/            history of the imports, versions, trash
 
 The 3D model paths written in the footprints are relative to the KiCad project
-folder (KiCad resolves a relative path from the project folder).
+folder (KiCad resolves a relative path from the project folder). A library that was there before
+kimport keeps its own way to write them (``model_path`` of its profile).
 
 All writes are atomic (temporary file, then rename), and what the library held before a change
 is kept in its versions (``versions.py``): see :meth:`Library.change`. The two operations that
@@ -33,6 +34,7 @@ from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from kimport.files import atomic_write, free_path, is_inside, norm_path
 from kimport.kicad import items as ki
+from kimport.kicad import variables as kv
 from kimport.kicad.sexpr import Node, QStr, dumps, head, parse_file
 from kimport.libraries.backups import short_list
 from kimport.libraries.profile import LibraryProfile, display_path
@@ -89,6 +91,7 @@ class Library:
         self.name = profile.name
         self.project_dir = Path(project_dir).expanduser() if project_dir else None
         self._backup_dir: Optional[Path] = None
+        self._variables: Optional[Dict[str, str]] = None
         self._change: Optional[Change] = None
 
     # ------------------------------------------------------------ paths
@@ -146,9 +149,25 @@ class Library:
             return None
         return Path(rel).as_posix()
 
+    @property
+    def variables(self) -> Dict[str, str]:
+        """Path variables of KiCad, for the project."""
+        if self._variables is None:
+            self._variables = kv.read(self.project_dir)
+        return self._variables
+
+    def _leads_to(self, text: str, target: Path) -> bool:
+        path = kv.resolve(text, self.variables)
+        return path is not None and norm_path(path) == norm_path(target)
+
     def model_ref(self, p: Path) -> str:
-        """3D model path as written in the footprint: relative to the project when
-        possible, otherwise absolute."""
+        """3D model path as written in the footprint: in the way of the library if it has one,
+        else relative to the project when possible, otherwise absolute."""
+        own = self.profile.model_path
+        if own and is_inside(norm_path(p), norm_path(self.model_dir)) \
+                and self._leads_to(own, self.model_dir):       # not if the folder has moved
+            rel = Path(os.path.relpath(p, self.model_dir)).as_posix()
+            return own if rel == "." else f"{own}/{rel}"
         return self.project_relative(p) or Path(os.path.abspath(p)).as_posix()
 
     # ------------------------------------------------------------ state
@@ -327,10 +346,29 @@ class Library:
         library."""
         self.log({"action": "forget", "items": comp.to_dict()})
 
+    def _to_relink(self, text: str, only_lost: bool) -> Optional[Path]:
+        """The 3D file of the library that this path should lead to, if the path must be written
+        again. One that works stays as the user wrote it, except an absolute one."""
+        target = self.model_dir / text.replace("\\", "/").rsplit("/", 1)[-1]
+        if not target.is_file() or text == self.model_ref(target):
+            return None
+        keep = only_lost or self.profile.model_path or not os.path.isabs(text)
+        return None if keep and self._leads_to(text, target) else target
+
+    def lost_models(self) -> int:
+        """Number of footprints that do not find their 3D model, when the library has it."""
+        count = 0
+        for p in self.fp_dir.glob("*.kicad_mod") if self.fp_dir.is_dir() else ():
+            try:
+                paths = ki.model_paths(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            count += any(self._to_relink(text, only_lost=True) for text in paths)
+        return count
+
     def relink_models(self) -> int:
-        """Rewrite the 3D path of the footprints whose model is in the library
-        (path relative to the project). Returns the number of footprints
-        changed."""
+        """Rewrite the 3D path of the footprints whose model is in the library, if it does not
+        lead there (see :meth:`model_ref`). Returns the number of footprints changed."""
         if not self.fp_dir.is_dir():
             return 0
         count = 0
@@ -341,8 +379,8 @@ class Library:
                 continue
             changed = False
             for m in ki.footprint_models(fp):
-                target = self.model_dir / ki.model_basename(m)
-                if target.is_file() and str(m[1]) != self.model_ref(target):
+                target = self._to_relink(str(m[1]), only_lost=False)
+                if target is not None:
                     m[1] = QStr(self.model_ref(target))
                     changed = True
             if changed:

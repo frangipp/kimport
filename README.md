@@ -38,6 +38,9 @@ registers the library in KiCad.
   the KiCad project.
 - **Several libraries**, each with its own folder layout, registered in the project
   tables or the global ones.
+- **Your libraries are [found for you](doc/usage.md#libraries-you-already-have)**: kimport reads
+  the tables of KiCad, or a folder, and fills in the paths. Adding a library changes none of its
+  files.
 - **One window, four steps**: libraries, import, standardize, review. The
   band at the top follows that order, and every step can be opened at any time.
 - **Standardization**: symbols and footprints follow the
@@ -85,7 +88,8 @@ your own (line widths, rounded pads, pin length…).
    ```
 4. Start KiCad and open the PCB editor: **Import components** is in the toolbar.
 5. Click it. The first time, the **Libraries** step opens: choose your project folder,
-   then a name and a folder for your library, and click **Save**.
+   then a name and a folder for your library, and click **Save**. If you already have
+   libraries, click **Detect…** instead of writing their paths.
 
 To update, do steps 1 and 3 again with the new version: your settings and your libraries
 stay. To uninstall, run the same command with `--uninstall`: your libraries stay too.

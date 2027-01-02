@@ -249,6 +249,8 @@ class MainFrame(wx.Frame):
                 return
         if self.page == STANDARDIZE:
             self.standardize_page.close_settings()
+        elif self.page == LIBRARIES:
+            self.libraries_page.close_detect()
         elif self.page == IMPORT:
             self.import_page.close_sources(leaving=True)
         elif self.page == REVIEW:
@@ -272,6 +274,12 @@ class MainFrame(wx.Frame):
             self.search_worker.submit(
                 self.session.sizes_job(),
                 lambda ok, res: self.libraries_page.show_sizes(res) if ok else None)
+
+    def detect_libraries(self, project: Optional[Path], folder: Optional[Path],
+                         show: Callable[[bool, object], None]) -> None:
+        """Look for the libraries that the user has. They may be on a slow network."""
+        self.search_worker.submit(self.session.detect_job(project, folder), show,
+                                  label="Looking for your libraries…")
 
     def on_settings_saved(self, tables_changed: bool) -> None:
         self.session.settings_saved(Config.load())

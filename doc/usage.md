@@ -27,9 +27,12 @@ has nothing to do for now.
    - **New**, **Duplicate** and **Delete** manage the libraries, chosen in the list next
      to them. Only one KiCad project is set at a time, and it is the only absolute path
      shown: the others are written from it, `${KIPRJMOD}/...`.
-   - The layout (symbol file, footprint folder, 3D folder, `{name}` standing for the
-     library name) is shown as the tree it will make, folders first. **Default layout**
-     puts it back.
+   - **Detect…** finds the libraries you already have, see
+     [below](#libraries-you-already-have).
+   - **Layout** says how the files are arranged in the root folder: **Side by side**, **By
+     type** (`symbols`, `footprints` and `3dmodels`, like the packages of KiCad) or **One folder
+     per library**. **Custom** shows the path of each part (`{name}` stands for the library
+     name). The tree below shows the result, folders first.
    - **Add to KiCad** (on by default) registers the library in the **Local (project)**
      tables (the default) or the **Global** ones. **Favorite** (on by default) pins it at
      the top of KiCad's library lists.
@@ -128,6 +131,35 @@ Each content is kept once, compressed, and a symbol is kept without the rest of 
 history usually takes less room than the library itself. Its size is written above the list, and in the Libraries step beside
 the size of the library.
 **Delete older versions…** forgets what comes before the selected version, for ever.
+
+## Libraries you already have
+
+**Detect…**, in the Libraries step, opens a small page with the libraries found in the tables of the
+KiCad project and in the global ones. **Search a folder…** looks in a folder instead, with its
+sub-folders, for libraries that are not in KiCad yet.
+
+![Libraries found in a folder](images/kimport_detect.png)
+
+Tick the ones you want, then **Add**: kimport fills in the name, the folders, the 3D folder and the
+KiCad table. Look at the result, change it if needed, then click **Save**.
+
+- Adding a library changes none of its files, and its entry in KiCad stays as you wrote it. Only a
+  part that is missing is made, for example a 3D folder.
+- The next imports write the 3D paths like the library does, for example with your own variable:
+  `${MYLIBS}/3d/part.step`.
+- **To check** tells what was not clear. If footprints do not find their 3D model from this project
+  but the library has it, kimport asks at **Save** whether to correct their paths.
+- The libraries that come with KiCad or its package manager are not listed: an update would replace
+  them.
+
+kimport cannot use these for now, and says why in the list:
+
+- symbols and footprints that have different names in KiCad;
+- several symbol files that share one footprint folder;
+- a library with one file per symbol (`.kicad_symdir`), or a database.
+
+Except for a database, they can still be [searched](#sources-of-the-search), and their components
+copied.
 
 ## Search by part number
 
@@ -357,7 +389,7 @@ python -m kimport search TPS62130 --get C43590 --converter
 | `list` / `history` | Imported components / history of a library |
 | `copy REF --to LIB` | Add an imported component to another library |
 | `remove REF` | Remove a component from a library |
-| `relink [--all]` | Recompute the 3D paths, e.g. after moving the project |
+| `relink [--all]` | Correct the 3D paths that lead nowhere, e.g. after moving the project |
 | `watch` | Watch the Downloads folder and import new archives |
 
 `import --standardize` applies the sure fixes of the configuration of the library.

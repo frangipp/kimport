@@ -37,7 +37,7 @@ from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
 from kimport.kicad.tables import SCOPES
 from kimport.libraries import registration
-from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile, clean_library_name,
+from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile,
                                        display_path)
 from kimport.search.found import EASYEDA, KICAD, LIBRARY, SearchError
 from kimport.search.sites import SITES
@@ -431,15 +431,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    for key in ("lib", "to") + (("name",) if args.cmd in ("setup", "use") else ()):
-        if getattr(args, key, None):    # libraries are known by their clean name
-            setattr(args, key, clean_library_name(getattr(args, key)))
     for stream in (sys.stdout, sys.stderr):   # a console may not know every character
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
     cfg = Config.load()
     if cfg.problem:
         print(f"! {cfg.problem}", file=sys.stderr)
+    for key in ("lib", "to") + (("name",) if args.cmd in ("setup", "use") else ()):
+        if getattr(args, key, None):
+            setattr(args, key, cfg.known_name(getattr(args, key)))
     return args.func(args, cfg)
 
 

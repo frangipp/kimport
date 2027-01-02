@@ -372,8 +372,8 @@ def install() -> None:
     film.title("4", "Choose a folder for your library, click Save: that's it")
     film.take(WIDE)
     film.hold(1200)
-    film.click(500, 297)                         # "Root folder"
-    click(500, 297)
+    film.click(500, 334)                         # "Root folder"
+    click(500, 334)
     xdo("type", str(WORK / "libs"))
     xdo("mousemove", 2, WIDE[1] * SCALE - 2)     # no tooltip
     time.sleep(1)

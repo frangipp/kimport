@@ -632,20 +632,90 @@ def test_the_filter_keeps_the_keyboard(window, tmp_path, selected):
     assert len(page.tree.GetSelections()) == (selected != "nothing")
 
 
+def _pick(choice, text):
+    """Choose an item of a drop-down list."""
+    choice._pick(choice.GetStrings().index(text))
+
+
+def test_layouts_of_a_library(window, tmp_path):
+    """The paths show only for a custom layout."""
+    _configure(window, tmp_path, "One")
+    page = window.libraries_page
+    path = page.fields["models"]
+    assert page.layout.GetStringSelection() == "Side by side" and not path.IsShown()
+    _pick(page.layout, "By type")
+    assert "One.3dshapes/" in page.tree.GetValue() and not path.IsShown() and page.dirty
+    _pick(page.layout, "Custom")
+    assert path.IsShown() and path.GetValue() == "3dmodels/{name}.3dshapes"
+    path.SetValue("3d")
+    path.SetValue("3dmodels/{name}.3dshapes")             # a usual one again, by chance
+    assert path.IsShown() and page.layout.GetStringSelection() == "Custom"
+    path.SetValue("3d")
+    _pick(page.layout, "Side by side")
+    assert not page.dirty and not path.IsShown()
+    _pick(page.layout, "By type")
+    _click(page.save_btn)
+    _answer(window, "Move the files")
+    assert Config.load().library().model_dir == tmp_path / "libs" / "3dmodels" / "One.3dshapes"
+    assert page.layout.GetStringSelection() == "By type"
+
+
+def test_detect_the_libraries_of_the_user(window, tmp_path, monkeypatch):
+    for name, models in ("Power", "../libs/3d"), ("Logic", "../gone/3d"):
+        fx.local_library(tmp_path / "libs", name, models)
+    page, panel = window.libraries_page, window.libraries_page.detect
+    assert "Detect…" in page.size.GetValue()              # first start
+    page.project.SetPath(str(tmp_path / "project"))
+    _click(page.detect_btn)
+    assert page.cover.IsShown() and not page.main.IsShown()
+    _wait_search(window)
+    assert "No library found in the project project" in panel.hint.GetLabel()
+    assert not panel.add_btn.IsEnabled() and not panel.all_box.IsEnabled()
+
+    panel.search(tmp_path / "nowhere")
+    _wait_search(window)
+    assert "not found" in panel.hint.GetLabel()
+    panel.search(tmp_path / "libs")
+    _wait_search(window)
+    assert [f.name for _, f in panel.rows] == ["Logic", "Power"]
+    assert panel.add_btn.GetLabel() == "Add 2 libraries" and panel.all_box.GetValue()
+    panel.rows[0][0].SetValue(False)
+    panel.update_buttons()
+    assert panel.add_btn.GetLabel() == "Add 1 library" and not panel.all_box.GetValue()
+    panel.rows[0][0].SetValue(True)
+    panel.update_buttons()
+    _click(panel.add_btn)
+    assert page.main.IsShown() and page.cfg.names() == ["Logic", "Power"]
+    assert page.layout.GetStringSelection() == "Custom" and page.dirty
+    assert not page.size.GetValue()
+    assert not Config.load().libraries                    # nothing written before "Save"
+
+    _click(page.save_btn)
+    assert "1 of Logic" in window.banner.text
+    _answer(window, "Leave them")
+    assert Config.load().names() == ["Logic", "Power"] and not page.dirty
+    assert "../gone/3d" in (tmp_path / "libs" / "Logic.pretty" / "P1.kicad_mod").read_text()
+
+    page.open_detect()                                    # they are in kimport now
+    _wait_search(window)
+    assert len(panel.rows) == 2 and not any(box.IsEnabled() for box, _ in panel.rows)
+    window.go(mw.IMPORT)                                  # another step closes the panel
+    assert not page.cover.IsShown()
+
+
 def test_buttons_follow_what_can_be_done(window, tmp_path):
     _configure(window, tmp_path, "One")
     page = window.libraries_page
-    assert not page.layout_btn.IsEnabled()
     page.fields["models"].SetValue("3d")
-    assert page.layout_btn.IsEnabled() and page.save_btn.IsEnabled()
+    assert page.save_btn.IsEnabled()
     hold = threading.Event()
     window.worker.submit(hold.wait, lambda ok, res: None)
     assert not page.save_btn.IsEnabled()                  # a task is running
     hold.set()
     _wait(window)
     assert page.save_btn.IsEnabled()                      # it has ended, nothing was clicked
-    _click(page.layout_btn)
-    assert not page.save_btn.IsEnabled() and not page.layout_btn.IsEnabled()
+    page.fields["models"].SetValue("{name}3D")
+    assert not page.save_btn.IsEnabled()
 
     window.go(mw.IMPORT)
     buttons = window.import_page.import_btn, window.import_page.forget_btn

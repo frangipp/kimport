@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Collection, Dict, Optional
+from typing import TYPE_CHECKING, Callable, Collection, Dict, List, Optional
 
 import wx
 
@@ -21,17 +21,23 @@ from kimport.app.config import Config
 from kimport.app.session import Session
 from kimport.app.settings import SettingsEdit
 from kimport.kicad.api import open_project_dir
-from kimport.libraries.library import Sizes
-from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile, clean_library_name,
-                                       layout_tree)
+from kimport.libraries.library import Library, Sizes
+from kimport.files import norm_path
+from kimport.libraries.profile import (DEFAULT_LAYOUT, LAYOUTS, LibraryProfile,
+                                       clean_library_name, layout_tree)
+from window.controls.cover import Cover
 from window.controls.theme import Dark, set_enabled
 from window.controls.widgets import (CopyableLines, CopyableText, DropDown, LogView, PathPicker,
                                      ScrolledPage, readable_size)
+from window.pages.detect_panel import DetectPanel
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
 
 TREE_LINES = 10
+CUSTOM = "Custom"                      # shows the path of each part
+WELCOME = ("Do you already have KiCad libraries? Click Detect…: kimport finds them and fills in "
+           "these fields.")
 
 
 class LibrariesPage(wx.Panel):
@@ -46,33 +52,42 @@ class LibrariesPage(wx.Panel):
         self.session, self.window = session, window
         self.loading = False
         self.sizes: Dict[str, Sizes] = {}
+        self.custom = False                    # the paths are shown
+        self.main = main = wx.Panel(self)
+        self.cover = Cover(self, self.close_detect)
+        self.detect = DetectPanel(self.cover, window, self.add_found, self.close_detect)
+        self.cover.hold(self.detect)
 
         # Scrollable body: on a small screen the page scrolls instead of overflowing.
-        self.body = ScrolledPage(self)
+        self.body = ScrolledPage(main)
         inner = wx.BoxSizer(wx.VERTICAL)
         inner.Add(self._project_box(), 0, wx.EXPAND | wx.ALL, 8)
         inner.Add(self._library_box(), 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         self.body.SetSizer(inner)
 
         actions = wx.BoxSizer(wx.HORIZONTAL)
-        self.save_btn = wx.Button(self, label="Save")
+        self.save_btn = wx.Button(main, label="Save")
         self.save_btn.Bind(wx.EVT_BUTTON, lambda e: self.save())
-        self.revert_btn = wx.Button(self, label="Undo changes")
+        self.revert_btn = wx.Button(main, label="Undo changes")
         self.revert_btn.Bind(wx.EVT_BUTTON, lambda e: self.load(session.cfg))
         actions.Add(self.save_btn, 0, wx.RIGHT, 6)
         actions.Add(self.revert_btn, 0)
         actions.AddStretchSpacer()
-        self.next_btn = wx.Button(self, label="Next: Import  →")
+        self.next_btn = wx.Button(main, label="Next: Import  →")
         self.next_btn.Bind(wx.EVT_BUTTON, lambda e: on_next())
         actions.Add(self.next_btn, 0)
 
-        self.log = LogView(self)
+        self.log = LogView(main)
         self.log.SetMinSize(self.FromDIP(wx.Size(-1, 80)))
 
+        v = wx.BoxSizer(wx.VERTICAL)
+        v.Add(self.body, 1, wx.EXPAND)
+        v.Add(actions, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        v.Add(self.log, 0, wx.EXPAND | wx.ALL, 8)
+        main.SetSizer(v)
         outer = wx.BoxSizer(wx.VERTICAL)
-        outer.Add(self.body, 1, wx.EXPAND)
-        outer.Add(actions, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
-        outer.Add(self.log, 0, wx.EXPAND | wx.ALL, 8)
+        outer.Add(main, 1, wx.EXPAND)
+        outer.Add(self.cover, 1, wx.EXPAND)
         self.SetSizer(outer)
         self.load(session.cfg)
 
@@ -123,7 +138,7 @@ class LibrariesPage(wx.Panel):
             if s:
                 self.choice.notes[self.choice.GetString(i)] = readable_size(s.files)
         s = self._size_of(self.cur)
-        text = ""
+        text = "" if self.session.cfg.configured or self._profile().root else WELCOME
         if s:
             text = (f"Size: {readable_size(s.files)} (symbols {readable_size(s.symbols)}, "
                     f"footprints {readable_size(s.footprints)}, 3D models "
@@ -145,8 +160,6 @@ class LibrariesPage(wx.Panel):
         set_enabled(self.revert_btn, dirty and self.saved is not None)
         set_enabled(self.next_btn, self.saved is not None)
         set_enabled(self.delete_btn, len(self.cfg.libraries) > 1)
-        set_enabled(self.layout_btn, any(self.fields[k].GetValue().strip() not in ("", v)
-                                         for k, v in DEFAULT_LAYOUT.items()))
 
     def _edited(self) -> None:
         """Something has changed on the page: a question asked before is out of date."""
@@ -177,6 +190,11 @@ class LibrariesPage(wx.Panel):
         self.choice = DropDown(sb)
         self.choice.Bind(wx.EVT_CHOICE, self.on_choose)
         row.Add(self.choice, 1, wx.RIGHT, 6)
+        self.detect_btn = wx.Button(sb, label="Detect…")
+        self.detect_btn.SetToolTip("Find the libraries you already have, in KiCad or in a folder, "
+                                   "and fill in their settings")
+        self.detect_btn.Bind(wx.EVT_BUTTON, lambda e: self.open_detect())
+        row.Add(self.detect_btn, 0, wx.LEFT, 4)
         for label, handler in (("New", self.on_new), ("Duplicate", self.on_duplicate),
                                ("Delete", self.on_delete)):
             b = wx.Button(sb, label=label)
@@ -193,28 +211,32 @@ class LibrariesPage(wx.Panel):
         self.root = PathPicker(sb, project=lambda: self.project.GetPath(),
                                on_change=self._update_preview)
         self.fields: Dict[str, wx.TextCtrl] = {}
+        self.path_controls: List[wx.Window] = []       # shown for a custom layout
         for key, label in self.FIELDS:
             if key == "symbols":  # the root folder comes right after the name
                 grid.Add(wx.StaticText(sb, label="Root folder:"), 0, wx.ALIGN_CENTER_VERTICAL)
                 grid.Add(self.root, 1, wx.EXPAND)
-            grid.Add(wx.StaticText(sb, label=label), 0, wx.ALIGN_CENTER_VERTICAL)
+                grid.Add(wx.StaticText(sb, label="Layout:"), 0, wx.ALIGN_CENTER_VERTICAL)
+                self.layout = DropDown(sb, [*LAYOUTS, CUSTOM])
+                self.layout.SetToolTip("How the files are arranged in the root folder, shown "
+                                       "below. Custom: write each path")
+                self.layout.Bind(wx.EVT_CHOICE, self.on_layout)
+                grid.Add(self.layout, 0)
+            caption = wx.StaticText(sb, label=label)
+            grid.Add(caption, 0, wx.ALIGN_CENTER_VERTICAL)
             t = wx.TextCtrl(sb)
             t.Bind(wx.EVT_TEXT, self.on_field)
             if key != "name":
                 t.SetHint(DEFAULT_LAYOUT[key])
                 t.SetToolTip("{name} is replaced by the library name. Paths are relative "
                              "to the root folder.")
+                self.path_controls += [caption, t]
             self.fields[key] = t
             grid.Add(t, 1, wx.EXPAND)
         box.Add(grid, 0, wx.EXPAND | wx.ALL, 6)
 
-        row = wx.BoxSizer(wx.HORIZONTAL)
         self.tree = CopyableLines(sb, TREE_LINES, mono=True, fit=True)
-        row.Add(self.tree, 1, wx.EXPAND)
-        self.layout_btn = wx.Button(sb, label="Default layout")
-        self.layout_btn.Bind(wx.EVT_BUTTON, self.on_default_layout)
-        row.Add(self.layout_btn, 0, wx.LEFT | wx.ALIGN_TOP, 6)
-        box.Add(row, 0, wx.EXPAND | wx.ALL, 6)
+        box.Add(self.tree, 0, wx.EXPAND | wx.ALL, 6)
         self.problems = CopyableText(sb)
         self.problems.SetForegroundColour(Dark.WARN)
         box.Add(self.problems, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 6)
@@ -255,6 +277,7 @@ class LibrariesPage(wx.Panel):
         self.kicad.SetValue(p.kicad)
         (self.local if p.scope == "project" else self.glob).SetValue(True)
         self.favorite.SetValue(p.favorite)
+        self.custom = False
         self._show_size()
         self._update_preview()
 
@@ -292,6 +315,7 @@ class LibrariesPage(wx.Panel):
     def _update_preview(self) -> None:
         tmp = self._read()
         project = self.project.GetPath().strip()
+        self._show_layout(tmp)
         self.tree.set("\n".join(layout_tree(tmp, Path(project) if project else None)))
         problems = tmp.problems()
         if project and not any(Path(project).glob("*.kicad_pro")):
@@ -306,6 +330,24 @@ class LibrariesPage(wx.Panel):
             set_enabled(w, self.kicad.GetValue())
         if hasattr(self, "save_btn"):
             self._edited()
+
+    def _show_layout(self, profile: LibraryProfile) -> None:
+        """The paths stay on the screen once they are shown, even if they become usual ones."""
+        name = profile.layout_name()
+        self.custom = self.custom or not name
+        shown = CUSTOM if self.custom else name
+        if shown != self.layout.GetStringSelection():
+            self.layout.SetStringSelection(shown)
+        for control in self.path_controls:
+            if control.IsShown() != self.custom:
+                control.Show(self.custom)
+
+    def on_layout(self, _) -> None:
+        name = self.layout.GetStringSelection()
+        self.custom = name == CUSTOM
+        for key, value in LAYOUTS.get(name, {}).items():
+            self.fields[key].ChangeValue(value)
+        self._update_preview()
 
     def on_choose(self, _):
         self._commit()
@@ -349,10 +391,32 @@ class LibrariesPage(wx.Panel):
         self.choice.Delete(self.cur)
         self._load(0)
 
-    def on_default_layout(self, _):
-        for key, value in DEFAULT_LAYOUT.items():
-            self.fields[key].ChangeValue(value)
-        self._update_preview()
+    # ------------------------------------------------------------ libraries already there
+    def open_detect(self) -> None:
+        self._commit()
+        libs = [Library(p, self.cfg.project) for p in self.cfg.libraries if p.root]
+        self.cover.take(self)
+        self._swap(True)
+        self.detect.open(self.cfg.project_dir,
+                         [norm_path(p) for lib in libs for p in lib.paths()[:2]],
+                         [lib.name for lib in libs])
+
+    def close_detect(self) -> None:
+        if self.cover.IsShown():
+            self._swap(False)
+
+    def _swap(self, detect: bool) -> None:
+        self.cover.Show(detect)
+        self.main.Show(not detect)
+        self.Layout()
+
+    def add_found(self, profiles: List[LibraryProfile]) -> None:
+        """Add the libraries found, and show the first one. Nothing is written yet."""
+        first = self.edit.add_found(profiles)
+        self.choice.Set(self.cfg.names())
+        self._load(first)
+        self.log.SetValue(f"Added: {', '.join(p.name for p in self.cfg.libraries[first:])}. "
+                          "Click Save to keep them.")
 
     def on_detect_project(self, _):
         found = open_project_dir()
@@ -364,10 +428,12 @@ class LibrariesPage(wx.Panel):
                              "editor. Choose the folder manually.")
 
     def save(self, move: Optional[Collection[str]] = None,
-             then: Callable[[], None] = lambda: None) -> bool:
+             then: Callable[[], None] = lambda: None,
+             relink: Optional[Collection[str]] = None) -> bool:
         """Check and write the settings, then call ``then``. Returns False if nothing was
         saved, or not yet: a question may wait for its answer (``move``: the libraries whose
-        files follow the new layout)."""
+        files follow the new layout; ``relink``: those just added whose 3D paths are
+        corrected)."""
         if self.window.busy:
             self.log.SetValue("! Not saved: a task is running. Click Save when it has finished.")
             return False
@@ -384,8 +450,17 @@ class LibrariesPage(wx.Panel):
                 f"new layout?", (("Move the files", lambda: self.save(to_move, then)),
                                  ("Leave them", lambda: self.save((), then)), ("Cancel", None)))
             return False
+        lost = self.edit.to_relink() if relink is None else {}
+        if lost:
+            what = ", ".join(f"{n} of {name}" for name, n in lost.items())
+            self.window.ask(
+                f"Some footprints do not find their 3D model from this project: {what}. Correct "
+                f"their paths? kimport changes nothing else in these libraries.",
+                (("Correct the paths", lambda: self.save(move or (), then, tuple(lost))),
+                 ("Leave them", lambda: self.save(move or (), then, ())), ("Cancel", None)))
+            return False
         try:
-            report = self.edit.apply(move or ())
+            report = self.edit.apply(move or (), relink or ())
         except Exception as e:  # noqa: BLE001 - shown to the user
             self.log.SetValue(f"✗ Settings not saved: {e}")
             return False

@@ -43,6 +43,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `pins.py` | Units and pins of a symbol, pad numbers of a pin | Change anything |
 | `geometry.py` | Positions and sizes of pads and drawings; outline of the part (`body_box`), without the marks beside it | Change anything |
 | `tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
+| `variables.py` | Path variables of KiCad: where a path of a table or of a footprint leads | Write in the settings of KiCad |
 | `scene.py` | 3D view: the small board given to `kicad-cli`, the triangles read from its answer | Change the footprint received |
 | `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings, 3D view | Be required: the import works without it, except for legacy formats |
 | `api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
@@ -56,7 +57,8 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `library.py` | `Library`: symbols, footprints, 3D models, history of the imports, move, delete. `change()`: one version | Decide what to do with a conflict |
 | `versions.py` | `Versions`: what the library held after each change, contents kept once, compressed | Write out of `.kimport/versions` |
 | `backups.py` | Turns the backups of the former versions of kimport into the start of the history | Change a backup |
-| `registration.py` | Puts a library in the tables and favourites of KiCad, or takes it out | Remove an entry that kimport did not make |
+| `registration.py` | Puts a library in the tables and favourites of KiCad, or takes it out | Remove an entry that kimport did not make, unless the user renames or deletes that library |
+| `detect.py` | Finds the libraries that the user already has, and the settings that fit | Write anything; guess without saying it (`Found.notes`) |
 
 `importing/`, from an archive to a library:
 
@@ -131,6 +133,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `libraries_page.py`, `import_page.py`, `standardize_page.py`, `review_page.py` | One step each |
 | `search_panel.py` | Results of the search by part number, shown in the Import page |
 | `sources_panel.py` | Where to search, and the paths of the libraries, shown over the Import page |
+| `detect_panel.py` | Libraries that the user already has, shown over the Libraries page |
 | `standard_panel.py` | Settings of a configuration, shown over the Standardize page |
 | `history_panel.py` | Versions of the library, shown in the Review page |
 
@@ -235,6 +238,23 @@ Undoing a change, or going back to a version (`restore.py`), builds such plans f
 one per component, and marks what must be removed. They skip step 6, because a component must come
 back as it was. When a change is undone, an item that has changed again since is a conflict like
 any other; the rest is replaced without a question, as what is replaced is in the history.
+
+## How the libraries of the user are found
+
+`detect.py` reads the library tables of KiCad, and the tables they include. They give the names
+and the paths; `variables.py` tells where the paths lead. In a folder, a symbol file goes with the
+footprint folder that has its name, else with the one that its symbols use. The 3D folder is the
+one where most footprints find their model, else one with a usual name. The files are searched with
+regular expressions, not parsed.
+
+A library found this way keeps what it had: its name in KiCad, spaces included (`kicad_name`), its
+entry in the tables, and its way to write the 3D paths (`model_path`, for example `${MYLIBS}/3d`),
+which the next imports follow. Adding it changes none of its files: paths that lead nowhere are
+corrected only if the user says so. `relink_models` leaves a path that works as it is, except an
+absolute one in a library made by kimport.
+
+What does not fit the settings (`LibraryProfile`: one root folder, one name, one symbol file, one
+footprint folder, one 3D folder) is listed with the reason.
 
 ## How the history works
 

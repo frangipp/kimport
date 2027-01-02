@@ -208,6 +208,15 @@ def scale_model(fp: Node, file_name: str, scale: float) -> None:
         old[:] = value
 
 
+_MODEL_PATH = re.compile(r'\(model\s+(?:"((?:[^"\\]|\\.)*)"|([^\s()"]+))')
+
+
+def model_paths(text: str) -> List[str]:
+    """3D paths written in the text of a footprint file, much quicker than parsing it."""
+    return [re.sub(r"\\(.)", r"\1", quoted) if quoted else bare
+            for quoted, bare in _MODEL_PATH.findall(text)]
+
+
 def model_basename(model: Node) -> str:
     p = str(model[1]).replace("\\", "/")
     return p.rsplit("/", 1)[-1]

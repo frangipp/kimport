@@ -30,6 +30,7 @@ from kimport.importing.importer import Importer
 from kimport.importing.plan import ImportPlan
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
+from kimport.libraries import detect
 from kimport.libraries.library import Component, Library, Sizes
 from kimport.libraries.versions import Key, Tree, Version
 from kimport.search.found import LIBRARY, Found, archive_name
@@ -100,6 +101,11 @@ class Session:
 
     def kicad_cli(self) -> KicadCli:
         return KicadCli(find_kicad_cli(self.cfg.kicad_cli))
+
+    @staticmethod
+    def detect_job(project_dir: Optional[Path], folder: Optional[Path]) -> Job:
+        """Job finding the libraries that the user has in KiCad, or in ``folder``."""
+        return lambda: detect.detect(project_dir, folder)
 
     def importer(self, name: Optional[str] = None) -> Importer:
         return Importer(self.cfg.library(name), self.kicad_cli())

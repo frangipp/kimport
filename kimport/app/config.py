@@ -57,11 +57,18 @@ class Config:
     # ----------------------------------------------------------- libraries
     def profile(self, name: Optional[str] = None) -> Optional[LibraryProfile]:
         """Named profile, or the active one (the first if ``active`` is unknown)."""
-        name = clean_library_name(name) if name else self.active
+        name = self.known_name(name or self.active)
         for p in self.libraries:
             if p.name == name:
                 return p
-        return self.libraries[0] if self.libraries and name == self.active else None
+        return self.libraries[0] if self.libraries and name == self.known_name(self.active) else None
+
+    def known_name(self, name: str) -> str:
+        """The library this name is for: ``My Lib`` is ``My_Lib``, unless a library that was
+        there before kimport has a space in its name."""
+        clean_name = clean_library_name(name)
+        same = [n for n in self.names() if clean_library_name(n) == clean_name]
+        return name if name in same else same[0] if same else clean_name
 
     @property
     def configured(self) -> bool:
@@ -173,9 +180,10 @@ class Config:
         for p, old in zip(cfg.libraries, [p for p in data.get("libraries", [])
                                           if isinstance(p, dict)]):
             cfg._convert_rules(p, old.get("standardize"))
-        cfg.active = clean_library_name(cfg.active)
-        if cfg.libraries and cfg.profile(cfg.active) is None:
-            cfg.active = cfg.libraries[0].name
+        if cfg.libraries:
+            cfg.active = cfg.profile(cfg.active).name      # the first one if it is unknown
+        else:
+            cfg.active = clean_library_name(cfg.active)
         return cfg
 
     def _convert_rules(self, profile: LibraryProfile, rules) -> None:
