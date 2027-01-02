@@ -37,7 +37,7 @@ from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli
 from kimport.kicad.tables import SCOPES
 from kimport.libraries import registration
-from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile, clean_library_name,
+from kimport.libraries.profile import (DEFAULT_LAYOUT, LibraryProfile,
                                        display_path)
 from kimport.search.found import EASYEDA, KICAD, LIBRARY, SearchError
 from kimport.search.sites import SITES
@@ -64,7 +64,7 @@ def _importer(cfg: Config, lib_name: Optional[str] = None) -> Importer:
 
 def cmd_setup(args, cfg: Config) -> int:
     if args.project is not None:
-        cfg.project_dir = str(Path(args.project).expanduser().resolve()) if args.project else ""
+        cfg.open_project(str(Path(args.project).expanduser().resolve()) if args.project else "")
     old = cfg.profile(args.name) if args.name else cfg.profile()
     prof = replace(old or LibraryProfile(), **({"name": args.name} if args.name else {}))
     if args.root:
@@ -340,7 +340,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("setup", help="create/edit a library and add it to KiCad")
-    s.add_argument("--project", help="KiCad project folder (base of relative 3D paths)")
+    s.add_argument("--project", help="KiCad project folder: each project has its own "
+                                     "libraries")
     s.add_argument("--name", help="library name (created if unknown, becomes active)")
     s.add_argument("--root", help="library root folder")
     s.add_argument("--symbols", help=f"symbol file (default {DEFAULT_LAYOUT['symbols']})")
@@ -431,15 +432,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    for key in ("lib", "to") + (("name",) if args.cmd in ("setup", "use") else ()):
-        if getattr(args, key, None):    # libraries are known by their clean name
-            setattr(args, key, clean_library_name(getattr(args, key)))
     for stream in (sys.stdout, sys.stderr):   # a console may not know every character
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
     cfg = Config.load()
     if cfg.problem:
         print(f"! {cfg.problem}", file=sys.stderr)
+    for key in ("lib", "to") + (("name",) if args.cmd in ("setup", "use") else ()):
+        if getattr(args, key, None):
+            setattr(args, key, cfg.known_name(getattr(args, key)))
     return args.func(args, cfg)
 
 

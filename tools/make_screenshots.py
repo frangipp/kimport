@@ -150,6 +150,16 @@ def take() -> None:
 
     def scenario():
         page = frame.libraries_page
+        for name in ("Connectors", "Power"):
+            fixtures.local_library(WORK / "team", name, "team/3d")
+        fixtures.local_library(WORK / "team", "Sensors", "${OLD_DISK}/3d")
+        page.project.SetPath(str(WORK))
+        page.root.SetPath(str(WORK / "libs"))        # the library lives in the project
+        page.open_detect()
+        page.detect.search(WORK / "team")
+        yield
+        grab("kimport_detect.png")
+        page.close_detect()
         page.project.SetPath(str(WORK))
         page.root.SetPath(str(WORK / "libs"))        # the library lives in the project
         page.fields["name"].SetValue("MyLib")

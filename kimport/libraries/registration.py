@@ -48,7 +48,10 @@ def register(lib: Library, scope: Optional[str] = None, table_dir: Optional[Path
     result = {}
     for (fname, root_name), target in zip(TABLES, (lib.sym_file, lib.fp_dir)):
         table = LibTable(folder / fname, root_name, create=(scope == "project"))
-        result[fname] = table.add(lib.name, table_uri(lib, target, scope), TABLE_DESCR)
+        if table.leads_to(lib.name, target, lib.variables):    # the user wrote it another way
+            result[fname] = "already present"
+        else:
+            result[fname] = table.add(lib.name, table_uri(lib, target, scope), TABLE_DESCR)
     settings = settings_file(lib, scope)
     if settings is not None:
         changed = set_pinned(settings, scope, lib.name, favorite)
@@ -94,30 +97,36 @@ def is_registered(lib: Library) -> bool:
     scope = lib.profile.scope
     try:
         folder = tables_folder(lib, scope)
-        if not all(LibTable(folder / fname, root).uri(lib.name) == table_uri(lib, target, scope)
+        if not all(LibTable(folder / fname, root).leads_to(lib.name, target, lib.variables)
                    for (fname, root), target in zip(TABLES, (lib.sym_file, lib.fp_dir))):
             return False
-        settings = settings_file(lib, scope)
-        if settings is None:
-            return True
-        section, sym_key, fp_key = PIN_KEYS[scope]
-        sec = json.loads(settings.read_text(encoding="utf-8")).get(section, {})
-        pinned = all(lib.name in sec.get(k, []) for k in (sym_key, fp_key))
-        return pinned == lib.profile.favorite
+        return settings_file(lib, scope) is None or is_pinned(lib, scope) == lib.profile.favorite
     except (OSError, ValueError):
         return False
 
 
+def is_pinned(lib: Library, scope: str) -> bool:
+    settings = settings_file(lib, scope)
+    if settings is None:
+        return False
+    section, sym_key, fp_key = PIN_KEYS[scope]
+    sec = json.loads(settings.read_text(encoding="utf-8")).get(section, {})
+    return all(lib.name in sec.get(k, []) for k in (sym_key, fp_key))
+
+
 def unregister(lib: Library, scope: str = "project", table_dir: Optional[Path] = None,
-               name: Optional[str] = None) -> bool:
+               name: Optional[str] = None, any_maker: bool = False) -> bool:
     """Remove an entry created by kimport (and its favourite). Returns True if a
-    table was changed."""
+    table was changed. ``any_maker``: also an entry made by the user, if it uses the files of
+    the library: they are about to go somewhere else."""
     folder = table_dir or tables_folder(lib, scope)
     changed = False
-    for fname, root_name in TABLES:
+    for (fname, root_name), target in zip(TABLES, (lib.sym_file, lib.fp_dir)):
         path = folder / fname
         if path.exists():
-            changed |= LibTable(path, root_name).remove(name or lib.name, only_kimport=True)
+            changed |= LibTable(path, root_name).remove(
+                name or lib.name, only_kimport=True, target=target if any_maker else None,
+                variables=lib.variables)
     settings = settings_file(lib, scope)
     if settings is not None:
         set_pinned(settings, scope, name or lib.name, pinned=False)

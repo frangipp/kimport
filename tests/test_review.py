@@ -278,7 +278,7 @@ def _hand_made(lib):
     """A library that was there before kimport: a whole component, and a footprint alone."""
     lib.ensure()
     lib.write_symbols(ki.top_symbols(parse(fx.sym("HAND", f"{lib.name}:F"))), "20241209")
-    lib.write_footprint(parse(fx.fp("F", "../libs/MyLib3D/F.step")), "F")
+    lib.write_footprint(parse(fx.fp("F", "../libs/MyLib.3dshapes/F.step")), "F")
     lib.write_footprint(parse(fx.fp("ALONE")), "ALONE")
     (lib.model_dir / "F.step").write_text("model")
     lib.versions.keep_outside()

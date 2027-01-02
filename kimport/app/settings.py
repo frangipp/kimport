@@ -10,8 +10,8 @@ KiCad's tables and the 3D paths.
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, field
-from typing import Collection, List, Optional, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Collection, Dict, List, Optional, Tuple
 
 from kimport.app.config import Config
 from kimport.files import norm_path
@@ -45,6 +45,21 @@ class SettingsEdit:
         self.cfg.libraries.append(profile)
         self.origins.append(None)
         return len(self.cfg.libraries) - 1
+
+    def add_found(self, profiles: List[LibraryProfile]) -> int:
+        """Add libraries that were there before kimport; returns the position of the first one.
+        They take the place of the empty library of the first start."""
+        for i in reversed(range(len(self.cfg.libraries))):
+            if self.origins[i] is None and not self.cfg.libraries[i].root.strip():
+                self.delete(i, files_too=False)
+        first = len(self.cfg.libraries)
+        for found in profiles:
+            taken, p, n = {name.lower() for name in self.cfg.names()}, found, 2
+            while p.name.lower() in taken:     # its files keep their names
+                p = replace(found, **found.layout(), name=f"{found.name}{n}")
+                n += 1
+            self.add(p)
+        return first
 
     def original(self, i: int) -> Optional[Library]:
         """The library as it is on disk (None for a new one)."""
@@ -90,10 +105,19 @@ class SettingsEdit:
                 if any(a.exists() and norm_path(a) != norm_path(b)
                        for a, b in zip(old.paths(), new.paths()))]
 
+    def to_relink(self) -> Dict[str, int]:
+        """Libraries just added that have footprints with a 3D path that leads nowhere, when the
+        library has the model: name -> number of footprints."""
+        added = [Library(p, self.cfg.project) for p, origin in zip(self.cfg.libraries, self.origins)
+                 if origin is None]
+        lost = {lib.name: lib.lost_models() for lib in added}
+        return {name: n for name, n in lost.items() if n}
+
     # ------------------------------------------------------------ applying
-    def apply(self, move: Collection[str] = ()) -> SettingsReport:
+    def apply(self, move: Collection[str] = (), relink: Collection[str] = ()) -> SettingsReport:
         """Write everything. ``move``: libraries of :meth:`to_move` whose files must follow
-        the new layout (the others are left where they are)."""
+        the new layout (the others are left where they are). ``relink``: the ones of
+        :meth:`to_relink` to correct. Else, the files of a library just added do not change."""
         rep = SettingsReport()
         changed = self._changed()
         for old, new in changed:          # refuse before anything is written
@@ -106,7 +130,7 @@ class SettingsEdit:
                 continue
             old = Library(origin, self.old.project)
             for scope in SCOPES:
-                _unregister(old, scope, old.name)
+                _unregister(old, scope)
             gone = old.delete_files(keep=remaining)
             rep.lines.append(f"{origin.name}: deleted ({len(gone)} file(s)/folder(s) moved to "
                              f"{old.display(old.meta_dir / 'trash')}, removed from KiCad)")
@@ -117,7 +141,8 @@ class SettingsEdit:
                 rep.lines.append(f"{new.name}: files moved to the new layout")
             if old.name != new.name:      # the old entry leaves the tables
                 for scope in SCOPES:
-                    _unregister(new, scope, old.name)
+                    _unregister(old, scope)
+        added = {p.name for p, origin in zip(self.cfg.libraries, self.origins) if origin is None}
         self.cfg.save()
         for lib in self.cfg.all_libraries().values():
             lib.ensure()
@@ -129,15 +154,17 @@ class SettingsEdit:
             if done:
                 rep.lines.append(f"{lib.name}: " + ", ".join(f"{k} {v}" for k, v in done.items()))
                 rep.tables_changed = True
+            if lib.name in added and lib.name not in relink:
+                continue
             lib.begin()
-            n = lib.relink_models()       # 3D paths relative to the (current) project
+            n = lib.relink_models()       # the project may be another one
             if n:
                 rep.lines.append(f"{lib.name}: {n} 3D path(s) updated")
         return rep
 
 
-def _unregister(lib: Library, scope: str, name: str) -> None:
+def _unregister(lib: Library, scope: str) -> None:
     try:
-        registration.unregister(lib, scope, name=name)
+        registration.unregister(lib, scope, any_maker=True)
     except (OSError, ValueError):         # no table there: nothing to remove
         pass

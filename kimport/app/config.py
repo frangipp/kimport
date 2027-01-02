@@ -1,11 +1,13 @@
 """Persistent kimport settings (a JSON file in the user's profile).
 
-One KiCad project at a time (``project_dir``) and several libraries
-(``libraries``), one of which is active: the active one receives the imports.
+One KiCad project is open at a time (``project_dir``). It has its own libraries (``libraries``),
+one of which is active: the active one receives the imports. What was set up for the other projects
+waits in ``projects``, until :meth:`Config.open_project`.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import platform
@@ -18,7 +20,7 @@ from typing import ClassVar, Dict, List, Optional
 from kimport.files import atomic_write, is_inside, norm_path
 from kimport.kicad.env import downloads_dir
 from kimport.libraries.library import Library
-from kimport.libraries.profile import LibraryProfile, clean_library_name
+from kimport.libraries.profile import FORMER_MODELS, LibraryProfile, clean_library_name
 from kimport.search.found import EASYEDA, KICAD
 from kimport.standard.rules import BUILT_IN, KIMPORT, Values, clean, free_name
 
@@ -37,10 +39,18 @@ def config_path() -> Path:
 
 
 @dataclass
+class ProjectLibraries:
+    """The libraries of a project that is not open."""
+    libraries: List[LibraryProfile] = field(default_factory=list)
+    active: str = ""
+
+
+@dataclass
 class Config:
     project_dir: str = ""                   # KiCad project: base of the relative 3D paths
     libraries: List[LibraryProfile] = field(default_factory=list)
     active: str = ""                        # name of the active library
+    projects: Dict[str, ProjectLibraries] = field(default_factory=dict)   # folder -> the others
     policy: str = "replace"                 # replace | rename | skip
     kicad_cli: Optional[str] = None         # explicit path if not found automatically
     watch_dirs: List[str] = field(default_factory=lambda: [str(downloads_dir())])
@@ -53,15 +63,50 @@ class Config:
     standards: Dict[str, Values] = field(default_factory=dict)
     # What went wrong when the settings were read (to show to the user, not saved).
     problem: ClassVar[str] = ""
+    # ``projects`` as it was in the file (not saved).
+    _read_projects: ClassVar[Dict[str, ProjectLibraries]] = {}
+
+    # ----------------------------------------------------------- projects
+    def _project_key(self, folder: str) -> Optional[str]:
+        """How the folder is written in ``projects``, if it is there."""
+        return next((key for key in self.projects if same_folder(key, folder)), None)
+
+    def knows_project(self, folder: str) -> bool:
+        return same_folder(self.project_dir, folder) or self._project_key(folder) is not None
+
+    def open_project(self, folder: str) -> None:
+        """Show the libraries of this project: none if it is new for kimport. Libraries that were
+        set up without a project go with the first one that is opened."""
+        if same_folder(self.project_dir, folder):
+            return
+        key = self._project_key(folder)
+        if key is None and not self.project_dir:
+            self.project_dir = folder
+            return
+        if self.libraries:
+            self.projects[self.project_dir] = ProjectLibraries(self.libraries, self.active)
+        mine = ProjectLibraries() if key is None else self.projects.pop(key)
+        self.project_dir, self.libraries, self.active = folder, mine.libraries, mine.active
+
+    def every_profile(self) -> List[LibraryProfile]:
+        """The libraries of all the projects."""
+        return self.libraries + [p for other in self.projects.values() for p in other.libraries]
 
     # ----------------------------------------------------------- libraries
     def profile(self, name: Optional[str] = None) -> Optional[LibraryProfile]:
         """Named profile, or the active one (the first if ``active`` is unknown)."""
-        name = clean_library_name(name) if name else self.active
+        name = self.known_name(name or self.active)
         for p in self.libraries:
             if p.name == name:
                 return p
-        return self.libraries[0] if self.libraries and name == self.active else None
+        return self.libraries[0] if self.libraries and name == self.known_name(self.active) else None
+
+    def known_name(self, name: str) -> str:
+        """The library this name is for: ``My Lib`` is ``My_Lib``, unless a library that was
+        there before kimport has a space in its name."""
+        clean_name = clean_library_name(name)
+        same = [n for n in self.names() if clean_library_name(n) == clean_name]
+        return name if name in same else same[0] if same else clean_name
 
     @property
     def configured(self) -> bool:
@@ -161,8 +206,18 @@ class Config:
             data["active"] = data.get("library_name") or "MaLib"
         known = {k: v for k, v in data.items() if k in {f.name for f in fields(cls)}}
         keys = {f.name for f in fields(LibraryProfile)}
-        known["libraries"] = [LibraryProfile(**{k: v for k, v in p.items() if k in keys})
-                              for p in known.get("libraries", []) if isinstance(p, dict)]
+
+        def profiles(saved) -> List[LibraryProfile]:
+            return [LibraryProfile(**{"models": FORMER_MODELS,
+                                      **{k: v for k, v in p.items() if k in keys}})
+                    for p in saved if isinstance(p, dict)]
+
+        known["libraries"] = profiles(known.get("libraries", []))
+        others = known.get("projects")
+        known["projects"] = {str(k): ProjectLibraries(profiles(v.get("libraries", [])),
+                                                      str(v.get("active", "")))
+                             for k, v in others.items() if isinstance(v, dict)
+                             } if isinstance(others, dict) else {}
         saved = known.get("standards")
         known["standards"] = {str(k): clean(v) for k, v in saved.items() if k not in BUILT_IN
                               } if isinstance(saved, dict) else {}
@@ -173,9 +228,11 @@ class Config:
         for p, old in zip(cfg.libraries, [p for p in data.get("libraries", [])
                                           if isinstance(p, dict)]):
             cfg._convert_rules(p, old.get("standardize"))
-        cfg.active = clean_library_name(cfg.active)
-        if cfg.libraries and cfg.profile(cfg.active) is None:
-            cfg.active = cfg.libraries[0].name
+        if cfg.libraries:
+            cfg.active = cfg.profile(cfg.active).name      # the first one if it is unknown
+        else:
+            cfg.active = clean_library_name(cfg.active)
+        cfg._read_projects = copy.deepcopy(cfg.projects)
         return cfg
 
     def _convert_rules(self, profile: LibraryProfile, rules) -> None:
@@ -227,11 +284,35 @@ class Config:
     def save(self, path: Optional[Path] = None) -> Path:
         """Write the settings; the previous version stays in ``config.json.bak``."""
         path = path or config_path()
+        self._keep_other_projects(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.is_file():
             shutil.copy2(path, _backup_path(path))
         atomic_write(path, json.dumps(asdict(self), indent=2, ensure_ascii=False))
+        self._read_projects = copy.deepcopy(self.projects)
         return path
+
+    def _keep_other_projects(self, path: Path) -> None:
+        """Another window of kimport, opened from another project, may have written its libraries
+        since this file was read."""
+        try:
+            disk = self._read(path)
+        except (OSError, ValueError, TypeError, AttributeError):
+            return
+        if disk.libraries:
+            disk.projects[disk.project_dir] = ProjectLibraries(disk.libraries, disk.active)
+        for folder, theirs in disk.projects.items():
+            if not folder or same_folder(folder, self.project_dir):
+                continue
+            key = self._project_key(folder)
+            if key is None:
+                self.projects[folder] = theirs
+            elif self.projects[key] == self._read_projects.get(key):    # not changed here
+                self.projects[key] = theirs
+
+
+def same_folder(a: str, b: str) -> bool:
+    return a == b or bool(a and b) and norm_path(Path(a)) == norm_path(Path(b))
 
 
 def _backup_path(path: Path) -> Path:

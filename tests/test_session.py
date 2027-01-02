@@ -5,10 +5,12 @@ import pytest
 import fixtures as fx
 from kimport.app import archive_list
 from kimport.app.config import Config
-from kimport.app.session import Session
+from kimport.app.session import Session, first_settings
 from kimport.importing import catalog, review
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import find_all, parse_file
+from kimport.libraries.library import Component
+from kimport.libraries.profile import LibraryProfile
 from kimport.standard.rules import BUILT_IN, KIMPORT, KLC
 
 
@@ -349,3 +351,27 @@ def test_an_import_keeps_at_least_one_item(session, tmp_path):
     assert first.left_out and session.leave_out(staged, second, True) == []
     _update(session, session.leave_out(staged, first, False))
     assert not first.left_out
+
+
+def test_open_another_project(session, tmp_path):
+    """Its libraries replace those of the former one, and nothing waits for them any more."""
+    session.changes.removals["A"] = {"R1": Component(["R1"], [], [])}
+    session.cfg.standards["Mine"] = session.standard_values()
+    session.choose_standard("Mine")
+    session.open_project(str(tmp_path / "other"))
+    assert session.libraries == {} and session.active_name() == "" and not session.changes.count()
+    assert Config.load().project_dir == str(tmp_path / "other")
+
+    session.cfg.set_profile(LibraryProfile("C", str(tmp_path / "C"), standard="Mine"))
+    assert session.rename_standard("Ours") == ""             # for every project
+    session.open_project(str(tmp_path / "project"))
+    assert session.standard_name() == "Ours" and session.cfg.names() == ["A", "B"]
+
+
+def test_first_settings_follow_the_project_of_kicad(session, tmp_path):
+    session.cfg.save()
+    assert first_settings(None).names() == ["A", "B"]
+    assert first_settings(tmp_path / "project").names() == ["A", "B"]
+    assert first_settings(tmp_path / "other").names() == []
+    assert first_settings(None).project_dir == str(tmp_path / "other")     # the last one
+    assert first_settings(tmp_path / "project").names() == ["A", "B"]

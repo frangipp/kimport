@@ -21,6 +21,7 @@ from kimport.importing.importer import import_archive  # noqa: E402
 from kimport.kicad import items as ki  # noqa: E402
 from kimport.kicad.kicadcli import KicadCli  # noqa: E402
 from kimport.kicad.sexpr import parse  # noqa: E402
+from kimport.libraries.profile import LibraryProfile  # noqa: E402
 from kimport.search import converter, web  # noqa: E402
 from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
@@ -632,20 +633,209 @@ def test_the_filter_keeps_the_keyboard(window, tmp_path, selected):
     assert len(page.tree.GetSelections()) == (selected != "nothing")
 
 
+def _pick(choice, text):
+    """Choose an item of a drop-down list."""
+    choice._pick(choice.GetStrings().index(text))
+
+
+def test_layouts_of_a_library(window, tmp_path):
+    """The paths show only for a custom layout."""
+    _configure(window, tmp_path, "One")
+    page = window.libraries_page
+    path = page.fields["models"]
+    assert page.layout.GetStringSelection() == "Side by side" and not path.IsShown()
+    _pick(page.layout, "By type")
+    assert "One.3dshapes/" in page.tree.GetValue() and not path.IsShown() and page.dirty
+    _pick(page.layout, "Custom")
+    assert path.IsShown() and path.GetValue() == "3dmodels/{name}.3dshapes"
+    path.SetValue("3d")
+    path.SetValue("3dmodels/{name}.3dshapes")             # a usual one again, by chance
+    assert path.IsShown() and page.layout.GetStringSelection() == "Custom"
+    path.SetValue("3d")
+    _pick(page.layout, "Side by side")
+    assert not page.dirty and not path.IsShown()
+    _pick(page.layout, "By type")
+    _click(page.save_btn)
+    _answer(window, "Move the files")
+    assert Config.load().library().model_dir == tmp_path / "libs" / "3dmodels" / "One.3dshapes"
+    assert page.layout.GetStringSelection() == "By type"
+
+
+def test_each_project_shows_its_libraries(window, tmp_path, monkeypatch):
+    _configure(window, tmp_path, "One", "Two")
+    page, here, other = window.libraries_page, str(tmp_path / "project"), tmp_path / "other"
+    other.mkdir()
+    (other / "other.kicad_pro").write_text("{}")
+
+    page.project.text.SetValue(str(tmp_path / "oth"))     # being typed: nothing happens
+    page.on_project_done()
+    assert page.save() is False and "was not found" in page.log.GetValue()
+    assert window.session.cfg.project_dir == here
+    page.project.text.SetValue(str(other))
+    page.on_project_done()
+    assert window.session.cfg.project_dir == str(other) and not window.configured
+    assert window.lib_choice.GetCount() == 0 and "no library in kimport yet" in page.size.GetValue()
+    assert page.cfg.names() == ["MyLib"] and not page.fields["models"].IsShown()    # to fill in
+    page.choose_project(here)
+    assert page.cfg.names() == ["One", "Two"] and not page.dirty
+    assert window.lib_choice.GetStrings() == ["One", "Two"]
+
+    page.fields["name"].SetValue("Changed")               # not saved
+    page.choose_project(str(other))
+    assert "unsaved changes" in window.banner.text
+    buttons = window.banner.buttons
+    page.on_project_done()                                # the click on the answer leaves the field
+    assert window.banner.buttons is buttons
+    _answer(window, "Stay in this project")
+    assert page.project.GetPath() == here and page.fields["name"].GetValue() == "Changed"
+    page.choose_project(str(other))
+    _answer(window, "Save and continue")
+    _answer(window, "Move the files")                     # it has a new name
+    assert window.session.cfg.project_dir == str(other)
+    page.choose_project(here)
+    assert "Changed" in page.cfg.names()
+
+    window.add_archives([fx.generic(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    window.go(mw.LIBRARIES)
+    monkeypatch.setattr(mw.api, "open_project_dir", lambda: other)
+    window.find_project()                                 # "Project open in KiCad"
+    _wait_search(window)
+    assert "1 change not applied yet" in window.banner.text
+    _answer(window, "Open the project")
+    assert not window.session.changes.count() and not window.configured
+
+
+def test_window_opens_on_the_project_of_kicad(tmp_path, monkeypatch, request):
+    """Even if another one was open the last time."""
+    request.getfixturevalue("window")                     # sets the folders of the test
+    cfg = Config(project_dir=str(tmp_path / "project"))
+    cfg.set_profile(LibraryProfile("One", str(tmp_path / "libs")))
+    cfg.save()
+    (tmp_path / "other").mkdir()
+    monkeypatch.setenv("KICAD_API_SOCKET", "ipc://none")
+    monkeypatch.setattr(mw, "kicad_pid", lambda: None)
+    for folder, names in ("other", []), ("project", ["One"]):
+        monkeypatch.setenv("KIPRJMOD", str(tmp_path / folder))
+        frame = mw.MainFrame()
+        try:
+            assert frame.libraries_page.project.GetPath() == str(tmp_path / folder)
+            assert frame.lib_choice.GetStrings() == names
+            assert frame.page == (mw.IMPORT if names else mw.LIBRARIES)
+        finally:
+            frame.Close(force=True)
+
+
+def test_message_when_kicad_opens_another_project(window, tmp_path, monkeypatch):
+    _configure(window, tmp_path, "One")
+    here, other = tmp_path / "project", tmp_path / "other"
+    other.mkdir()
+    window.kicad_project = str(here)
+    window.go(mw.IMPORT)
+    monkeypatch.setenv("KICAD_API_SOCKET", "ipc://none")
+    now = [None]
+    monkeypatch.setattr(mw.api, "ask_project_dir", lambda: now[0])
+
+    def watch(project):
+        now[0] = project
+        window.watch_project()
+        end = time.time() + 10
+        while window.project_worker.busy and time.time() < end:
+            time.sleep(0.01)
+            wx.GetApp().ProcessPendingEvents()
+
+    note = window.project_note
+    watch(None)                                           # a dialog is open in KiCad
+    watch(here)
+    assert not note.open
+    watch(other)
+    assert note.IsShown() and str(other) in note.text and not window.restart.IsShown()
+    buttons = note.buttons
+    watch(other)
+    assert note.buttons is buttons                        # not drawn again each time
+    window.tell("Something else")
+    assert window.banner.IsShown() and not note.IsShown() and not window.restart.IsShown()
+    window.drop_question()
+    _click(buttons[1])                                    # "Stay here"
+    watch(other)
+    assert not note.open and window.configured
+    assert window.restart.IsShown()                       # it waited behind
+
+    watch(here)
+    watch(other)                                          # opened again: asked again
+    _click(note.buttons[0])
+    assert window.session.cfg.project_dir == str(other) and not window.configured
+    assert window.page == mw.LIBRARIES and not note.open
+    window.libraries_page.choose_project(str(here))       # the user's choice: nothing to say
+    watch(other)
+    assert window.session.cfg.project_dir == str(here) and not note.open
+
+
+def test_kicad_had_no_project_at_start(window, tmp_path, monkeypatch):
+    monkeypatch.setenv("KICAD_API_SOCKET", "ipc://none")
+    window._project_seen(True, tmp_path / "project")
+    assert window.libraries_page.project.GetPath() == str(tmp_path / "project")
+    assert not window.project_note.open
+
+
+def test_detect_the_libraries_of_the_user(window, tmp_path, monkeypatch):
+    for name, models in ("Power", "../libs/3d"), ("Logic", "../gone/3d"):
+        fx.local_library(tmp_path / "libs", name, models)
+    page, panel = window.libraries_page, window.libraries_page.detect
+    assert "no library in kimport yet" in page.size.GetValue()              # first start
+    page.project.SetPath(str(tmp_path / "project"))
+    _click(page.detect_btn)
+    assert page.cover.IsShown() and not page.main.IsShown()
+    _wait_search(window)
+    assert "No library found in the project project" in panel.hint.GetLabel()
+    assert not panel.add_btn.IsEnabled() and not panel.all_box.IsEnabled()
+
+    panel.search(tmp_path / "nowhere")
+    _wait_search(window)
+    assert "not found" in panel.hint.GetLabel()
+    panel.search(tmp_path / "libs")
+    _wait_search(window)
+    assert [f.name for _, f in panel.rows] == ["Logic", "Power"]
+    assert panel.add_btn.GetLabel() == "Add 2 libraries" and panel.all_box.GetValue()
+    panel.rows[0][0].SetValue(False)
+    panel.update_buttons()
+    assert panel.add_btn.GetLabel() == "Add 1 library" and not panel.all_box.GetValue()
+    panel.rows[0][0].SetValue(True)
+    panel.update_buttons()
+    _click(panel.add_btn)
+    assert page.main.IsShown() and page.cfg.names() == ["Logic", "Power"]
+    assert page.layout.GetStringSelection() == "Custom" and page.dirty
+    assert not page.size.GetValue()
+    assert not Config.load().libraries                    # nothing written before "Save"
+
+    _click(page.save_btn)
+    assert "1 of Logic" in window.banner.text
+    _answer(window, "Leave them")
+    assert Config.load().names() == ["Logic", "Power"] and not page.dirty
+    assert "../gone/3d" in (tmp_path / "libs" / "Logic.pretty" / "P1.kicad_mod").read_text()
+
+    page.open_detect()                                    # they are in kimport now
+    _wait_search(window)
+    assert len(panel.rows) == 2 and not any(box.IsEnabled() for box, _ in panel.rows)
+    window.go(mw.IMPORT)                                  # another step closes the panel
+    assert not page.cover.IsShown()
+
+
 def test_buttons_follow_what_can_be_done(window, tmp_path):
     _configure(window, tmp_path, "One")
     page = window.libraries_page
-    assert not page.layout_btn.IsEnabled()
     page.fields["models"].SetValue("3d")
-    assert page.layout_btn.IsEnabled() and page.save_btn.IsEnabled()
+    assert page.save_btn.IsEnabled()
     hold = threading.Event()
     window.worker.submit(hold.wait, lambda ok, res: None)
     assert not page.save_btn.IsEnabled()                  # a task is running
     hold.set()
     _wait(window)
     assert page.save_btn.IsEnabled()                      # it has ended, nothing was clicked
-    _click(page.layout_btn)
-    assert not page.save_btn.IsEnabled() and not page.layout_btn.IsEnabled()
+    page.fields["models"].SetValue("{name}.3dshapes")
+    assert not page.save_btn.IsEnabled()
 
     window.go(mw.IMPORT)
     buttons = window.import_page.import_btn, window.import_page.forget_btn

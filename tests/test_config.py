@@ -144,3 +144,47 @@ def test_same_version_everywhere():
     project = (root / "pyproject.toml").read_text(encoding="utf-8")
     assert f'\nversion = "{__version__}"\n' in project
     assert f"\nVersion {__version__}, " in (root / "README.md").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------- one list of libraries per project
+def test_each_project_has_its_libraries(cfg, tmp_path):
+    path, a, b = tmp_path / "config.json", cfg.project_dir, str(tmp_path / "other")
+    cfg.open_project(b)
+    assert cfg.project_dir == b and not cfg.configured and cfg.names() == []
+    cfg.set_profile(LibraryProfile("Parts", str(tmp_path / "parts")))
+    cfg.save(path)
+
+    again = Config.load(path)
+    assert again.names() == ["Parts"] and again.active == "Parts"
+    again.open_project(a + "/")                      # the same folder, written another way
+    assert again.names() == ["My_Lib"] and again.active == "My_Lib"
+    assert [p.name for p in again.every_profile()] == ["My_Lib", "Parts"]
+
+
+def test_libraries_without_a_project_go_with_the_first_one(cfg, tmp_path):
+    cfg.project_dir = ""
+    cfg.open_project(str(tmp_path / "a"))
+    assert cfg.names() == ["My_Lib"]
+    cfg.open_project(str(tmp_path / "b"))
+    assert cfg.names() == []
+
+
+def test_two_windows_on_two_projects(cfg, tmp_path):
+    """Each one writes the whole file: what the other has added is kept."""
+    path, a, b = tmp_path / "config.json", cfg.project_dir, str(tmp_path / "b")
+    cfg.save(path)
+    first, second = Config.load(path), Config.load(path)
+    second.open_project(b)
+    for name in "One", "Two":
+        second.set_profile(LibraryProfile(name, str(tmp_path / name)))
+        second.save(path)
+        first.save(path)
+    after = Config.load(path)
+    assert after.project_dir == a and after.names() == ["My_Lib"]
+    after.open_project(b)
+    assert after.names() == ["One", "Two"]
+
+
+def test_library_of_a_former_version_keeps_its_3d_folder(cfg):
+    assert cfg.library().model_dir.name == "My_Lib3D"        # not written in the first settings
+    assert LibraryProfile("New").layout()["models"] == "New.3dshapes"

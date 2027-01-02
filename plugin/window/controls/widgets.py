@@ -57,16 +57,21 @@ class Banner(wx.Panel):
             self.open = False
             self._place()
 
+    def _covered(self) -> bool:
+        return self.front is not None and (self.front.open or self.front._covered())
+
     def _place(self) -> None:
-        """Show or hide this banner and the one behind, in one drawing: otherwise Windows
+        """Show or hide this banner and those behind, in one drawing: otherwise Windows
         would move the page below together with the pixels of a banner drawn over it."""
         parent = self.GetParent()
         parent.Freeze()
         try:
-            for banner in filter(None, (self, self.behind)):
-                banner.Show(banner.open and not (banner.front and banner.front.open))
+            banner, hidden = self, self._covered()
+            while banner is not None:
+                banner.Show(banner.open and not hidden)
                 if banner.IsShown():
                     banner._wrap()
+                banner, hidden = banner.behind, hidden or banner.open
             parent.Layout()
         finally:
             parent.Thaw()
@@ -311,15 +316,20 @@ class LogView(wx.TextCtrl):
 class PathPicker(wx.BoxSizer):
     """Folder: field + "Browse…" button. The path is shown relative to the project
     (``${KIPRJMOD}/…``) when ``project`` is given; the value stays absolute
-    (GetPath)."""
+    (GetPath). ``on_done``: the user has finished to type the path, or has chosen a folder."""
 
     def __init__(self, parent, project: Optional[Callable[[], str]] = None,
-                 on_change: Optional[Callable[[], None]] = None):
+                 on_change: Optional[Callable[[], None]] = None,
+                 on_done: Optional[Callable[[], None]] = None):
         super().__init__(wx.HORIZONTAL)
         self.parent, self.project, self.on_change = parent, project, on_change
         self._abs = ""
-        self.text = wx.TextCtrl(parent)
+        self.on_done = on_done or (lambda: None)
+        self.text = wx.TextCtrl(parent, style=wx.TE_PROCESS_ENTER if on_done else 0)
         self.text.Bind(wx.EVT_TEXT, self._edited)
+        if on_done:
+            self.text.Bind(wx.EVT_TEXT_ENTER, lambda e: on_done())
+            self.text.Bind(wx.EVT_KILL_FOCUS, self._left)
         browse = wx.Button(parent, label="Browse…")
         browse.Bind(wx.EVT_BUTTON, self._browse)
         self.Add(self.text, 1, wx.EXPAND | wx.RIGHT, 6)
@@ -354,3 +364,9 @@ class PathPicker(wx.BoxSizer):
                           style=wx.DD_DEFAULT_STYLE) as dlg:
             if dlg.ShowModal() == wx.ID_OK:
                 self.SetPath(dlg.GetPath())
+                self.on_done()
+
+    def _left(self, evt) -> None:
+        evt.Skip()
+        if not self.text.IsBeingDeleted():
+            self.on_done()
