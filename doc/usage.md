@@ -51,8 +51,10 @@ has nothing to do for now.
    archive is no longer there.
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
-   then tick them. Below the drawings come, in this order, the pins that do not match the pads
-   (in red), what to check, then the main changes; the others are listed on request. One line
+   then tick them. The position of a 3D model is ticked already: untick it if it is wrong.
+   In the list, a component is red when its pins do not match the pads, and yellow when it
+   has something to check. Below the drawings come, in this order, the pins that do not match
+   the pads (in red), what to check, then the main changes; the others are listed on request. One line
    stands for all the footprints that get the same fix. The names of the symbol, footprint and 3D model can be changed above the
    drawings. **Settings…** shows the configuration that the library follows. Click a
    drawing to enlarge it, or the one of the 3D model to see it [in 3D](#3d-view). See [Standardization](#standardization).
@@ -196,7 +198,7 @@ once. Several libraries can follow the same configuration.
 | Silkscreen (experimental) | Off until you turn it on. Draws the line around the case again, from the fabrication layer, away from the pads, and marks pin 1, see below | triangle of 0.4 mm, line of 0.1 mm, 0.2 mm from the pads | same |
 | Line widths | Silkscreen, fabrication layer, courtyard. Filled drawings and dots stay as they are | 0.12, 0.1, 0.05 mm | same |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer | 1 mm, 0.15 mm thick | same |
-| 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong | | |
+| 3D model position | Turns and moves the model so that its contacts are on the pads and its pins in the holes. Only when the current position is wrong | | |
 
 The position, width and height of the pads never change, nor does the pad each pin goes to: a
 fix that would do so is dropped.
@@ -238,14 +240,21 @@ keeps its footprint, and the footprint its 3D model. With several symbols or foo
 import, a small list chooses which one is shown. A name that another item of the same import has is
 refused. A name that the library has already is a conflict, to resolve in the Review step.
 
-**3D model position.** The fix is not ticked for you when kimport is not sure: less than 90 %
-of the pads are under a contact, or the part fits at several angles and nothing shows where
-pin 1 is. Look at the drawing from above or at the [3D view](#3d-view), then tick it. The position is not checked, and a
-line says why, when:
+**3D model position.** Works for surface mount parts, through-hole parts, and parts with both.
+The fix is always ticked. It is in yellow when kimport is not sure: look at the model, and untick
+the fix if the place of the archive was better. The reasons are:
 
-- the footprint has through-hole pads;
-- the model is a VRML file, or has a scale in the footprint;
-- the contacts of the model do not match the pads: it may be the model of another part.
+- "several angles fit: check where pin 1 is": the pins also go in the other way round, and
+  neither the model nor the drawing of the footprint tells which way is right. Compare the
+  model with the pin 1 mark or the + sign, from above or in the [3D view](#3d-view).
+- Less than 90 % of the pads have a contact or a pin.
+- "only the height looks wrong: check it": the pins are in the right holes, but the part is
+  above or below the board.
+
+"Not checked" means that no place was found, for example a connector sunk in a cutout of the
+board, or the model of another part: the model stays as it was in the archive. A VRML model, or
+one with a scale in the footprint, is never checked. How it works, and its limits:
+[Position of the 3D models](model-placement.md).
 
 A component already in the library is not changed, unless you import it again.
 

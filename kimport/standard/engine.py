@@ -208,7 +208,7 @@ def _run(state: State, options, kind: str, name: str, node: Node,
         fix = Fix(rule, kind, name, str(text), not isinstance(text, Unsure),
                   note=getattr(text, "note", ""))
         state.fixes.append(fix)
-        if not state.choices.get(fix.key, fix.sure):
+        if not state.ticked(fix):
             continue
         if untouchable(trial, rule) != untouchable(node, rule):
             fix.note = "dropped: it would have changed a pad, or the pad of a pin"

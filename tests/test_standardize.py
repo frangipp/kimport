@@ -573,14 +573,218 @@ def test_a_square_part_needs_its_mark_to_find_pin_1():
     pads = [geo.Pad(str(i + 1), "smd", "rect", geo.Box(x - .5, y - .5, x + .5, y + .5))
             for i, (x, y) in enumerate(names)]
     feet = [_block(x - .2, y - .2, 0, x + .2, y + .2, 0.2) for x, y in names]
-    solids = [_block(-1.6, -1.6, 0.1, 1.6, 1.6, 1.0)] + feet
+    case = [_block(-1.6, -1.6, 0.1, 1.6, 1.6, 1.0)]
     lying = Placement(rotate=(90, 0, 0))
-    verdict = check(solids, pads, None, lying)
+    assert check(case + feet, pads, None, lying).sure       # every angle gives the same view
+    corner = [_block(-1.6, 1.2, 1.0, -1.2, 1.6, 1.3)]
+    verdict = check(case + feet + corner + [_block(1, -1, 1.0, 1.4, 1, 1.3)], pads, None, lying)
     assert verdict.placement and not verdict.sure and "pin 1" in verdict.note
+
+
+def test_leads_a_little_higher_than_the_tab():
+    """MC7812ACD2TR4G: only the tab seemed to touch the board, and the model was laid down."""
+    leads = [_block(-2.2, y - .2, 0.05, -1.6, y + .2, 0.3) for y in (-1, 1)]
+    verdict = check([PART[0], PART[3]] + leads, PADS, BODY, Placement())
+    assert verdict.placement is None and verdict.current == 1.0
+
+
+# A diode on its two leads. Its case is over the pads too, so it touches them on its side.
+DIODE = [_block(-1.3, -.7, .1, 1.3, .7, .7), _block(-1.8, -.3, 0, -1.3, .3, .4),
+         _block(1.3, -.3, 0, 1.8, .3, .4)]
+DIODE_PADS = [geo.Pad(str(i + 1), "smd", "rect", geo.Box(x - .6, -.4, x + .6, .4))
+              for i, x in enumerate((-1.6, 1.6))]
+
+
+@pytest.mark.parametrize("body", [None, geo.Box(-1.3, -.7, 1.3, .7)])
+def test_the_case_is_not_a_lead(body):
+    assert check(DIODE, DIODE_PADS, body, Placement()).placement is None
+    verdict = check(DIODE, DIODE_PADS, body, Placement(rotate=(90, 0, 0)))
+    placed = _moved(DIODE, verdict.placement)
+    assert verdict.sure and min(p[2] for p in placed[1]) == pytest.approx(0)
+    assert min(p[2] for p in placed[0]) == pytest.approx(0.1)
+
+
+def test_the_outline_refuses_a_model_on_its_side():
+    chip = [_block(-1.6, -.8, 0, 1.6, .8, 0.5)]
+    pads = [geo.Pad(str(i + 1), "smd", "rect", geo.Box(x - .5, -.9, x + .5, .9))
+            for i, x in enumerate((-1.5, 1.5))]
+    verdict = check(chip, pads, geo.Box(-1.6, -.8, 1.6, .8), Placement(rotate=(90, 0, 0)))
+    assert verdict.sure and max(p[2] for p in _moved(chip, verdict.placement)[0]) == 0.5
+
+
+def test_the_origin_of_the_model_tells_the_angle():
+    """Both ways fit the pads, but only one without moving the model."""
+    solids = [[(x, y + 1, z) for x, y, z in s] for s in DIODE + [_block(-1, 0, .7, -.8, .5, .8)]]
+    pads = [geo.Pad(p.number, p.kind, p.shape, geo.Box(p.box.x1, -1.4, p.box.x2, -.6))
+            for p in DIODE_PADS]
+    verdict = check(solids, pads, None, Placement(rotate=(90, 0, 0)))
+    assert verdict.sure and verdict.placement == Placement()
+
+
+def test_the_drawing_of_the_footprint_tells_the_angle():
+    """XT60: two round pins, and two corners cut on one side only."""
+    outline = [(-3, -2), (2, -2), (3, -1), (3, 1), (2, 2), (-3, 2)]
+    solids = [[(x, y, z) for x, y in outline for z in (0, 4)],
+              _block(-1.7, -.2, -3, -1.3, .2, 0), _block(1.3, -.2, -3, 1.7, .2, 0)]
+    pads = _pads(" ".join(f'(pad "{i}" thru_hole circle (at {x} 0) (size 1.6 1.6) (drill 1))'
+                          for i, x in ((1, -1.5), (2, 1.5))))
+    lying, body = Placement(rotate=(90, 0, 0)), geo.Box(-3, -2, 3, 2)
+    assert not check(solids, pads, body, lying).sure
+    assert check(solids, pads, body, lying, outline).placement == Placement()
+    turned = check(solids, pads, body, lying, [(-x, y) for x, y in outline])
+    assert turned.sure and turned.placement.rotate == (0, 0, 180)
+
+
+def test_the_drawing_is_the_one_of_the_archive(monkeypatch):
+    """The silkscreen rule draws it again from the case, without the corners that are cut."""
+    outline = [(-3, -2), (2, -2), (3, -1), (3, 1), (2, 2), (-3, 2)]
+    lines = " ".join(f'(fp_line (start {a[0]} {a[1]}) (end {b[0]} {b[1]}) (layer "F.SilkS"))'
+                     for a, b in zip(outline, outline[1:] + outline[:1]))
+    pins = " ".join(f'(pad "{i}" thru_hole circle (at {x} 0) (size 1.6 1.6) (drill 1) '
+                    '(layers "*.Cu"))' for i, x in ((1, -1.5), (2, 1.5)))
+    plan = _plan(footprints=[parse('(footprint "XT60" (fp_rect (start -3 -2) (end 3 2) '
+                                   f'(layer "F.Fab")) {lines} {pins})')])
+    plan.footprints[0].model = Path("XT60.step")
+    solids = [[(-x, y, z) for x, y in outline for z in (0, 4)],         # the other way round
+              _block(-1.7, -.2, -3, -1.3, .2, 0), _block(1.3, -.2, -3, 1.7, .2, 0)]
+    solids = _moved(solids, Placement(rotate=(90, 0, 0)))               # and on its side
+    monkeypatch.setattr("kimport.standard.model.read_solids", lambda path: solids)
+    fixes = _fixes(plan, {"silkscreen": True, "model": True})
+    assert "silkscreen" in fixes and fixes["model"].sure
+    (verdict,) = plan.standard.verdicts.values()
+    case = _moved(solids, verdict.placement)[0]
+    assert {(round(x), round(y)) for x, y, _ in case} == set(outline)
+
+
+def test_a_doubtful_position_is_ticked_until_the_user_unticks_it(monkeypatch):
+    solids = [_block(-3, -1.5, 0, 2.5, 1.5, 4), PINS[0], PINS[1]]
+    solids = _moved(solids, Placement((7, 0, 0), (90, 0, 0)))
+    monkeypatch.setattr("kimport.standard.model.read_solids", lambda path: solids)
+    plan = _plan(footprints=[parse(
+        '(footprint "F" (pad "1" thru_hole rect (at -2 -1) (size 1.6 1.6) (drill 1)) '
+        '(pad "2" thru_hole circle (at -2 1) (size 1.6 1.6) (drill 1)))')])
+    plan.footprints[0].model = Path("F.step")
+    fix = _fixes(plan)["model"]
+    assert fix.applied and fix.doubtful and not fix.sure and "pin 1" in fix.note
+    assert ki.footprint_models(plan.footprints[0].node)
+    plan.standard.choices[fix.key] = False
+    assert not _fixes(plan)["model"].applied
+    assert not ki.footprint_models(plan.footprints[0].node)
+
+
+def test_the_pegs_give_the_position():
+    """A PCIe connector: its pegs are lower than its contacts, and not in the middle."""
+    pegs = [_block(x - .3, .7, -2, x + .3, 1.3, 0.5) for x in (-1, .5)]
+    bare = _pads(" ".join(f'(pad "" np_thru_hole circle (at {x} -1) (size 1 1) (drill 1))'
+                          for x in (-1, .5)))
+    verdict = check(PART + pegs, PADS + bare, None, Placement((5, 3, 1)))
+    assert verdict.sure and verdict.placement.offset == pytest.approx((0, 0, 0), abs=0.01)
 
 
 def test_a_model_that_does_not_match_is_not_moved():
     verdict = check([_block(0, 0, 0, 0.2, 0.2, 1)], PADS, BODY, Placement())
+    assert verdict.placement is None and "do not match" in verdict.note
+
+
+# A body on the board, with its pins 3 mm below: matches HOLES.
+HOLES = ('(pad "1" thru_hole rect (at -2 -1) (size 1.6 1.6) (drill 1)) '
+         '(pad "2" thru_hole circle (at -2 1) (size 1.6 1.6) (drill 1)) '
+         '(pad "3" thru_hole oval (at 2 0 90) (size 2 1.6) (drill oval 1.4 1))')
+PINS = [_block(x - .2, y - .2, -3, x + .2, y + .2, 0.5) for x, y in ((-2, 1), (-2, -1), (2, 0))]
+PIN_PART = [_block(-2.6, -1.5, 0, 2.6, 1.5, 4)] + PINS
+PIN_BODY = geo.Box(-2.6, -1.5, 2.6, 1.5)
+
+
+def _pads(text):
+    return geo.pads(parse(f'(footprint "F" {text})'))
+
+
+def _moved(solids, by):
+    return [[apply(by.matrix, p) for p in s] for s in solids]
+
+
+def test_the_hole_of_a_pad_is_read():
+    holes = [p.hole for p in _pads(HOLES)]
+    assert holes[0] == geo.Box(-2.5, -1.5, -1.5, -0.5)
+    assert (round(holes[2].width, 3), round(holes[2].height, 3)) == (1, 1.4)
+    assert PADS[0].hole is None
+
+
+@pytest.mark.parametrize("wrong", [
+    Placement((0.7, -3, 1.5)), Placement(rotate=(90, 0, 0)), Placement(rotate=(0, 0, 90)),
+    Placement((1, 2, 3), (-90, 0, 180))])
+def test_the_pins_of_a_misplaced_model_go_in_the_holes(wrong):
+    verdict = check(PIN_PART, _pads(HOLES), PIN_BODY, wrong)
+    assert verdict.sure and verdict.best == 1.0
+    placed = [p for s in _moved(PIN_PART, verdict.placement) for p in s]
+    wanted = [p for s in PIN_PART for p in s]
+    assert all(max(abs(a - b) for a, b in zip(p, q)) < 0.01 for p, q in zip(placed, wanted))
+
+
+@pytest.mark.parametrize("height", [0, 1.5])         # on the board, or held above it
+def test_a_through_hole_model_in_its_holes_is_left_alone(height):
+    verdict = check(PIN_PART, _pads(HOLES), PIN_BODY, Placement((0, 0, height)))
+    assert verdict.placement is None and not verdict.note
+
+
+def test_a_height_is_not_corrected_without_asking():
+    verdict = check(PIN_PART, _pads(HOLES), PIN_BODY, Placement((0, 0, -1)))
+    assert verdict.placement.offset == (0, 0, 0)
+    assert not verdict.sure and "height" in verdict.note
+
+
+def test_the_shoulders_of_the_pins_rest_on_the_board():
+    """Like a TO-220: the top of its pins is too wide for the holes."""
+    shoulders = [_block(x - .7, y - .2, -1, x + .7, y + .2, 0.5) for x, y in ((-2, 1), (2, 0))]
+    verdict = check(PIN_PART + shoulders, _pads(HOLES), PIN_BODY, Placement(rotate=(90, 0, 0)))
+    assert verdict.sure and verdict.placement.offset == (0, 0, 1)
+
+
+def test_two_pins_do_not_tell_the_direction():
+    solids = [_block(-3, -1.5, 0, 2.5, 1.5, 4), PINS[0], PINS[1]]
+    pads = _pads('(pad "1" thru_hole rect (at -2 -1) (size 1.6 1.6) (drill 1)) '
+                 '(pad "2" thru_hole circle (at -2 1) (size 1.6 1.6) (drill 1))')
+    verdict = check(solids, pads, None, Placement((4, 0, 0), (90, 0, 0)))
+    assert verdict.best == 1.0 and not verdict.sure and "pin 1" in verdict.note
+
+
+def test_a_part_with_pins_and_flat_contacts():
+    """Like many USB connectors: the tabs go through the board, the contacts lie on it."""
+    tabs = [_block(x - .2, 2.8, -1, x + .2, 3.2, 0.5) for x in (-2, 2)]
+    pads = PADS + _pads(" ".join(f'(pad "S" thru_hole oval (at {x} -3) (size 1.2 2) '
+                                 '(drill oval 0.8 1.5))' for x in (-2, 2)))
+    verdict = check(PART + tabs, pads, None, Placement((1, 1, 0), (90, 0, 0)))
+    assert verdict.sure and verdict.best == 1.0
+    assert min(p[2] for s in _moved(PART, verdict.placement) for p in s) == pytest.approx(0)
+
+
+def test_a_via_is_not_a_hole_for_a_pin():
+    vias = _pads('(pad "4" thru_hole circle (at 0 0) (size 0.5 0.5) (drill 0.2))')
+    assert check(PART, PADS + vias, BODY, Placement()).placement is None
+    assert check(PART, PADS + vias, BODY, Placement(rotate=(90, 0, 0))).sure
+
+
+def test_thin_pins_and_wide_tabs_find_their_holes():
+    """Like a USB-C connector with a row of thin pins: their holes are hardly bigger than vias,
+    and the middle of the copper is not the middle of the pins."""
+    thin, tabs = [(x, 2) for x in (-1.5, -.7, .1, .9)], [(-3, -2), (3, -2)]
+    pads = _pads(" ".join(
+        f'(pad "{x}" thru_hole circle (at {x} {-y}) (size {size} {size}) (drill {drill}))'
+        for part, size, drill in ((thin, 0.65, 0.4), (tabs, 2, 1.3)) for x, y in part))
+    pins = [_block(x - .1, y - .1, -2, x + .1, y + .1, 1) for x, y in thin + tabs]
+    verdict = check([_block(-3, -5, 0, 3, 2.5, 3)] + pins, pads, None, Placement((0, 4, 0)))
+    assert verdict.sure and verdict.best == 1.0
+    assert verdict.placement.offset == pytest.approx((0, 0, 0), abs=0.01)
+
+
+def test_a_peg_goes_in_a_hole_without_copper():
+    peg = [_block(-.4, -.4, -1, .4, .4, 0.5)]
+    bare = _pads('(pad "" np_thru_hole circle (at 0 0) (size 1 1) (drill 1))')
+    assert check(PART + peg, PADS + bare, BODY, Placement()).placement is None
+
+
+def test_a_model_without_its_pins_is_not_moved():
+    verdict = check(PIN_PART[:1], _pads(HOLES), PIN_BODY, Placement((0, 0, 1)))
     assert verdict.placement is None and "do not match" in verdict.note
 
 
@@ -617,6 +821,9 @@ def test_step_assembly(tmp_path, part_first):
     path.write_text(_step(part_first=part_first))
     (solid,) = read_solids(path)
     assert [tuple(round(v, 6) for v in p) for p in solid] == [(10, 1, 0), (10, 2, 0.5)]
+    again = "#40=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#8),#10);\nENDSEC;\n"
+    path.write_text(_step(part_first=part_first).replace("ENDSEC;\n", again))
+    assert read_solids(path) == [solid]             # listed twice, but there is only one
     path.write_text(_step("SI_UNIT($,.METRE.)"))
     assert round(read_solids(path)[0][0][0]) == 10000
     mm = ("(CONVERSION_BASED_UNIT('MILLIMETRE',#50)LENGTH_UNIT()NAMED_UNIT(*));\\n"

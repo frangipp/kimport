@@ -93,7 +93,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `silkscreen.py` | The rule on the silkscreen: the line around the case, the pin 1 mark | Guess pin 1: a doubt leaves the fix unticked |
 | `outline.py` | The outline of the case on the fabrication layer, distances to it | Know the silkscreen |
 | `drawing.py` | Writes positions, texts and lines | |
-| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
+| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads, its pins in the holes. See [Position of the 3D models](model-placement.md) | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 
 `app/`, state and settings, shared by the window and the command line:
@@ -237,9 +237,10 @@ the same kind of plan from an existing library.
   there, on a pin of the same name. It uses the notation of KiCad 10, `[1,2,5-7]`, that
   connects one pin to several pads.
 - **The place of a 3D model is found from its contacts.** Each way of laying the model on one
-  of its faces is tried, with a few moves (centred on the body, on the pads). The score is the
-  share of the pads under a corner of the model that touches the board, or under the centre of
-  a contact larger than its pad. From 90 %, the fix is sure; under 60 %, nothing is proposed.
+  of its faces is tried, with a few moves (centred on the body, on the pads, on the holes). The
+  score is the share of the pads that have a contact of the model or a pin in their hole, then
+  the distance to the outline that is drawn. From 90 %, the fix is sure if one angle is clearly
+  right; under 60 %, nothing is proposed.
 - **KiCad builds the 3D view, kimport only shows it.** `kicad-cli` puts the footprint and its model
   on a small board and gives the triangles (GLB file). They are drawn with OpenGL 1.1, called
   through `ctypes`: KiCad's Python has the drawing area (`wx.glcanvas`), not the `OpenGL` package.

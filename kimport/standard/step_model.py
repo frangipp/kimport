@@ -227,8 +227,11 @@ class _Reader:
                 for child, move in children[r]:
                     walk(child, multiply(m, move), depth + 1)
 
+        # Some tools list the shape of a part a second time, outside of the assembly.
+        used = {s for r in placed for s in content[r]}
         for r in reps:
-            if r not in placed and r not in done:
+            again = content[r] and used.issuperset(content[r])
+            if r not in placed and r not in done and not again:
                 done.update(same[r])
                 walk(r, IDENTITY, 0)
         if not out:

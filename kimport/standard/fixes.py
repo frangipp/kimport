@@ -27,6 +27,11 @@ class Fix:
     def key(self) -> Tuple[str, str, str]:
         return self.rule, self.item, self.part
 
+    @property
+    def doubtful(self) -> bool:
+        """The user should look at it."""
+        return bool(self.note) or not self.sure
+
 
 @dataclass
 class State:
@@ -42,6 +47,11 @@ class State:
     verdicts: Dict[int, placement.Verdict] = field(default_factory=dict)
     revision: int = 0            # changes with the content of the items
     options: Values = field(default_factory=dict)            # configuration in use
+
+    def ticked(self, fix: Fix) -> bool:
+        """What the user chose. Until then, a doubt leaves a fix out, except for the position
+        of a 3D model: the one found is usually better than the one of the archive."""
+        return self.choices.get(fix.key, fix.sure or fix.kind == "model")
 
 
 class Noted(str):

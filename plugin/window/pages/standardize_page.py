@@ -34,6 +34,7 @@ from window.pages.standard_panel import StandardPanel
 if TYPE_CHECKING:
     from window.main_window import MainFrame
 
+WELL_PLACED = "well placed"  # the note of a 3D model that is fine
 LISTED = 30                 # footprints with a check box, the others are only counted
 PAPER, BOARD = wx.Colour(236, 236, 232), wx.Colour(0, 0, 0)   # like in KiCad
 KINDS = (("symbol", "Symbol", PAPER), ("footprint", "Footprint", BOARD),
@@ -189,6 +190,13 @@ class StandardizePage(wx.Panel):
             text = f"{done} applied" if fixes or doubts else "nothing to fix"
         return s.reference or s.archive, text + (f", {doubts} ?" if doubts else "")
 
+    @staticmethod
+    def _warnings(s: StagedImport) -> List[str]:
+        """What to check that is not a fix."""
+        notes = dict.fromkeys(s.plan.standard.notes)   # once for a model of several footprints
+        return ([f"{name}: footprint to choose" for name in pinout.without_footprint(s.plan)]
+                + [n for n in notes if WELL_PLACED not in n])
+
     def _fill_list(self) -> None:
         self.list.Freeze()
         try:
@@ -199,6 +207,8 @@ class StandardizePage(wx.Panel):
                 self.list.SetItem(i, 1, fixes)
                 if fixes.startswith("✗"):
                     self.list.SetItemTextColour(i, Dark.ALERT)
+                elif self._warnings(s) or any(f.doubtful for f in s.plan.standard.fixes):
+                    self.list.SetItemTextColour(i, Dark.WARN)
                 if s.id == self.shown:
                     self.list.Select(i)
             for row in self.session.preparing():           # shown here as soon as it is ready
@@ -353,12 +363,10 @@ class StandardizePage(wx.Panel):
         check, main, others = [], [], []           # lists of fixes that share a line
         for same in self._lines(s):
             fix = same[0]
-            (check if fix.note or not fix.sure else main if BY_ID[fix.rule].major
+            (check if fix.doubtful else main if BY_ID[fix.rule].major
              else others).append(same)
-        notes = list(dict.fromkeys(state.notes))   # once for a model that several footprints share
-        good = [n for n in notes if "well placed" in n]
-        warnings = [f"{name}: footprint to choose" for name in pinout.without_footprint(s.plan)]
-        warnings += [n for n in notes if n not in good]
+        good = [n for n in dict.fromkeys(state.notes) if WELL_PLACED in n]
+        warnings = self._warnings(s)
         if check or warnings:
             self._head("To check", Dark.WARN)
             for note in warnings:
@@ -401,7 +409,7 @@ class StandardizePage(wx.Panel):
 
     @staticmethod
     def _ticked(s: StagedImport, fix: standardize.Fix) -> bool:
-        return s.plan.standard.choices.get(fix.key, fix.sure)
+        return s.plan.standard.ticked(fix)
 
     # ----------------------------------------------------------- several footprints
     def _fill_footprints(self, s: StagedImport) -> None:
@@ -491,7 +499,7 @@ class StandardizePage(wx.Panel):
         box = wx.CheckBox(self.fixes, label=label.replace("&", "&&"))
         box.SetValue(self._ticked(s, fix))
         box.SetToolTip(rule.help + (f"\n{names}" if len(s.plan.items) > 2 else ""))
-        box.SetForegroundColour(Dark.FG if fix.sure and not fix.note else Dark.WARN)
+        box.SetForegroundColour(Dark.WARN if fix.doubtful else Dark.FG)
         box.Bind(wx.EVT_CHECKBOX, lambda e: self.window.set_fixes(s, same, e.IsChecked()))
         self.column.Add(box, 0, wx.LEFT | wx.TOP, 6)
         if fix.note:

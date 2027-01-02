@@ -65,7 +65,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Library tables, favourites | `kimport/kicad/tables.py`, `kimport/libraries/registration.py` | `test_registration.py` |
 | Standardize: configurations, values of the rules | `kimport/standard/rules.py`, `kimport/app/config.py`, `session.py`, `plugin/window/pages/standard_panel.py` | `test_standardize.py`, `test_session.py`, `test_window.py` |
 | Standardize: rules | `kimport/standard/symbols.py`, `stacking.py`, `footprints.py`, `silkscreen.py`, `outline.py`, `engine.py`, `kimport/kicad/geometry.py`, `items.py` | `test_standardize.py` |
-| Standardize: 3D model position | `kimport/standard/model.py`, `placement.py`, `step_model.py` | `test_standardize.py` |
+| Standardize: 3D model position | `doc/model-placement.md`, `kimport/standard/model.py`, `placement.py`, `step_model.py` | `test_standardize.py` |
 | Standardize page | `plugin/window/pages/standardize_page.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
 | Symbol and footprint contents | `kimport/kicad/items.py`, `sexpr.py` | `test_sexpr.py`, `test_import.py` |
 | 3D view | `kimport/kicad/scene.py`, `kimport/app/preview.py`, `plugin/window/controls/model_view.py` | `test_scene.py`, `test_kicadcli.py`, `test_window.py` |

@@ -22,6 +22,7 @@ from kimport.kicad.kicadcli import KicadCli  # noqa: E402
 from kimport.search import converter, web  # noqa: E402
 from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
+from kimport.standard.fixes import Fix  # noqa: E402
 from kimport.standard.rules import RULES  # noqa: E402
 import window.main_window as mw  # noqa: E402
 from window.controls import drawings  # noqa: E402
@@ -488,6 +489,28 @@ def test_a_footprint_to_choose_is_not_an_error(window, tmp_path):
     window.go(mw.REVIEW)
     page = window.review_page
     assert "⚠ footprint to choose" in page.rows[0][1] and page.rows[0][3] != Dark.ALERT
+
+
+def test_a_component_to_check_is_yellow_in_the_list(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.add_archives([fx.generic(tmp_path)])
+    _wait(window)
+    window.stage(list(window.session.rows))
+    _wait(window)
+    page = window.standardize_page
+    state = page.staged[0].plan.standard
+
+    def colour(notes=(), **fix):
+        state.notes[:], state.fixes[:] = notes, [Fix("model", "model", "F", "", **fix)]
+        page.refresh()
+        return page.list.GetItemTextColour(0)
+
+    usual = colour(["F.step: well placed, 100% of the pads"])
+    assert usual not in (Dark.WARN, Dark.ALERT)
+    assert colour(sure=False, applied=True) == Dark.WARN
+    assert colour(note="check where pin 1 is") == Dark.WARN
+    assert colour(["F.wrl: position not checked (VRML model)"]) == Dark.WARN
+    assert colour() == usual
 
 
 def test_choice_among_several_footprints(window, tmp_path):

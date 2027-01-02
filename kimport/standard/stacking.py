@@ -37,7 +37,7 @@ def merge_pins(state: State, options, name: str, sym: Node) -> Node:
         fix = Fix(MERGE, "symbol", name, f"{', '.join(names)} → {stacked}",
                   *_same_signal(signal, len(names) > 1), part=signal)
         state.fixes.append(fix)
-        if not state.choices.get(fix.key, fix.sure):
+        if not state.ticked(fix):
             continue
         if untouchable(trial, MERGE) != untouchable(sym, MERGE):
             fix.note = "dropped: it would have changed the pad of a pin"
