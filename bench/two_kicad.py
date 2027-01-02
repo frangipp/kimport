@@ -1,5 +1,5 @@
 """Two real KiCad, each with its real kimport; then each KiCad opens another project."""
-import base64, ctypes, glob, json, os, subprocess, tempfile, time
+import base64, ctypes, glob, json, os, shutil, subprocess, tempfile, time
 from ctypes import wintypes as W
 from pathlib import Path
 import numpy as np
@@ -22,31 +22,50 @@ from kimport.kicad.env import plugins_dir
 inst = plugins_dir() / "io.github.kimport.importer"
 with open(inst / "kimport" / "kicad" / "api.py", "a", encoding="utf-8") as f:
     f.write('''
-_ask = ask_project_dir
+_ask, _last = ask_project_dir, [None]
 def ask_project_dir(current="", pid=None, timeout=3.0):
     import time, tempfile
     from kimport.kicad import env
-    with open(os.path.join(tempfile.gettempdir(), f"kimport-{pid}.log"), "a", encoding="utf-8") as f:
-        try:
-            titles = [env._title(w) for w in env._windows_of(pid)] if pid else None
-            name = shown_project(pid)
-            print(time.strftime("%X"), "pid", pid, "current", current, "titles", titles, "name", name, "recent", recent_project(name, current), file=f, flush=True)
-            t = time.time(); r = _ask(current, pid, timeout)
-            print("   ->", r, round(time.time() - t, 2), "s", os.environ.get("KICAD_API_SOCKET"), file=f, flush=True)
-            return r
-        except BaseException as e:
-            print("   !!", repr(e), file=f, flush=True); raise
+    t = time.time(); state = [None, None]
+    def note(now):
+        if now != _last[0]:
+            _last[0] = now
+            with open(os.path.join(tempfile.gettempdir(), f"kimport-{os.getpid()}.log"), "a", encoding="utf-8") as f:
+                print(time.strftime("%X"), *now, file=f, flush=True)
+    try:
+        note(("asking", pid, current, [env._title(w) for w in env._windows_of(pid)] if pid else None, shown_project(pid)))
+        r = _ask(current, pid, timeout)
+        dt = time.time() - t
+        note(("answer", str(r), "SLOW %.1f" % dt if dt > .3 else ""))
+        _last[0] = ("asking", pid, str(r or current), [env._title(w) for w in env._windows_of(pid)] if pid else None, shown_project(pid))
+        return r
+    except BaseException as e:
+        note(("error", repr(e))); raise
+''')
+with open(inst / "window" / "main_window.py", "a", encoding="utf-8") as f:
+    f.write('''
+_note, _was = MainFrame._note_project, [None]
+def _noted(self):
+    import tempfile
+    _note(self)
+    now = (self.project_note.open, self.project_note.text if self.project_note.open else "", self.session.cfg.project_dir, self.kicad_project, self.keep_project)
+    if now != _was[0]:
+        _was[0] = now
+        with open(os.path.join(tempfile.gettempdir(), f"kimport-{os.getpid()}.log"), "a", encoding="utf-8") as f:
+            print(time.strftime("%X"), "BANNER", *now, file=f, flush=True)
+MainFrame._note_project = _noted
 ''')
 work = Path(r"C:\work")
+demos = Path(r"C:\Program Files\KiCad\10.0\share\kicad\demos")
+if not demos.is_dir():
+    print("no demos installed: download"); z = Path(tempfile.gettempdir()) / "demos.zip"
+    subprocess.run(["curl.exe", "-sSL", "-o", str(z), "https://gitlab.com/kicad/code/kicad/-/archive/10.0.3/kicad-10.0.3.zip?path=demos"], check=True)
+    shutil.unpack_archive(z, work / "demos"); demos = next((work / "demos").rglob("demos"))
 pro = {}
-for n in ("board_a", "board_b", "board_c", "board_d"):
-    d = work / n; d.mkdir(parents=True, exist_ok=True)
-    pro[n] = d / f"{n}.kicad_pro"; pro[n].write_text("{}")
-    (d / f"{n}.kicad_pcb").write_text('(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0") (general (thickness 1.6)) (paper "A4") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)))')
-    subprocess.run([B / "kicad-cli.exe", "pcb", "upgrade", d / f"{n}.kicad_pcb"], capture_output=True)
-    print(n, [f.name for f in d.iterdir()])
-    for f in d.glob("~*"): f.unlink()
-
+for f in sorted(demos.rglob("*.kicad_pro")):
+    if f.with_suffix(".kicad_pcb").is_file() and f.stem not in pro and " " not in str(f.relative_to(demos)):
+        shutil.copytree(f.parent, work / f.stem, dirs_exist_ok=True); pro[f.stem] = work / f.stem / f.name
+print({n: f.with_suffix(".kicad_pcb").stat().st_size // 1000 for n, f in pro.items()}, flush=True)
 def texts(h, click=""):
     found = []
     @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
@@ -70,7 +89,7 @@ def wait(what, end, timeout=90):
     t = time.time()
     while time.time() - t < timeout:
         for w in windows():
-            if w[2] == "File Open Warning": print("  dialog", texts(w[0], "&Open Anyway"), flush=True); time.sleep(1)
+            if w[2] == "File Open Warning": print("  dialog", texts(w[0], answer[0]), flush=True); time.sleep(1)
             if what(w): print("  found", w, round(time.time() - t, 1), "s", flush=True); return w
         time.sleep(.3)
     shot("missing-" + end); print("  MISSING", end, [(w, texts(w[0])[:12]) for w in windows()], flush=True); raise SystemExit("missing " + end)
@@ -95,33 +114,38 @@ def icon():
                 d = np.abs(s[y:y + h, x:x + w][a][::7] - i[..., :3][a][::7]).mean()
                 if d < best[0]: best = (d, (x + w // 2, y + h // 2))
     print("  icon", best, flush=True); return best[1]
-def start(name):
-    print("=====", name, flush=True)
-    k = subprocess.Popen([str(B / "kicad.exe"), str(pro[name])])
-    main = wait(lambda w: w[1] == k.pid and w[2].startswith(name) and "KiCad 10" in w[2], name)
-    time.sleep(6); front(main); shot(name + "-main")
-    pg.hotkey("ctrl", "p")
+answer = ["&Open Anyway"]
+def main_title(name, k): return lambda w: w[1] == k.pid and w[2].startswith(name) and "KiCad 10" in w[2]
+def start(name=None):
+    k = subprocess.Popen([str(B / "kicad.exe")] + ([str(pro[name])] if name else []))
+    print("===== start", name, k.pid, flush=True)
+    main = wait(main_title(name or "", k), str(name)); time.sleep(5); front(main)
+    return k, main
+def kimport(k, main, name):
+    front(main); pg.hotkey("ctrl", "p")
     ed = wait(lambda w: w[1] == k.pid and "PCB Editor" in w[2] and name in w[2], name + " editor", 120)
-    time.sleep(10); front(ed); shot(name + "-editor")
+    time.sleep(12); front(ed); shot(name + "-editor")
     old = {w[0] for w in windows()}
     pg.click(*icon()); pg.moveRel(0, 300)
-    kim = wait(lambda w: w[2].startswith("kimport") and w[0] not in old, name + " kimport", 60)
-    time.sleep(6); shot(name + "-kimport")
-    return k, main, kim
-def switch(k, main, kim, to):
-    print("===== switch to", to, flush=True)
-    front(main); pg.hotkey("ctrl", "o"); time.sleep(4); shot("dialog")
-    pg.write(str(pro[to]), interval=.02); pg.press("enter")
-    wait(lambda w: w[1] == k.pid and w[2].startswith(to) and "KiCad 10" in w[2], "title " + to, 40)
-    time.sleep(12); print(windows()); front(main); shot(to + "-main"); front(kim, 500, 100, 1200, 850); shot(to + "-kimport")
+    kim = wait(lambda w: w[2].startswith("kimport") and w[0] not in old, name + " kimport", 60); time.sleep(4)
+    return kim
+def switch(k, main, to, kim=None, label=""):
+    print("===== switch", k.pid, "to", pro[to], time.strftime("%X"), flush=True)
+    front(main); pg.hotkey("ctrl", "o"); time.sleep(3)
+    pg.write(str(pro[to]), interval=.01); pg.press("enter"); time.sleep(1)
+    wait(main_title(pro[to].stem, k), "title " + to, 40)
+    time.sleep(10); print([w for w in windows() if w[1] == k.pid]); shot(to + "-main")
+    if kim: front(kim, 500, 100, 1200, 850); shot(to + "-kimport")
 def show():
     for f in glob.glob(os.path.join(tempfile.gettempdir(), "kimport-*.log")):
-        print("-----", f); text = Path(f).read_text(encoding="utf-8").splitlines(); print("\n".join(text[:4] + ["..."] + text[-24:]))
-    s = json.loads((cfg / "kicad.json").read_text(encoding="utf-8"))["system"]; print(s, flush=True)
+        print("-----", f); print(Path(f).read_text(encoding="utf-8"))
+    s = json.loads((cfg / "kicad.json").read_text(encoding="utf-8"))["system"]; print({k: s[k] for k in ("file_history", "open_projects")}, flush=True)
 try:
-    first = start("board_a"); second = start("board_b")
-    print(windows()); show()
-    switch(*second, "board_c"); show()
-    switch(*first, "board_d"); show()
+    N = sorted(pro, key=lambda n: pro[n].with_suffix(".kicad_pcb").stat().st_size); a, b, c, d = N[0], N[1], N[-1], N[2]
+    copy = shutil.copytree(pro[c].parent, work / "copy"); pro["copy"] = Path(copy) / pro[c].name
+    first = start(a); k1 = kimport(*first, a)
+    answer[0] = "&Cancel"; second = start(); shot("second"); answer[0] = "&Open Anyway"
+    switch(*second, b); k2 = kimport(*second, b); shot(b + "-kimport")
+    switch(*second, c, k2); switch(*second, "copy", k2); switch(*second, a, k2); switch(*first, d, k1)
 finally:
     shot("end"); show()
