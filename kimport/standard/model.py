@@ -63,18 +63,22 @@ def place_model(plan: ImportPlan, state: State, options, item: FootprintItem, na
         state.notes.append(f"{item.model.name}: position not checked (the model is scaled)")
         return fp
     if id(item) not in state.verdicts:         # slow: the pads and the model never change
+        _, came = state.originals[id(item)]    # the silkscreen may have been drawn again since
+        drawn = [p for layer in ("F.Fab", "F.SilkS") for shape in geo.shapes(came, layer)
+                 for p in geo.points_of(shape)]
         state.verdicts[id(item)] = placement.check(
-            solids, geo.pads(fp), geo.body_box(fp), current)
+            solids, geo.pads(fp), geo.body_box(fp), current, drawn)
     verdict = state.verdicts[id(item)]
     if verdict.placement is None:
         state.notes.append(f"{item.model.name}: " + (
-            verdict.note or f"well placed, {verdict.current:.0%} of the pads have a contact"))
+            verdict.note
+            or f"well placed, {verdict.current:.0%} of the pads have a contact or a pin"))
         return fp
     fix = Fix("model", "model", name,
-              f"{verdict.placement} (pads with a contact: {verdict.current:.0%} → "
+              f"{verdict.placement} (pads with a contact or a pin: {verdict.current:.0%} → "
               f"{verdict.best:.0%})", verdict.sure, note=verdict.note)
     state.fixes.append(fix)
-    if state.choices.get(fix.key, fix.sure):
+    if state.ticked(fix):
         fix.applied = True
         ki.place_model(fp, item.model.name, verdict.placement.offset, verdict.placement.rotate)
     return fp

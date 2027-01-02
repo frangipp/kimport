@@ -51,10 +51,13 @@ has nothing to do for now.
    archive is no longer there.
 3. **Standardize**: the pending imports, before and after, with one line per fix. Untick
    a fix to leave that point as it came. The fixes in yellow are not sure: check them,
-   then tick them. What to check comes first, then the main changes; the others are listed
-   on request. The names of the symbol, footprint and 3D model can be changed above the
+   then tick them. The position of a 3D model is ticked already: untick it if it is wrong.
+   In the list, a component is red when its pins do not match the pads, and yellow when it
+   has something to check. Below the drawings come, in this order, the pins that do not match
+   the pads (in red), what to check, then the main changes; the others are listed on request. One line
+   stands for all the footprints that get the same fix. The names of the symbol, footprint and 3D model can be changed above the
    drawings. **Settings…** shows the configuration that the library follows. Click a
-   drawing to enlarge it. See [Standardization](#standardization).
+   drawing to enlarge it, or the one of the 3D model to see it [in 3D](#3d-view). See [Standardization](#standardization).
 4. **Review**: the active library as it will be once the changes are applied.
    - Components are grouped: symbol, footprint, 3D model. A small hollow circle marks
      the ones added outside kimport; the kimport icon marks the imported ones; a blue
@@ -237,7 +240,7 @@ once. Several libraries can follow the same configuration.
 | Silkscreen (experimental) | Off until you turn it on. Draws the line around the case again, from the fabrication layer, away from the pads, and marks pin 1, see below | triangle of 0.4 mm, line of 0.1 mm, 0.2 mm from the pads | same |
 | Line widths | Silkscreen, fabrication layer, courtyard. Filled drawings and dots stay as they are | 0.12, 0.1, 0.05 mm | same |
 | Texts | Reference above the part, value under it, copy of the reference on the fabrication layer | 1 mm, 0.15 mm thick | same |
-| 3D model position | Turns and moves the model so that its contacts are on the pads. Only for surface-mount parts, and only when the current position is wrong | | |
+| 3D model position | Turns and moves the model so that its contacts are on the pads and its pins in the holes. Only when the current position is wrong | | |
 
 The position, width and height of the pads never change, nor does the pad each pin goes to: a
 fix that would do so is dropped.
@@ -279,16 +282,57 @@ keeps its footprint, and the footprint its 3D model. With several symbols or foo
 import, a small list chooses which one is shown. A name that another item of the same import has is
 refused. A name that the library has already is a conflict, to resolve in the Review step.
 
-**3D model position.** The fix is not ticked for you when kimport is not sure: less than 90 %
-of the pads are under a contact, or the part fits at several angles and nothing shows where
-pin 1 is. Look at the drawing from above, then tick it. The position is not checked, and a
-line says why, when:
+**3D model position.** Works for surface mount parts, through-hole parts, and parts with both.
+The fix is always ticked. It is in yellow when kimport is not sure: look at the model, and untick
+the fix if the place of the archive was better. The reasons are:
 
-- the footprint has through-hole pads;
-- the model is a VRML file, or has a scale in the footprint;
-- the contacts of the model do not match the pads: it may be the model of another part.
+- "several angles fit: check where pin 1 is": the pins also go in the other way round, and
+  neither the model nor the drawing of the footprint tells which way is right. Compare the
+  model with the pin 1 mark or the + sign, from above or in the [3D view](#3d-view).
+- Less than 90 % of the pads have a contact or a pin.
+- "only the height looks wrong: check it": the pins are in the right holes, but the part is
+  above or below the board.
+
+"Not checked" means that no place was found, for example a connector sunk in a cutout of the
+board, or the model of another part: the model stays as it was in the archive. A VRML model, or
+one with a scale in the footprint, is never checked. How it works, and its limits:
+[Position of the 3D models](model-placement.md).
 
 A component already in the library is not changed, unless you import it again.
+
+## Several footprints for one symbol
+
+Some archives give several footprints for one symbol. Ultra Librarian, for example, gives the same
+case with three sizes of pads: `X-L` (smaller, for dense boards), `X`, and `X-M` (larger, easier
+to solder by hand). The Standardize step then has a **Footprints** part, on the right of the fixes:
+
+- **uses**: the footprint that KiCad gives to the symbol. It is always imported. kimport takes the
+  one that the symbol names, or else the only one whose name looks like the symbol. If it cannot
+  tell, the component is marked `⚠ footprint to choose` until you choose;
+- **Import too**: the others are imported as well, unless you untick them. Any imported footprint
+  can be chosen later in KiCad.
+
+The drawings show the footprint of the symbol first; the list next to its name shows the others. A
+3D model shared by several footprints is written once.
+
+## Pins and pads
+
+KiCad links a pin to a pad by its number alone. kimport compares them as soon as an archive is
+added, and tells **in red** what does not match: in the log of the Import step, before the fixes in
+the Standardize step, and in the Review step, where the component is marked `✗ pins do not match`.
+It means that the footprint is not reliable as it is: compare it with the datasheet, and correct it
+by hand in KiCad.
+
+- **a pin without a pad**, or whose pad is a hole without copper: the signal would go nowhere on
+  the board. It is almost always an error in the archive, or the wrong footprint;
+- **a pad without a pin**: a contact that the symbol forgot, but also one that is not used (NC),
+  or a tab that only holds the part. Check in the datasheet.
+
+The import stays possible. If you keep the existing footprint or symbol in a
+conflict, that one is compared. Nothing is said about what is normal: several pads with the same
+number, pads without a number, holes without copper, vias under a thermal pad, pins of the type
+"no connect", and mounting tabs with a name such as `MP` or `SH1` when the pins only have
+numbers. A symbol whose footprint is not in the archive cannot be checked.
 
 ## Command line
 
@@ -326,7 +370,7 @@ A component identical to the one in the library is skipped. If it differs, the w
 asks, in the Review step, what to do with each item in conflict. On the command line
 the policy (`--policy`) decides for all of them:
 
-- `replace`: the new version takes over, the old one is backed up;
+- `replace`: the new version takes over, the old one stays in the history;
 - `rename`: both are kept, the new one with a suffix (`_1`);
 - `skip`: the library is left as it is.
 
@@ -361,9 +405,26 @@ Each footprint takes the model that its file names, else the one of the same nam
 only one left, else one with a close name. The variants of a footprint (`X`, `X-L`, `X-M`) share
 the same model. In the Review step, a component tells when a model was not linked or is empty.
 
+In your library, the name of a STEP file always ends with `.step`, even if the archive had
+`.stp` or `.STEP`. The files that are already in the library keep their name, because your
+boards may use them.
+
 STEP is preferred. A VRML model (`.wrl`) is used only when there is no STEP: KiCad shows it in
 3D, but leaves it out when you export the board to STEP. Some of these files are written in
 metres, and KiCad would draw them as a dot: the footprint then gets the right scale.
+
+### 3D view
+
+In the Standardize step, click the drawing of the 3D model, before or after the fixes: a window
+shows the model on a small board, with the pads and the silkscreen of the footprint. Drag to
+turn, drag with the right button to move, use the wheel to zoom, double click to reset the view. The
+buttons give the usual views, and **2D drawing** the drawing from above.
+**Orthographic** removes the perspective, to compare sizes and alignments; the choice is kept
+until kimport closes.
+
+KiCad prepares the view (`kicad-cli` is needed): about a second, up to ten for a very detailed model.
+A VRML model cannot be shown, because KiCad does not convert it. The texts of the footprint are
+left out, and the board is thinner than a real one under a small surface-mount part.
 
 ### Paths
 

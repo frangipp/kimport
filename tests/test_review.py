@@ -148,7 +148,7 @@ def test_removal_of_selected_parts_only(cfg, dl):
 
     rep = review.apply_changes(Importer(lib), [], changes.removals["A"])
     assert lib.symbol_names() == [] and lib.footprint_names() == ["QFN50P300X300X100-17N"]
-    assert (lib.model_dir / "TPS62130RGTR.stp").is_file()
+    assert (lib.model_dir / "TPS62130RGTR.step").is_file()
     assert rep.removed == ["symbol A:TPS62130RGTR"]
 
 
@@ -346,3 +346,26 @@ def test_an_imported_component_removed_whole(lib, dl):
     lib.sym_file.write_text(dumps(ki.new_symbol_lib()))
     ((title, (_, missing)),), (group,) = (lambda s, g: (s.items(), g))(*_seen(lib))
     assert title == "MYPART" and len(missing) == 3 and group.origin == review.KIMPORT
+
+
+def test_a_shared_3d_model_is_shown_once(cfg, dl):
+    lib = cfg.library("A")
+    changes = review.ChangeSet()
+    s = _stage(changes, lib, fx.three_sizes(dl))
+
+    def models():
+        (group, *_) = review.build_review(lib, [], changes)
+        return [(p.name, p.change) for p in group.parts if p.kind == "model"]
+
+    assert models() == [("F.step", review.ADD)]
+    review.apply_changes(Importer(lib), [s], {})
+    changes.unstage(s)
+    (lib.model_dir / "F.step").write_text("another one")
+    node = parse((lib.fp_dir / "F.kicad_mod").read_text(encoding="utf-8"))
+    ki.set_property(node, "Value", "other")
+    lib.begin()
+    lib.write_footprint(node, "F")
+    s = _stage(changes, lib, fx.three_sizes(dl))
+    assert [f.name for f in s.plan.unresolved()] == ["F"]
+    (group, *_) = review.build_review(lib, [], changes)
+    assert [p.name for p in group.conflicts] == ["F"]     # the model is not a choice to make

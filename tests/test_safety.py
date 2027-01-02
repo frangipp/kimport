@@ -45,7 +45,7 @@ def busy(session, tmp_path):
         z.writestr("SOT-23-3.step", fx.step("other"))
     _stage(session, _add(session, archive))
     (staged,) = session.staged()
-    _update(session, session.set_fix(staged, staged.plan.standard.fixes[0], False))
+    _update(session, session.set_fixes(staged, [staged.plan.standard.fixes[0]], False))
     for item in staged.plan.items:
         item.resolution = "replace"
     old = next(g for g in session.review_groups() if g.title == "TPS62130RGTR")
@@ -82,7 +82,7 @@ def test_nothing_is_written_before_apply_then_everything_can_come_back(busy, tmp
     assert not session.apply_job()().errors
     assert _assert_recoverable(lib, before) == {
         "A.kicad_sym", "SOT-23-3.kicad_mod", "SOT-23-3.step",
-        "QFN50P300X300X100-17N.kicad_mod", "TPS62130RGTR.stp"}
+        "QFN50P300X300X100-17N.kicad_mod", "TPS62130RGTR.step"}
     # What kimport was not asked to change is still there, as it was.
     assert _content(tmp_path / "project") == {
         p: d for p, d in before.items() if tmp_path / "project" in p.parents}

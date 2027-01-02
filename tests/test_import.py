@@ -45,7 +45,7 @@ def test_import_samacsys_creates_layout_and_links(lib, dl):
     root = lib.root
     assert (root / "MyLib.kicad_sym").is_file()
     assert (root / "MyLib.pretty" / "QFN50P300X300X100-17N.kicad_mod").is_file()
-    assert (root / "MyLib3D" / "TPS62130RGTR.stp").is_file()
+    assert (root / "MyLib3D" / "TPS62130RGTR.step").is_file()
 
     symlib = parse_file(root / "MyLib.kicad_sym")
     (s,) = ki.top_symbols(symlib)
@@ -56,7 +56,7 @@ def test_import_samacsys_creates_layout_and_links(lib, dl):
     fpn = parse_file(root / "MyLib.pretty" / "QFN50P300X300X100-17N.kicad_mod")
     (model,) = ki.footprint_models(fpn)
     # Path relative to the project folder, without a variable.
-    assert str(model[1]) == "../libs/MyLib3D/TPS62130RGTR.stp"
+    assert str(model[1]) == "../libs/MyLib3D/TPS62130RGTR.step"
     # The original model's rotation is preserved.
     assert "(rotate (xyz -90 0 0))" in dumps(fpn)
     assert any("symbol MyLib:TPS62130RGTR" in w for w in res.written)
@@ -123,7 +123,7 @@ def test_conflict_policies(lib, dl, tmp_path):
 def test_ambiguous_footprint_is_reported(lib, dl):
     plan = Importer(lib).analyze(fx.two_variants(dl))
     assert plan.symbols[0].footprint is None
-    assert any("choose manually" in w for w in plan.warnings)
+    assert "X: footprint to choose" in plan.summary() and "(A, B)" in plan.summary()
     plan.cleanup()
 
 
@@ -236,6 +236,24 @@ def test_the_same_model_in_two_formats(lib, dl):
         "a.kicad_sym": fx.sym("A", "SW_A"), "SW_A.kicad_mod": fx.fp("SW_A"),
         "109213.step": fx.step("a"), "109213.stp": fx.step("a")}))
     assert _models(plan) == {"SW_A": "109213.step"} and not plan.warnings
+
+
+@pytest.mark.parametrize("extension", [".stp", ".STP", ".STEP", ".Step", ".step"])
+def test_step_files_always_get_the_same_extension(lib, dl, extension):
+    archive = _archive(dl, {"a.kicad_sym": fx.sym("A", "F"), "F.kicad_mod": fx.fp("F", "F1.5" + extension),
+                            "F1.5" + extension: fx.step("a")})
+    result = import_archive(archive, lib)
+    assert [p.name for p in lib.model_dir.iterdir()] == ["F1.5.step"]
+    (model,) = ki.footprint_models(parse_file(lib.fp_dir / "F.kicad_mod"))
+    assert str(model[1]).endswith("/F1.5.step") and "3D model F1.5.step" in result.written
+    plan = Importer(lib).analyze(archive)
+    assert [x.conflict for x in plan.items] == ["identical"] * 2
+
+
+def test_a_vrml_file_keeps_its_extension(lib, dl):
+    import_archive(_archive(dl, {"a.kicad_sym": fx.sym("A", "F"), "F.kicad_mod": fx.fp("F"),
+                                 "F.wrl": "#VRML V2.0 utf8"}), lib)
+    assert [p.name for p in lib.model_dir.iterdir()] == ["F.wrl"]
 
 
 def test_names_that_hold_one_another_are_linked(lib, dl):

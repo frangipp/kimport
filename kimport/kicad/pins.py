@@ -78,3 +78,8 @@ def pad_numbers(pin: Node) -> List[str]:
         elif part.strip():
             out.append(part.strip())
     return out
+
+
+def natural(text: str) -> List:
+    """Sort key of a pad number: A2 before A10."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.findall(r"\d+|\D+", text)]

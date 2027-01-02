@@ -23,7 +23,7 @@ from typing import Callable, List, Optional, Set, Tuple
 
 import wx
 
-from kimport import __version__
+from kimport import __version__, checkout
 from kimport.app.config import Config
 from kimport.app.preview import Previewer
 from kimport.app.session import Session
@@ -40,6 +40,7 @@ from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
 from kimport.search.sites import Site, open_page
 from kimport.standard import engine as standardize
 from kimport.standard import model, placement
+from window.controls import model_view
 from window.controls.activity import ActivityIndicator
 from window.controls.dialogs import ask
 from window.controls.drawings import StepBar
@@ -50,7 +51,7 @@ from window.pages.import_page import ImportPage
 from window.pages.libraries_page import LibrariesPage
 from window.pages.review_page import ReviewPage
 from window.pages.standardize_page import StandardizePage
-from window.worker import Worker
+from window.worker import Collector, Worker
 
 # Longest wait for the current task when closing (seconds).
 SHUTDOWN_TIMEOUT = 60
@@ -70,9 +71,11 @@ RESTART_NOTE = ("⚠ Restart KiCad to see the change in its libraries (for a loc
 class MainFrame(wx.Frame):
     def __init__(self, native_dark: bool = False):
         THEME["native"] = native_dark              # before any control is built
-        super().__init__(None, title=f"kimport {__version__} - Import components into KiCad")
+        super().__init__(None, title=f"kimport {__version__} - Import components into KiCad"
+                                     f"{checkout.title_note()}")
         self.SetIcons(app_icons())
         self.session = Session(Config.load())
+        self.collector = Collector()               # before the threads
         # Writes and analyses: one at a time, in order.
         self.worker = Worker(on_change=self.update_buttons)
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
@@ -543,8 +546,15 @@ class MainFrame(wx.Frame):
         self.libraries_page.load(self.session.cfg)      # it edits a copy of the settings
         self._update_fixes(jobs)
 
-    def set_fix(self, staged: review.StagedImport, fix: standardize.Fix, on: bool) -> None:
-        self._update_fixes(self.session.set_fix(staged, fix, on))
+    def set_fixes(self, staged: review.StagedImport, fixes: List[standardize.Fix],
+                  on: bool) -> None:
+        self._update_fixes(self.session.set_fixes(staged, fixes, on))
+
+    def link_footprint(self, staged: review.StagedImport, symbol, footprint) -> None:
+        self._update_fixes(self.session.link_footprint(staged, symbol, footprint))
+
+    def leave_out(self, staged: review.StagedImport, footprint, out: bool) -> None:
+        self._update_fixes(self.session.leave_out(staged, footprint, out))
 
     def rename_item(self, staged: review.StagedImport, kind: str, item, name: str) -> str:
         """Returns why it is refused, if it is."""
@@ -579,6 +589,26 @@ class MainFrame(wx.Frame):
             return placement.top_view(solids, geo.pads(node), place) if solids and place else None
 
         self._draw(view, job, needs_cli=False)
+
+    def model_opener(self, staged, item, original: bool, view):
+        """What a click on the drawing of a 3D model does: open the 3D view. None where there is
+        nothing to show in 3D (KiCad does not convert the VRML models)."""
+        if (item is None or item.model is None or item.model.suffix.lower() == ".wrl"
+                or not self.previewer.available or not model_view.available()):
+            return None
+        return lambda: self.open_model(staged.plan, item, original, view)
+
+    def open_model(self, plan, item, original: bool, view) -> None:
+        """Show the 3D model of a pending footprint on its pads, in a window of its own."""
+        with model_view.ModelDialog(self, f"{item.model.stem}: {view.caption.split(', ')[-1]}",
+                                    view.svg, view.card) as dialog:
+            def done(ok, res):
+                if dialog:                     # not closed in the meantime
+                    dialog.show_scene(res) if ok else dialog.show_error(str(res))
+
+            self.preview_worker.submit(lambda: self.previewer.scene(plan, item, original), done,
+                                       label="Preparing the 3D view…")
+            dialog.ShowModal()
 
     def _draw(self, view, job, needs_cli: bool = True) -> None:
         """Run ``job`` in the background, then show the drawing it returns in ``view`` (an
@@ -822,6 +852,7 @@ class MainFrame(wx.Frame):
             self.preview_worker.shutdown(timeout=5)
             self.fix_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
+        self.collector.stop()
         self.session.close()
         self.previewer.close()
         evt.Skip()

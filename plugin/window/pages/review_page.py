@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional
 import wx
 
 from kimport.app.session import Session
-from kimport.importing import review
+from kimport.importing import pinout, review
 from kimport.importing.review import Group, Part
 from window.controls.dialogs import ask
 from window.controls.drawings import SvgView, tree_icons
@@ -248,15 +248,19 @@ class ReviewPage(wx.Panel):
         """Lines of the tree: key, text, icon, colour, bold, and the same for the parts."""
         rows = []
         for g in self._filtered():
-            tag = GROUP_LABEL.get(g.change, "")
+            state = GROUP_LABEL.get(g.change, "")
             if g.change == review.MISSING and not g.component:
-                tag = "⚠ removed outside kimport"
+                state = "⚠ removed outside kimport"
+            tag = "  ".join(filter(None, (state,
+                                          "✗ pins do not match" if g.pin_errors else "",
+                                          "⚠ footprint to choose" if g.unlinked else "")))
             label = g.title + (f"    {tag}" if tag else "") + (
                 f"    · {g.subtitle}" if g.subtitle else "")
             change = g.change if g.change != review.IDENTICAL else review.UNCHANGED
-            rows.append((g.key, label, ORIGIN_ICON[g.origin], Dark.CHANGES.get(change, Dark.FG),
-                         g.changed, [(self._part_label(p), KIND_ICON[p.kind],
-                                      Dark.CHANGES.get(p.change, Dark.FG)) for p in g.parts]))
+            colour = Dark.ALERT if g.pin_errors else Dark.CHANGES.get(change, Dark.FG)
+            rows.append((g.key, label, ORIGIN_ICON[g.origin], colour, g.changed,
+                         [(self._part_label(p), KIND_ICON[p.kind],
+                           Dark.CHANGES.get(p.change, Dark.FG)) for p in g.parts]))
         return rows or [(None, "Nothing to show" if self.groups else
                          "The library is empty. Import components in step 2.",
                          -1, Dark.FG, False, [])]
@@ -321,6 +325,12 @@ class ReviewPage(wx.Panel):
         if conflicts:
             chips.append((f"⚠ {conflicts} conflict{'s' if conflicts > 1 else ''} to resolve",
                           Dark.CHANGES[review.CONFLICT]))
+        n = review.pin_errors(self.groups)
+        if n:
+            chips.append((f"✗ {n} pin mismatch{'es' if n > 1 else ''}", Dark.ALERT))
+        n = review.unlinked(self.groups)
+        if n:
+            chips.append((f"⚠ {n} footprint{'s' if n > 1 else ''} to choose", Dark.WARN))
         preparing = self.session.preparing()
         if preparing:
             chips.append((f"Preparing {len(preparing)} import(s)…", Dark.MUTED))
@@ -484,6 +494,11 @@ class ReviewPage(wx.Panel):
         origin.Wrap(self.FromDIP(330))
         sizer.Add(origin, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
 
+        if g.pin_errors:                       # first: nothing matters more
+            self._note(panel, sizer, pinout.TITLE, Dark.ALERT, bold=True)
+            for text in g.pin_errors:
+                self._note(panel, sizer, text, Dark.ALERT)
+
         previews = wx.BoxSizer(wx.HORIZONTAL)
         for kind in ("symbol", "footprint"):
             part = next((p for p in g.parts if p.kind == kind and p.change != review.MISSING),
@@ -502,6 +517,14 @@ class ReviewPage(wx.Panel):
             self._inspect_staged(panel, sizer, g)
         else:
             self._inspect_existing(panel, sizer, g)
+
+    def _note(self, panel, sizer, text: str, colour: wx.Colour, bold: bool = False) -> None:
+        t = wx.StaticText(panel, label=text.replace("&", "&&"))
+        if bold:
+            t.SetFont(t.GetFont().Bold())
+        t.SetForegroundColour(colour)
+        t.Wrap(self.FromDIP(330))
+        sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
 
     def _inspect_staged(self, panel, sizer, g: Group) -> None:
         grid = wx.FlexGridSizer(cols=2, vgap=6, hgap=10)
@@ -532,12 +555,8 @@ class ReviewPage(wx.Panel):
             warn.SetForegroundColour(Dark.CHANGES[review.CONFLICT])
             warn.Wrap(self.FromDIP(330))
             sizer.Add(warn, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
-        warnings = g.staged.plan.warnings if g.staged else []
-        for w in warnings:
-            t = wx.StaticText(panel, label="! " + w)
-            t.SetForegroundColour(Dark.WARN)
-            t.Wrap(self.FromDIP(330))
-            sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        for w in g.unlinked + g.staged.plan.warnings:
+            self._note(panel, sizer, "! " + w, Dark.WARN)
         cancel = wx.Button(panel, label="Cancel this restoration" if g.staged.plan.from_version
                            else "Cancel this import")
         cancel.Bind(wx.EVT_BUTTON, lambda e: self.window.unstage([g.staged]))

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Set, Tuple
 
 from kimport.importing.plan import ImportPlan
+from kimport.kicad.pins import base_name, pad_numbers, pin_text, pins_of
 from kimport.kicad.sexpr import Node, dumps, find, find_all, head
 from kimport.standard import placement
-from kimport.standard.pins import base_name, pad_numbers, pin_text, pins_of
 from kimport.standard.rules import MERGE, Values
 
 
@@ -27,6 +27,11 @@ class Fix:
     def key(self) -> Tuple[str, str, str]:
         return self.rule, self.item, self.part
 
+    @property
+    def doubtful(self) -> bool:
+        """The user should look at it."""
+        return bool(self.note) or not self.sure
+
 
 @dataclass
 class State:
@@ -35,12 +40,18 @@ class State:
     links: Dict[int, Optional[str]] = field(default_factory=dict)  # id(symbol) -> footprint
     choices: Dict[Tuple[str, str, str], bool] = field(default_factory=dict)    # ticked by the user
     names: Dict[Tuple[str, int], str] = field(default_factory=dict)  # (kind, id(item)) -> chosen
+    left_out: Set[int] = field(default_factory=set)     # id(footprint) that the user does not want
     fixes: List[Fix] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
     solids: Dict[int, object] = field(default_factory=dict)  # id(item) -> 3D shape, or why not
     verdicts: Dict[int, placement.Verdict] = field(default_factory=dict)
     revision: int = 0            # changes with the content of the items
     options: Values = field(default_factory=dict)            # configuration in use
+
+    def ticked(self, fix: Fix) -> bool:
+        """What the user chose. Until then, a doubt leaves a fix out, except for the position
+        of a 3D model: the one found is usually better than the one of the archive."""
+        return self.choices.get(fix.key, fix.sure or fix.kind == "model")
 
 
 class Noted(str):

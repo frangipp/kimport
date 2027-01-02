@@ -43,7 +43,9 @@ registers the library in KiCad.
 - **Standardization**: symbols and footprints follow the
   [KiCad Library Convention](https://klc.kicad.org/) (fields, texts, line widths,
   courtyard), and a misplaced 3D model is laid on its pads. Every fix is shown before
-  and after, and can be left out.
+  and after, and can be left out. A click on the 3D model opens a 3D view on its pads.
+- **Pins checked against pads**: a pin without a pad, or a pad without a pin, is told in red
+  before the import: the footprint is to correct by hand.
 - **Review before writing**: imports and removals wait in the Review step, where the
   whole library is shown as a tree (symbols, footprints, 3D models) with what will
   change, a small drawing of the selected part, and a filter. Nothing is written
@@ -115,8 +117,10 @@ Current limits:
 
 - Reopen the project in KiCad to see a newly created library.
 - In KiCad 10 the button only appears in the PCB editor.
-- If an archive offers several footprints for one symbol, you choose the link yourself.
-- The position of a 3D model is only checked for surface-mount parts.
+- If an archive has several footprints and none can be told to be the one of the symbol, you
+  choose it in the Standardize step.
+- The position of a 3D model is not checked when its contacts and pins do not match the pads:
+  connectors sunk in a cutout of the board, or models drawn without their pins.
 - A VRML (`.wrl`) model is only imported when the archive has no STEP model for the footprint.
   KiCad shows it in 3D but leaves it out of STEP exports, and its position is not checked.
 - EasyEDA has no official API: its search may stop working without notice. Its models are not
@@ -126,6 +130,7 @@ Current limits:
 
 - [Usage](doc/usage.md): command line, settings, troubleshooting
 - [Architecture](doc/architecture.md): tools, role of each module, how an import works
+- [Position of the 3D models](doc/model-placement.md): how a model finds its place, known limits
 - [Development](doc/development.md): setup, tests, adding a provider
 
 ## Why an LLM?

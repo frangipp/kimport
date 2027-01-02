@@ -32,6 +32,7 @@ never the opposite.
 Each folder is a layer: it uses only those listed before it, and `files.py` (atomic writes,
 path comparison, free names). One exception: a library profile takes the name of the default configuration
 from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line, is on top.
+`checkout.py` uses nothing: it finds the git branch and commit shown in the title of the window.
 
 `kicad/`, the files and programs of KiCad:
 
@@ -39,9 +40,11 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | --- | --- | --- |
 | `sexpr.py` | Lossless S-expression parser and writer | Interpret or round numbers |
 | `items.py` | Names, properties, parents and 3D models of symbols and footprints | Change pads, pins or drawings |
+| `pins.py` | Units and pins of a symbol, pad numbers of a pin | Change anything |
 | `geometry.py` | Positions and sizes of pads and drawings; outline of the part (`body_box`), without the marks beside it | Change anything |
 | `tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
-| `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings | Be required: the import works without it, except for legacy formats |
+| `scene.py` | 3D view: the small board given to `kicad-cli`, the triangles read from its answer | Change the footprint received |
+| `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings, 3D view | Be required: the import works without it, except for legacy formats |
 | `api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
 | `env.py` | KiCad folders, executables and parent process | |
 
@@ -64,6 +67,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `plan.py` | `ImportPlan`: the items read, their conflicts, the choices made; `ImportResult` | Read or write a library |
 | `reader.py` | `read_archive`: an archive becomes an `ImportPlan` | Look at the library |
 | `vrml.py` | The scale a VRML model needs in KiCad | Guess the scale of a file that has its own |
+| `pinout.py` | Checks the links: symbols without a footprint, pins without a pad, pads without a pin | Block an import; change anything |
 | `importer.py` | `Importer`: compares a plan with the library, then writes it | Write while analysing; apply a plan with an open conflict |
 | `catalog.py` | History: one row per archive, components of a library, copy plans | Write to a library, except `forget` |
 | `review.py` | `ChangeSet` (pending changes), review tree, `apply_changes` | Write outside `apply_changes` |
@@ -91,8 +95,8 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `model.py` | Puts the 3D model of a footprint in its place | Move a scaled model, or a VRML one |
 | `silkscreen.py` | The rule on the silkscreen: the line around the case, the pin 1 mark | Guess pin 1: a doubt leaves the fix unticked |
 | `outline.py` | The outline of the case on the fabrication layer, distances to it | Know the silkscreen |
-| `pins.py`, `drawing.py` | Read the pins; write positions, texts and lines | |
-| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads | Move a model that is already well placed |
+| `drawing.py` | Writes positions, texts and lines | |
+| `placement.py` | Finds where a 3D model goes: its contacts must fall on the pads, its pins in the holes. See [Position of the 3D models](model-placement.md) | Move a model that is already well placed |
 | `step_model.py` | Reads the corners of the solids of a STEP file | Guess: it gives up on what it does not know |
 
 `app/`, state and settings, shared by the window and the command line:
@@ -104,7 +108,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `archive_list.py` | Keeps the archives that are in no library yet from one start to the next | Copy or touch the archives |
 | `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
 | `finder.py` | `Finder`: the search by part number, its results and its jobs | Import `wx`, ask questions |
-| `preview.py` | Cached drawings of symbols and footprints | Write in a library |
+| `preview.py` | Cached drawings of symbols and footprints, last 3D view | Write in a library |
 
 ### Window (`plugin/`)
 
@@ -118,7 +122,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | Module | Role |
 | --- | --- |
 | `main_window.py` | `MainFrame`: step band, active library; runs the jobs of the session, asks the questions, tells the pages to redraw |
-| `worker.py` | Background threads. A task may have a label (`submit(..., label="Searching EasyEDA…")`): `activity()` lists those still running, for the animated sign |
+| `worker.py` | Background threads. A task may have a label (`submit(..., label="Searching EasyEDA…")`): `activity()` lists those still running, for the animated sign. `Collector`: garbage collection in the UI thread only |
 
 `window/pages/`:
 
@@ -138,6 +142,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `cover.py` | What is behind a panel shown over a page |
 | `widgets.py` | Shared controls: banner (messages and questions at the top of the window), lists, logs, copyable texts, path fields |
 | `drawings.py` | Controls drawn by hand: step band, drop zone, SVG preview, tree icons |
+| `model_view.py` | 3D view turned with the mouse, and its window |
 | `button_list.py` | List with small buttons at the start of each row |
 | `dialogs.py` | Questions asked in several places |
 | `activity.py` | `Spinner` (turning ring, `start`/`stop`) and `ActivityIndicator` (spinner and text that follow a function giving the labels of the tasks). The window shows one in the band, fed by `MainFrame.tasks` |
@@ -209,11 +214,14 @@ hide the others.
 4. **Link** each footprint to its 3D model (path already in the footprint, then same
    name, then the only one left, then a close name) and each symbol to its footprint. STEP
    files first, then VRML ones for the footprints that still have no model.
-5. **Compare** with the target library to find duplicates and conflicts.
+5. **Compare** with the target library to find duplicates and conflicts. The pins of each
+   symbol are compared with the pads of its footprint too (`pinout.py`), each time they are
+   shown: the fixes and the choices made for the conflicts change the answer.
 6. **Standardize** (always in the window, `--standardize` on the command line): each rule
    gives a fix or nothing. The items are rebuilt from their original state at every
    change, so any fix can be undone; then step 5 is done again. The names chosen by the user
-   are given last, and the links between the items follow them.
+   are given last, and the links between the items follow them. So do the footprint chosen for a
+   symbol, and the footprints left out (`engine.link`, `engine.leave_out`).
 7. **Write** the result using the chosen conflict policy, and add it to the history.
 
 Steps 1 to 6 produce an `ImportPlan` and leave the library untouched. In the window,
@@ -266,9 +274,14 @@ folder of the user may be in a repository already.
   there, on a pin of the same name. It uses the notation of KiCad 10, `[1,2,5-7]`, that
   connects one pin to several pads.
 - **The place of a 3D model is found from its contacts.** Each way of laying the model on one
-  of its faces is tried, with a few moves (centred on the body, on the pads). The score is the
-  share of the pads under a corner of the model that touches the board, or under the centre of
-  a contact larger than its pad. From 90 %, the fix is sure; under 60 %, nothing is proposed.
+  of its faces is tried, with a few moves (centred on the body, on the pads, on the holes). The
+  score is the share of the pads that have a contact of the model or a pin in their hole, then
+  the distance to the outline that is drawn. From 90 %, the fix is sure if one angle is clearly
+  right; under 60 %, nothing is proposed.
+- **KiCad builds the 3D view, kimport only shows it.** `kicad-cli` puts the footprint and its model
+  on a small board and gives the triangles (GLB file). They are drawn with OpenGL 1.1, called
+  through `ctypes`: KiCad's Python has the drawing area (`wx.glcanvas`), not the `OpenGL` package.
+  Without OpenGL or `kicad-cli`, a click enlarges the 2D drawing.
 - **Configurations are flat.** One value per rule and per setting (`rules.py`), kept in the
   settings file next to the libraries, which only name the one they follow. A missing or
   unusable value is replaced by the one of kimport.
@@ -290,6 +303,10 @@ folder of the user may be in a repository already.
   On closing, the current task is given time to finish and the pending ones are dropped.
   Drawings, searches and the fixes ticked by the user have their own threads, so they never
   wait behind an import.
+- **Objects of the window die in the UI thread.** Python may run its garbage collector in any
+  thread, and wxWidgets crashes if a bitmap or an OpenGL context is destroyed outside the UI
+  thread. So `Collector` turns the automatic collection off and does it from a timer, and
+  the 3D window gives its context back when it closes.
 - **The window stays free.** A result coming from the background redraws the page in front
   only. `engine.compute` works on copies, in the background; `engine.commit` puts
   the result in the plan, in the UI thread. "Apply" waits for the last result.

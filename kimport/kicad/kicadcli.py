@@ -72,6 +72,15 @@ class KicadCli:
                     shutil.copy2(f, out_dir / f.name)
         return sorted(out_dir.glob("*.kicad_mod"))
 
+    def export_glb(self, board: Path, dst: Path) -> Path:
+        """The 3D view of a board (.kicad_pcb) and its components, as a GLB file. Raises an
+        error if a 3D model cannot be read."""
+        self._run(["pcb", "export", "glb", "--force", "--include-pads", "--include-silkscreen",
+                   "--include-soldermask", "--output", str(dst), str(board)])
+        if not dst.is_file():
+            raise KicadCliError(f"no 3D view produced for {board.name}")
+        return dst
+
     def export_svg(self, kind: str, library: Path, name: str, out_dir: Path) -> List[Path]:
         """Draw one symbol (``kind`` "symbol", from a .kicad_sym) or one footprint
         ("footprint", from a .pretty folder) as SVG files in the empty folder

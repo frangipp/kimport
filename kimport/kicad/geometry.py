@@ -154,6 +154,8 @@ class Pad:
     kind: str          # smd | thru_hole | np_thru_hole | connect
     shape: str
     box: Box
+    hole: Optional[Box] = None
+    layers: Tuple[str, ...] = ()
 
 
 def pads(fp: Node) -> List[Pad]:
@@ -162,13 +164,20 @@ def pads(fp: Node) -> List[Pad]:
         at, size = numbers(find(p, "at")), numbers(find(p, "size"))
         if len(p) < 4 or len(at) < 2 or not size:
             continue
-        w, h = size[0], size[-1]
-        a = math.radians(at[2]) if len(at) > 2 else 0.0
-        half_w = (abs(w * math.cos(a)) + abs(h * math.sin(a))) / 2
-        half_h = (abs(w * math.sin(a)) + abs(h * math.cos(a))) / 2
-        out.append(Pad(str(p[1]), str(p[2]), str(p[3]),
-                       Box(at[0] - half_w, at[1] - half_h, at[0] + half_w, at[1] + half_h)))
+        drill = numbers(find(p, "drill"))
+        out.append(Pad(str(p[1]), str(p[2]), str(p[3]), _turned(at, size),
+                       _turned(at, drill) if drill else None,
+                       tuple(map(str, (find(p, "layers") or [])[1:]))))
     return out
+
+
+def _turned(at: List[float], size: List[float]) -> Box:
+    """Box around a rectangle turned by the angle of ``at``."""
+    w, h = size[0], size[-1]
+    a = math.radians(at[2]) if len(at) > 2 else 0.0
+    half_w = (abs(w * math.cos(a)) + abs(h * math.sin(a))) / 2
+    half_h = (abs(w * math.sin(a)) + abs(h * math.cos(a))) / 2
+    return Box(at[0] - half_w, at[1] - half_h, at[0] + half_w, at[1] + half_h)
 
 
 def pads_box(fp: Node) -> Optional[Box]:

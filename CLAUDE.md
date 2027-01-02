@@ -55,6 +55,7 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Recognise a provider | `kimport/importing/sources.py`, `tests/fixtures.py` | `test_import.py` |
 | What is read from an archive, how it is linked | `kimport/importing/archive.py`, `reader.py`, `plan.py` | `test_import.py`, `test_kicadcli.py` |
 | 3D models: which one goes with a footprint, `.wrl` | `kimport/importing/reader.py`, `vrml.py` | `test_import.py` |
+| Footprint of a symbol, pins without a pad, pads without a pin | `kimport/importing/pinout.py`, `kimport/kicad/pins.py` | `test_pinout.py`, `test_window.py` |
 | Conflicts, removals, Apply | `kimport/importing/review.py`, `importer.py` | `test_review.py`, `test_import.py` |
 | History: versions, undo, go back | `kimport/libraries/versions.py`, `backups.py`, `library.py`, `kimport/importing/restore.py`, `kimport/app/session.py`, `plugin/window/pages/history_panel.py` | `test_versions.py`, `test_restore.py`, `test_window.py` |
 | Review page | `plugin/window/pages/review_page.py`, `kimport/importing/review.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
@@ -65,11 +66,13 @@ Try it in KiCad (KiCad closed): `tools/install_plugin.py`, see
 | Library tables, favourites | `kimport/kicad/tables.py`, `kimport/libraries/registration.py` | `test_registration.py` |
 | Standardize: configurations, values of the rules | `kimport/standard/rules.py`, `kimport/app/config.py`, `session.py`, `plugin/window/pages/standard_panel.py` | `test_standardize.py`, `test_session.py`, `test_window.py` |
 | Standardize: rules | `kimport/standard/symbols.py`, `stacking.py`, `footprints.py`, `silkscreen.py`, `outline.py`, `engine.py`, `kimport/kicad/geometry.py`, `items.py` | `test_standardize.py` |
-| Standardize: 3D model position | `kimport/standard/model.py`, `placement.py`, `step_model.py` | `test_standardize.py` |
+| Standardize: 3D model position | `doc/model-placement.md`, `kimport/standard/model.py`, `placement.py`, `step_model.py` | `test_standardize.py` |
 | Standardize page | `plugin/window/pages/standardize_page.py`, `kimport/app/session.py` | `test_session.py`, `test_window.py` |
 | Symbol and footprint contents | `kimport/kicad/items.py`, `sexpr.py` | `test_sexpr.py`, `test_import.py` |
+| 3D view | `kimport/kicad/scene.py`, `kimport/app/preview.py`, `plugin/window/controls/model_view.py` | `test_scene.py`, `test_kicadcli.py`, `test_window.py` |
 | Conversions and drawings by KiCad | `kimport/kicad/kicadcli.py`, `kimport/app/preview.py`, `plugin/window/controls/drawings.py` | `test_kicadcli.py` |
 | Button, start from KiCad, open project | `tools/install_plugin.py`, `plugin/plugin.json`, `plugin/kimport_action.py`, `kimport/kicad/api.py`, `env.py` | `test_kicad_plugin.py` |
+| Branch and commit in the title of the window | `kimport/checkout.py`, `tools/install_plugin.py`, `plugin/window/main_window.py` | `test_kicad_plugin.py`, `test_window.py` |
 | Look of the window | `plugin/window/controls/` | `test_controls.py`, `test_window.py` |
 | Promises of the README on the files of the user | "Why an LLM?" in `README.md` | `test_safety.py` |
 | Tests run by GitHub, badge | `.github/workflows/tests.yml`, [doc/development.md](doc/development.md) | |

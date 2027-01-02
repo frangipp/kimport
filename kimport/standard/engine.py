@@ -22,9 +22,10 @@ from __future__ import annotations
 
 import copy
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Dict, List, Mapping, Optional, Tuple
 
-from kimport.importing.plan import ImportPlan
+from kimport.importing.plan import STEP_EXTENSIONS, ImportPlan
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import Node, QStr
 from kimport.standard.drawing import footprint_text
@@ -63,8 +64,9 @@ def compute(plan: ImportPlan, options: Mapping[str, Value]) -> Outcome:
     for s in plan.symbols:
         known.links.setdefault(id(s), s.footprint)
     # The copies of the choices and the lists are ours, what is slow to read is shared.
-    state = State(known.originals, known.links, dict(known.choices), dict(known.names), solids=known.solids,
-                  verdicts=known.verdicts, options=options)
+    state = State(known.originals, dict(known.links), dict(known.choices), dict(known.names),
+                  set(known.left_out), solids=known.solids, verdicts=known.verdicts,
+                  options=options)
     out = Outcome(state, [], [])
     taken = {state.originals[id(s)][0] for s in plan.symbols} | {
         state.names[SYMBOL, id(s)] for s in plan.symbols if (SYMBOL, id(s)) in state.names}
@@ -85,9 +87,11 @@ def compute(plan: ImportPlan, options: Mapping[str, Value]) -> Outcome:
             ki.set_extends(node, renamed[parent])
     for f in plan.footprints:
         name, node = state.originals[id(f)]
-        ctx = Context(options, plan, connector=is_connector(plan, name, node))
-        node = _run(state, options, "footprint", name, copy.deepcopy(node), FOOTPRINT_RULES, ctx)
-        node = place_model(plan, state, options, f, name, node)
+        node = copy.deepcopy(node)
+        if id(f) not in state.left_out:            # nothing to fix in what is not imported
+            ctx = Context(options, plan, connector=is_connector(plan, name, node))
+            node = _run(state, options, "footprint", name, node, FOOTPRINT_RULES, ctx)
+            node = place_model(plan, state, options, f, name, node)
         new = _rename_footprint(node, state.names.get((FOOTPRINT, id(f))))
         out.footprints.append((f, new, node))
     return out
@@ -122,10 +126,11 @@ def rename(plan: ImportPlan, kind: str, item, name: str) -> str:
     """Choose the name of an item: the next :func:`compute` gives it. Returns why it is refused,
     if it is. ``kind``: symbol, footprint, or model for the 3D file of a footprint."""
     if kind == MODEL:
-        suffix = item.model.suffix
+        suffix = PurePath(item.model_name).suffix
         name = name.strip()
-        if name.lower().endswith(suffix.lower()):
-            name = name[:-len(suffix)]
+        typed = PurePath(name).suffix
+        if typed.lower() in (suffix.lower(), *(STEP_EXTENSIONS if suffix == ".step" else ())):
+            name = name[:-len(typed)]
     if not name.strip():
         return "a name is needed"
     name = ki.sanitize_name(name) + (suffix if kind == MODEL else "")
@@ -142,16 +147,41 @@ def rename(plan: ImportPlan, kind: str, item, name: str) -> str:
     return ""
 
 
+def link(plan: ImportPlan, symbol, footprint) -> None:
+    """Choose the footprint of a symbol: the next :func:`compute` links them."""
+    state = plan.standard
+    state.links[id(symbol)] = state.originals[id(footprint)][0]
+    state.left_out.discard(id(footprint))
+
+
+def leave_out(plan: ImportPlan, footprint, out: bool) -> bool:
+    """Choose whether a footprint is imported. Returns False if this one has to be: a symbol
+    needs it, or nothing else would be left."""
+    state = plan.standard
+    if not out:
+        state.left_out.discard(id(footprint))
+        return True
+    others = [f for f in plan.footprints if f is not footprint and id(f) not in state.left_out]
+    if (state.originals[id(footprint)][0] in state.links.values()
+            or any(f is footprint for f in plan.linked()) or not (others or plan.symbols)):
+        return False
+    state.left_out.add(id(footprint))
+    return True
+
+
 def commit(plan: ImportPlan, outcome: Outcome) -> State:
     """Put the result of :func:`compute` in the plan."""
     state, new = plan.standard, outcome.state
     state.fixes, state.notes, state.options = new.fixes, new.notes, new.options
     names = {state.originals[id(f)][0]: name for f, name, _ in outcome.footprints}
     for s in plan.symbols:
-        link = state.links.get(id(s), s.footprint)
-        s.footprint = names.get(link, link)
+        name = new.links.get(id(s), s.footprint)
+        s.footprint = names.get(name, name)
     for f in plan.footprints:
         f.new_model_name = new.names.get((MODEL, id(f)), "")
+        f.left_out = id(f) in new.left_out
+        if f.left_out:
+            f.conflict = f.resolution = None
     for item, name, node in outcome.symbols + outcome.footprints:
         if name != item.name:
             item.resolution = None     # the choice was about another item
@@ -178,7 +208,7 @@ def _run(state: State, options, kind: str, name: str, node: Node,
         fix = Fix(rule, kind, name, str(text), not isinstance(text, Unsure),
                   note=getattr(text, "note", ""))
         state.fixes.append(fix)
-        if not state.choices.get(fix.key, fix.sure):
+        if not state.ticked(fix):
             continue
         if untouchable(trial, rule) != untouchable(node, rule):
             fix.note = "dropped: it would have changed a pad, or the pad of a pin"

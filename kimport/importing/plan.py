@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import tempfile
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, List, Optional
 
+from kimport.importing import pinout
 from kimport.importing.sources import SourceInfo
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import Node
 from kimport.libraries.library import Component
 
+STEP_EXTENSIONS = (".step", ".stp")      # in any case
 POLICIES = ("replace", "rename", "skip")
+_SIZES = {"L": "smaller pads", "M": "larger pads"}      # IPC-7351: least, most, and N for nominal
 
 
 @dataclass
@@ -32,11 +35,14 @@ class FootprintItem:
     conflict: Optional[str] = None
     resolution: Optional[str] = None
     new_model_name: str = ""              # name of the 3D file in the library, if not its own
+    left_out: bool = False                # the user does not want it
 
     @property
     def model_name(self) -> str:
-        """Name that the 3D file gets in the library."""
-        return self.new_model_name or (self.model.name if self.model else "")
+        """Name that the 3D file gets in the library. A STEP file always ends with ``.step``."""
+        name = self.new_model_name or (self.model.name if self.model else "")
+        path = PurePath(name)
+        return path.stem + ".step" if path.suffix.lower() in STEP_EXTENSIONS else name
 
 
 @dataclass
@@ -69,6 +75,26 @@ class ImportPlan:
     def items(self) -> list:
         return [*self.symbols, *self.footprints, *self.models]
 
+    def footprint_of(self, symbol: SymbolItem) -> Optional[FootprintItem]:
+        """The footprint of this import that a symbol is linked to. A derived symbol may have its
+        own."""
+        name = symbol.footprint or (ki.get_property(symbol.node, "Footprint") or
+                                    "").split(":", 1)[-1]
+        return next((f for f in self.footprints if f.name == name), None)
+
+    def linked(self) -> List[FootprintItem]:
+        """The footprints that a symbol is linked to, in the order of the archive."""
+        used = [self.footprint_of(s) for s in self.symbols]
+        return [f for f in self.footprints if any(f is u for u in used)]
+
+    def pad_sizes(self, footprint: FootprintItem) -> str:
+        """What makes X-L and X-M different from X, when the import has both."""
+        base, letter = footprint.name[:-2], footprint.name[-1:]
+        if footprint.name[-2:-1] in ("-", "_") and letter in _SIZES and any(
+                f.name in (base, base + "-N", base + "_N") for f in self.footprints):
+            return _SIZES[letter]
+        return ""
+
     def unresolved(self) -> list:
         """Items in conflict with the library for which no choice was made."""
         return [x for x in self.items if x.conflict == "different" and x.resolution is None]
@@ -96,10 +122,13 @@ class ImportPlan:
             c = f"  [{s.conflict}]" if s.conflict else ""
             lines.append(f"  Symbol    {s.name} -> footprint {s.footprint or '(none)'}{c}")
         for f in self.footprints:
-            c = f"  [{f.conflict}]" if f.conflict else ""
+            c = "  [left out]" if f.left_out else f"  [{f.conflict}]" if f.conflict else ""
             lines.append(f"  Footprint {f.name} -> 3D {f.model_name or '(none)'}{c}")
-        for w in self.warnings:
+        for w in self.warnings + pinout.unlinked(self):
             lines.append(f"  ! {w}")
+        errors = pinout.errors(self)
+        for e in ([pinout.TITLE] if errors else []) + errors:
+            lines.append(f"  ✗ {e}")
         return "\n".join(lines)
 
 
