@@ -33,11 +33,11 @@ def ask_project_dir(current="", pid=None, timeout=3.0):
             with open(os.path.join(tempfile.gettempdir(), f"kimport-{os.getpid()}.log"), "a", encoding="utf-8") as f:
                 print(time.strftime("%X"), *now, file=f, flush=True)
     try:
-        note(("asking", pid, current, [env._title(w) for w in env._windows_of(pid)] if pid else None, shown_project(pid)))
+        note(("asking", pid, current, env.project_of(pid)))
         r = _ask(current, pid, timeout)
         dt = time.time() - t
         if str(r) != current or dt > .3: note(("answer", str(r), "%.2f s" % dt))
-        _last[0] = _last[0] if r is None else ("asking", pid, str(r), [env._title(w) for w in env._windows_of(pid)] if pid else None, shown_project(pid))
+        _last[0] = _last[0] if r is None else ("asking", pid, str(r), env.project_of(pid))
         return r
     except BaseException as e:
         note(("error", repr(e))); raise
