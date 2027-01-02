@@ -1,5 +1,5 @@
 """Two real KiCad, each with its real kimport; then each KiCad opens another project."""
-import ctypes, glob, json, os, subprocess, tempfile, time
+import base64, ctypes, glob, json, os, subprocess, tempfile, time
 from ctypes import wintypes as W
 from pathlib import Path
 import numpy as np
@@ -44,7 +44,17 @@ for n in ("board_a", "board_b", "board_c", "board_d"):
     pro[n] = d / f"{n}.kicad_pro"; pro[n].write_text("{}")
     (d / f"{n}.kicad_pcb").write_text('(kicad_pcb (version 20241229) (generator "pcbnew") (generator_version "9.0") (general (thickness 1.6)) (paper "A4") (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user)))')
     subprocess.run([B / "kicad-cli.exe", "pcb", "upgrade", d / f"{n}.kicad_pcb"], capture_output=True)
+    print(n, [f.name for f in d.iterdir()])
+    for f in d.glob("~*"): f.unlink()
 
+def texts(h):
+    found = []
+    @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+    def look(c, _):
+        b = ctypes.create_unicode_buffer(300); u.SendMessageTimeoutW(W.HWND(c), 13, 300, b, 2, 200, None)
+        if b.value: found.append(b.value)
+        return True
+    u.EnumChildWindows(W.HWND(h), look, 0); return found
 def windows():
     found = []
     @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
@@ -61,13 +71,16 @@ def wait(what, end, timeout=90):
         for w in windows():
             if what(w): print("  found", w, round(time.time() - t, 1), "s", flush=True); return w
         time.sleep(.3)
-    shot("missing-" + end); print("  MISSING", end, windows(), flush=True); raise SystemExit("missing " + end)
+    shot("missing-" + end); print("  MISSING", end, [(w, texts(w[0])[:12]) for w in windows()], flush=True); raise SystemExit("missing " + end)
 def front(w, x=0, y=0, cx=1400, cy=850):
     u.keybd_event(0x12, 0, 0, 0); u.SetForegroundWindow(W.HWND(w[0])); u.keybd_event(0x12, 0, 2, 0)
     u.ShowWindow(W.HWND(w[0]), 9); u.MoveWindow(W.HWND(w[0]), x, y, cx, cy, True); time.sleep(1.5)
 n = [0]
 def shot(name):
-    n[0] += 1; ImageGrab.grab().save(out / f"{n[0]:02d}-{name}.png")
+    n[0] += 1; i = ImageGrab.grab().convert("RGB"); f = out / f"{n[0]:02d}-{name}.jpg"
+    i.resize((i.width * 2 // 3, i.height * 2 // 3)).save(f, quality=55)
+    d = base64.b64encode(f.read_bytes()).decode()
+    for k in range(0, len(d), 4000): print("IMG", f.name, d[k:k + 4000])
 def icon():
     """Place of the button of kimport on the screen."""
     best = (1e9, None)

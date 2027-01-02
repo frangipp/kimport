@@ -19,8 +19,3 @@ jobs:
       - run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
         continue-on-error: true
       - run: python -u bench/two_kicad.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: out
-          path: out
