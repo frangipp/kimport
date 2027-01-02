@@ -143,7 +143,7 @@ def show():
     s = json.loads((cfg / "kicad.json").read_text(encoding="utf-8"))["system"]; print({k: s[k] for k in ("file_history", "open_projects")}, flush=True)
 try:
     N = sorted(pro, key=lambda n: pro[n].with_suffix(".kicad_pcb").stat().st_size); a, b, c, d = N[0], N[1], N[-1], N[2]
-    for n in "xyz": pro[n] = Path(shutil.copytree(pro[b].parent, work / n)) / pro[b].name
+    for v in "xyz": pro[v] = Path(shutil.copytree(pro[b].parent, work / v)) / pro[b].name
     def ask(label):
         from kimport.kicad import api
         os.environ["KICAD_API_SOCKET"] = "ipc://" + str(Path(tempfile.gettempdir()) / "kicad" / "api.sock"); os.environ["KICAD_API_TOKEN"] = "other"
@@ -153,8 +153,7 @@ try:
             except Exception as e: done.append(e)
         import threading; th = threading.Thread(target=run, daemon=True); th.start(); th.join(8)
         print("  API with a wrong token,", label, done, round(time.time() - t, 2), "s", flush=True)
-    stem = pro[b].stem; pro_name = dict(pro)
-    first = start("x") if False else None
+    stem = pro[b].stem
     def open_(n):
         k = subprocess.Popen([str(B / "kicad.exe"), str(pro[n])]); print("===== start", n, k.pid, time.strftime("%X"), flush=True)
         main = wait(main_title(stem, k), n); time.sleep(5); return k, main
