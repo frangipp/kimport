@@ -11,7 +11,7 @@ from kimport.importing.importer import Importer, import_archive
 from kimport.kicad import items as ki
 from kimport.kicad.env import find_kicad_cli
 from kimport.kicad.kicadcli import KicadCli, KicadCliError
-from kimport.kicad.scene import IDENTITY, board_around
+from kimport.kicad.scene import IDENTITY, board_around, read_glb
 from kimport.kicad.sexpr import QStr, dumps, find, find_all, parse
 from kimport.libraries.library import Library
 from kimport.libraries.profile import LibraryProfile
@@ -140,13 +140,51 @@ def test_two_symbol_files_of_the_same_name(lib, dl):
     assert [s.name for s in plan.symbols] == ["ONE", "TWO"] and not plan.warnings
 
 
+def _real_step(tmp_path):
+    """A STEP file that KiCad can read: another board."""
+    board, step = tmp_path / "part.kicad_pcb", tmp_path / "F.step"
+    board.write_text(dumps(board_around(parse(fx.fp("F")))))
+    CLI._run(["pcb", "export", "step", "--board-only", "--output", str(step), str(board)])
+    return step
+
+
+@pytest.mark.parametrize("pads, scale", [("smd", 1), ("thru_hole", 2)])
+def test_the_model_is_placed_like_kicad_does(lib, dl, tmp_path, pads, scale):
+    """It is converted alone, then put on the board by kimport: the result must be the one of
+    KiCad when it does everything, for a thin and a thick board."""
+    step = _real_step(tmp_path)
+    text = fx.fp("F", "F.step")
+    if pads == "thru_hole":
+        text = text.replace(" smd ", " thru_hole ").replace("(layers", "(drill 0.3) (layers")
+    plan = Importer(lib, CLI).analyze(fx._zip(dl / "part.zip", {
+        "P.kicad_sym": fx.sym("P", "F"), "F.kicad_mod": text, "F.step": step.read_text()}))
+    (item,) = plan.footprints
+    ki.place_model(item.node, "F.step", (1, -2, 3), (20, 30, -90))
+    if scale != 1:
+        ki.scale_model(item.node, "F.step", scale)
+    board = board_around(item.node)
+    assert (find(find(board, "general"), "thickness")[1] == "1.6") == (pads == "thru_hole")
+    inside = find(board, "footprint")
+    inside.extend(parse(dumps(m)) for m in ki.footprint_models(item.node))
+    ki.set_model(inside, step.as_posix())
+    (tmp_path / "whole.kicad_pcb").write_text(dumps(board))
+    whole = read_glb(CLI.export_glb(tmp_path / "whole.kicad_pcb", tmp_path / "w.glb").read_bytes())
+    previewer = Previewer(CLI)
+    try:
+        scene = previewer.scene(plan, item)
+    finally:
+        previewer.close()
+    *meshes, _ = scene.meshes                             # the sides added by kimport
+    assert [*scene.low, *scene.high] == pytest.approx([*whole.low, *whole.high], abs=1e-6)
+    assert sorted((m.colour, len(m.corners)) for m in meshes) == sorted(
+        (m.colour, len(m.corners)) for m in whole.meshes)
+    assert sorted(m.height for m in meshes) == pytest.approx(
+        sorted(m.height for m in whole.meshes), abs=1e-6)
+
+
 def test_3d_view_of_a_pending_footprint(lib, dl, tmp_path):
     """KiCad reads the board, and its answer holds the model where the footprint puts it."""
-    fp = parse(fx.fp("F", "F.step"))
-    board = tmp_path / "part.kicad_pcb"                   # a real STEP file: another board
-    board.write_text(dumps(board_around(fp, tmp_path / "none.step")))
-    CLI._run(["pcb", "export", "step", "--board-only", "--output", str(tmp_path / "F.step"),
-              str(board)])
+    _real_step(tmp_path)
     files = {"P.kicad_sym": fx.sym("P", "F"), "F.kicad_mod": fx.fp("F", "F.step")}
     good = Importer(lib, CLI).analyze(fx._zip(dl / "good.zip", {
         **files, "F.step": (tmp_path / "F.step").read_text()}))

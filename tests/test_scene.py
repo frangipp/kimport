@@ -6,7 +6,6 @@ import json
 import struct
 import time
 from dataclasses import replace
-from pathlib import Path
 
 import pytest
 
@@ -14,7 +13,7 @@ import fixtures as fx
 from kimport.kicad import geometry as geo
 from kimport.kicad import items as ki
 from kimport.kicad.scene import (IDENTITY, MASK_BOTTOM, MASK_TOP, Mesh, Scene, SceneError,
-                                 board_around, board_edge, read_glb)
+                                 board_around, board_edge, board_of_model, read_glb)
 from kimport.kicad.sexpr import dumps, find, parse
 
 
@@ -73,11 +72,10 @@ def test_a_damaged_file_is_refused(data):
 def test_the_board_holds_the_footprint_as_it_is():
     fp = parse(fx.fp("SOT", "x/old.step"))
     before = copy.deepcopy(fp)
-    board = parse(dumps(board_around(fp, Path("/tmp/a b/new.step"))))
+    board = parse(dumps(board_around(fp)))
     inside = find(board, "footprint")
     assert fp == before and geo.pads(inside) == geo.pads(fp)
-    (old,), (new,) = ki.footprint_models(fp), ki.footprint_models(inside)
-    assert new[1] == "/tmp/a b/new.step" and new[2:] == old[2:]
+    assert ki.footprint_models(fp) and not ki.footprint_models(inside)       # on its own board
     assert find(inside, "property") is None and find(inside, "fp_line") is not None
     edge = find(board, "gr_rect")
     (x1, y1), (x2, y2) = geo.numbers(find(edge, "start")), geo.numbers(find(edge, "end"))
@@ -85,8 +83,20 @@ def test_the_board_holds_the_footprint_as_it_is():
                for p in geo.pads(fp))
 
 
+def test_the_model_alone_is_the_same_wherever_the_footprint_puts_it():
+    """KiCad needs several seconds to read a large one: a fix must not make it start again."""
+    fp = parse(fx.fp("SOT", "x/old.step"))
+    first = dumps(board_of_model(fp, "a b/new.step"))
+    ki.place_model(fp, "old.step", (1, 2, 3), (-90, 0, 90))
+    assert dumps(board_of_model(fp, "a b/new.step")) == first
+    ((_, path, *_),) = ki.footprint_models(find(parse(first), "footprint"))
+    assert path == "a b/new.step" and not geo.pads(find(parse(first), "footprint"))
+    ki.scale_model(fp, "old.step", 2)
+    assert dumps(board_of_model(fp, "a b/new.step")) != first
+
+
 def test_the_four_sides_of_the_board_are_drawn():
-    board = board_around(parse(fx.fp("SOT")), Path("x.step"))
+    board = board_around(parse(fx.fp("SOT")))
     edge = board_edge(board)
     points = list(zip(*[iter(struct.unpack("<48f", edge.points))] * 3))
     normals = list(zip(*[iter(struct.unpack("<48f", edge.normals))] * 3))
@@ -218,7 +228,7 @@ def test_the_scene_is_drawn(dialog, orthographic):
 def test_nothing_shows_through_the_outline_of_the_board(dialog, tilt):
     """No dot of the sides behind the board, nor of what is under the mask, along its edge."""
     from window.controls import model_view
-    board = board_around(parse(fx.fp("SOT")), Path("x.step"))
+    board = board_around(parse(fx.fp("SOT")))
     edge = replace(board_edge(board), colour=(1, 0, 0, 1))
     rect = find(board, "gr_rect")
     (x1, y1), (x2, y2) = geo.numbers(find(rect, "start")), geo.numbers(find(rect, "end"))

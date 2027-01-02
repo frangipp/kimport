@@ -423,6 +423,8 @@ buttons give the usual views, and **2D drawing** the drawing from above.
 until kimport closes.
 
 KiCad prepares the view (`kicad-cli` is needed): about a second, up to ten for a very detailed model.
+It starts as soon as you select the component, and the model is read only once: after that, the view
+opens in less than a second, or in a few seconds right after a change of the fixes.
 A VRML model cannot be shown, because KiCad does not convert it. The texts of the footprint are
 left out, and the board is thinner than a real one under a small surface-mount part.
 

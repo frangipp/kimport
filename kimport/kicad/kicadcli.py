@@ -13,8 +13,9 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Set
 
 
 class KicadCliError(Exception):
@@ -24,6 +25,9 @@ class KicadCliError(Exception):
 class KicadCli:
     def __init__(self, exe: Optional[Path]):
         self.exe = exe
+        self._running: Set[subprocess.Popen] = set()
+        self._stopped = False
+        self._lock = threading.Lock()
 
     @property
     def available(self) -> bool:
@@ -36,12 +40,32 @@ class KicadCli:
         if hasattr(subprocess, "CREATE_NO_WINDOW"):
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW  # no console window on Windows
         # stdin closed: without a console, the inherited handle may be invalid.
-        proc = subprocess.run([str(self.exe), *args], stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, errors="replace",
-                              timeout=timeout, **kwargs)
+        with self._lock:
+            if self._stopped:
+                raise KicadCliError("kimport is closing")
+            proc = subprocess.Popen([str(self.exe), *args], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    errors="replace", **kwargs)
+            self._running.add(proc)
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except BaseException:
+            proc.kill()
+            proc.communicate()
+            raise
+        finally:
+            with self._lock:
+                self._running.discard(proc)
         if proc.returncode != 0:
-            raise KicadCliError((proc.stderr or proc.stdout or "").strip()
+            raise KicadCliError((err or out or "").strip()
                                 or f"kicad-cli failed (code {proc.returncode})")
+
+    def stop(self) -> None:
+        """End the calls in progress, and refuse the next ones."""
+        with self._lock:
+            self._stopped = True
+            for proc in self._running:
+                proc.kill()
 
     def upgrade_symbol_lib(self, src: Path, dst: Path) -> Path:
         """Convert ``src`` (.lib or .kicad_sym) to a .kicad_sym in the current format."""
@@ -72,11 +96,12 @@ class KicadCli:
                     shutil.copy2(f, out_dir / f.name)
         return sorted(out_dir.glob("*.kicad_mod"))
 
-    def export_glb(self, board: Path, dst: Path) -> Path:
-        """The 3D view of a board (.kicad_pcb) and its components, as a GLB file. Raises an
-        error if a 3D model cannot be read."""
-        self._run(["pcb", "export", "glb", "--force", "--include-pads", "--include-silkscreen",
-                   "--include-soldermask", "--output", str(dst), str(board)])
+    def export_glb(self, board: Path, dst: Path, only_models: bool = False) -> Path:
+        """The 3D view of a board (.kicad_pcb) and its components, or only of the 3D models on
+        it, as a GLB file. Raises an error if a 3D model cannot be read."""
+        shown = ["--no-board-body"] if only_models else [
+            "--include-pads", "--include-silkscreen", "--include-soldermask"]
+        self._run(["pcb", "export", "glb", "--force", *shown, "--output", str(dst), str(board)])
         if not dst.is_file():
             raise KicadCliError(f"no 3D view produced for {board.name}")
         return dst

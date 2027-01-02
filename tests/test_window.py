@@ -715,6 +715,14 @@ def test_names_in_the_standardize_step(window, tmp_path):
     assert field.GetValue() == "SMALL" and "already a footprint" in page.log.GetValue()
 
 
+def _wait_model(window):
+    end = time.time() + 10
+    while window.model_worker.busy and time.time() < end:
+        time.sleep(0.01)
+        wx.GetApp().ProcessPendingEvents()
+    assert not window.model_worker.busy
+
+
 def test_a_click_on_the_3d_model_opens_the_3d_view(window, tmp_path, monkeypatch):
     if not mw.model_view.available():
         pytest.skip("no OpenGL")
@@ -729,9 +737,14 @@ def test_a_click_on_the_3d_model_opens_the_3d_view(window, tmp_path, monkeypatch
     opened = []
     monkeypatch.setattr(window, "open_model", lambda plan, item, original, view:
                         opened.append((item.model.name, original)))
+    prepared = []
+    monkeypatch.setattr(window.previewer, "prepare", lambda plan, item:
+                        prepared.append(item.model.name))
     window.previewer.cli = KicadCli(tmp_path / "kicad-cli")
     page.drawn = None
     page._show(changed=True)
+    _wait_model(window)
+    assert prepared == ["SOT-23-3.step"]                   # before any click
     for view in views:
         view.open()
     assert opened == [("SOT-23-3.step", True), ("SOT-23-3.step", False)]
@@ -739,6 +752,8 @@ def test_a_click_on_the_3d_model_opens_the_3d_view(window, tmp_path, monkeypatch
     page.staged[0].plan.footprints[0].model = tmp_path / "x.wrl"        # KiCad would refuse
     page.drawn = None
     page._show(changed=True)
+    _wait_model(window)
+    assert len(prepared) == 1
     assert [v.on_click for v in views] == [None, None]
 
 

@@ -12,17 +12,20 @@ import re
 import shutil
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from kimport.importing.plan import FootprintItem, ImportPlan
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
-from kimport.kicad.scene import Scene, board_around, board_edge, read_glb
+from kimport.kicad.scene import (Matrix, Scene, board_around, board_edge, board_of_model,
+                                 model_place, read_glb, together)
 from kimport.kicad.sexpr import Node, dumps
 from kimport.libraries.library import Library
 from kimport.libraries.versions import Tree, Versions
 from kimport.standard import engine as standardize
+from kimport.standard.model import position_of
 
 
 _SVG = re.compile(rb"<svg\b[^>]*>", re.S)
@@ -68,6 +71,8 @@ class Previewer:
         self._cache: Dict[Tuple, bytes] = {}
         self._staged: Dict[Tuple, Tuple[Path, Path]] = {}   # plan -> (.kicad_sym, .pretty)
         self._scene: Optional[Tuple[Tuple, Scene]] = None   # only the last one: they are large
+        self._glb: Dict[Tuple, Path] = {}          # plan, 3D file, board -> file made by KiCad
+        self._glb_locks: Dict[Tuple, threading.Lock] = {}
         self._count = 0
         self._lock = threading.Lock()
         self._files_lock = threading.Lock()
@@ -138,24 +143,63 @@ class Previewer:
     def scene(self, plan: ImportPlan, item: FootprintItem, original: bool = False) -> Scene:
         """The 3D model of a footprint of a plan, on a board with its pads. ``original``: where
         it was in the archive."""
-        assert item.model is not None
-        node = standardize.original(plan, item)[1] if original else item.node
-        revision = 0 if original or plan.standard is None else plan.standard.revision
-        key = (id(plan), id(item), revision, original)
+        board, model, place = self._boards(plan, item, original)
+        key = (id(plan), dumps(board), dumps(model), place)
         last = self._scene
         if last is not None and last[0] == key:
             return last[1]
-        folder = self._out_dir()
-        folder.mkdir(parents=True)
-        try:
-            board, file = board_around(node, item.model), folder / "view.kicad_pcb"
-            file.write_text(dumps(board), encoding="utf-8")
-            scene = read_glb(self.cli.export_glb(file, folder / "view.glb").read_bytes())
-            scene.meshes.append(board_edge(board))
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
+        with ThreadPoolExecutor(1) as other:       # both at the same time
+            reading = other.submit(self._convert, plan, model, item.model)
+            pads = self._convert(plan, board)
+            shape = reading.result()
+        scene = together(read_glb(pads.read_bytes()), read_glb(shape.read_bytes(), place))
+        scene.meshes.append(board_edge(board))
         self._scene = (key, scene)
         return scene
+
+    def prepare(self, plan: ImportPlan, item: FootprintItem) -> None:
+        """Have KiCad make now what ``scene`` needs, before and after the fixes: it takes
+        several seconds for a large model."""
+        for original in (False, True):
+            board, model, _ = self._boards(plan, item, original)
+            self._convert(plan, model, item.model)
+            self._convert(plan, board)
+
+    @staticmethod
+    def _boards(plan: ImportPlan, item: FootprintItem, original: bool) -> Tuple[Node, Node, Matrix]:
+        """What KiCad converts: the board with the pads, the model alone. Then the place of the
+        model on the board."""
+        assert item.model is not None
+        node = standardize.original(plan, item)[1] if original else item.node
+        board = board_around(node)
+        return (board, board_of_model(node, "${KIPRJMOD}/model" + item.model.suffix),
+                model_place(position_of(node).matrix, board))
+
+    def _convert(self, plan: ImportPlan, board: Node, model: Optional[Path] = None) -> Path:
+        """The GLB file of a board, or only of its 3D file ``model``, made once. Asked again
+        meanwhile, it is waited for."""
+        text = dumps(board)
+        key = (id(plan), model, text)
+        with self._lock:
+            lock = self._glb_locks.setdefault(key, threading.Lock())
+        with lock:
+            if key not in self._glb:
+                folder = self._out_dir()
+                folder.mkdir(parents=True)
+                try:
+                    file = folder / "view.kicad_pcb"
+                    file.write_text(text, encoding="utf-8")
+                    # KiCad reads a copy: the files of the plan can be deleted meanwhile, and
+                    # Windows refuses to delete a file in use.
+                    copied = shutil.copyfile(model, folder / f"model{model.suffix}") if model else None
+                    self._glb[key] = self.cli.export_glb(file, folder / "view.glb",
+                                                         only_models=model is not None)
+                    if copied:
+                        copied.unlink()
+                except BaseException:
+                    shutil.rmtree(folder, ignore_errors=True)
+                    raise
+            return self._glb[key]
 
     def _plan_files(self, plan: ImportPlan, revision: int, original: bool) -> Tuple[Path, Path]:
         key = (id(plan), revision, original)
@@ -181,6 +225,9 @@ class Previewer:
         """Drop the cached drawings (of one plan, or all)."""
         if plan is None or self._scene is not None and self._scene[0][0] == id(plan):
             self._scene = None
+        for key in [k for k in list(self._glb) if plan is None or k[0] == id(plan)]:
+            shutil.rmtree(self._glb.pop(key).parent, ignore_errors=True)
+            self._glb_locks.pop(key, None)
         if plan is None:
             self._cache.clear()
             self._staged.clear()
@@ -188,6 +235,10 @@ class Previewer:
         self._staged = {k: v for k, v in self._staged.items() if k[0] != id(plan)}
         self._cache = {k: v for k, v in self._cache.items()
                        if not (k[0] == "staged" and k[1] == id(plan))}
+
+    def stop(self) -> None:
+        """End the drawings in progress: nobody will see them."""
+        self.cli.stop()
 
     def close(self) -> None:
         self._cache.clear()

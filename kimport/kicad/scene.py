@@ -1,5 +1,9 @@
-"""A footprint and its 3D model, as KiCad builds them: the small board given to ``kicad-cli``,
-and the triangles of the GLB file (binary glTF) it makes from it.
+"""A footprint and its 3D model, as KiCad builds them: the small boards given to ``kicad-cli``,
+and the triangles of the GLB files (binary glTF) it makes from them.
+
+There are two boards: one with the pads, one with the 3D model alone. KiCad needs several seconds
+to read a large model, which is the same wherever the footprint puts it: it is read once, then
+put in its place here.
 
 Only the GLB files of KiCad are read: triangles with one normal per corner, plain colours.
 Coordinates are those of the file: x to the right, y up from the board, z to the bottom edge.
@@ -12,7 +16,6 @@ import json
 import struct
 from array import array
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
 from kimport.kicad import geometry as geo
@@ -26,6 +29,7 @@ THICKNESS, THINNEST = 1.6, 0.4                     # of the board, in mm
 # KiCad lays the solder mask at these heights, from the bottom and from the thickness of the
 # board, and leaves a gap between it and the board.
 MASK_BOTTOM, MASK_TOP = -0.05, -0.04
+MODEL_LEVEL = -0.005                               # where it lays the models, from the thickness
 EDGE_COLOUR = (0.67, 0.70, 0.57, 1.0)              # like the board
 LAYERS = ((0, "F.Cu", "signal"), (2, "B.Cu", "signal"), (5, "F.SilkS", "user"),
           (7, "B.SilkS", "user"), (1, "F.Mask", "user"), (3, "B.Mask", "user"),
@@ -36,18 +40,30 @@ class SceneError(ValueError):
     """The file cannot be shown."""
 
 
-def board_around(fp: Node, model: Path) -> Node:
-    """A board just large enough for a footprint, with the 3D file ``model`` where the
-    footprint puts it. The texts are left out: the edge of the board would cut them."""
-    fp = copy.deepcopy([n for n in fp if head(n) not in ("property", "fp_text")])
-    ki.set_model(fp, model.as_posix())
+def board_around(fp: Node) -> Node:
+    """A board just large enough for a footprint, without its 3D model. The texts are left out:
+    the edge of the board would cut them."""
+    fp = copy.deepcopy([n for n in fp if head(n) not in ("property", "fp_text", "model")])
     box = geo.union(geo.body_box(fp), geo.pads_box(fp),
                     geo.shapes_box(geo.shapes(fp, "F.SilkS"))) or geo.Box(-1, -1, 1, 1)
     # The real thickness shows how far the pins go through. Without pins, a tiny part would
     # stand on a block.
     pins = any(p.kind.endswith("thru_hole") for p in geo.pads(fp))
     thickness = THICKNESS if pins else max(THINNEST, min(THICKNESS, 0.12 * box.longest))
-    box = box.grown(max(0.3, 0.1 * box.longest))
+    return _board(fp, thickness, box.grown(max(0.3, 0.1 * box.longest)))
+
+
+def board_of_model(fp: Node, model: str) -> Node:
+    """A board with nothing but the 3D file ``model``, at the scale the footprint gives it, but
+    neither moved nor turned: ``model_place`` tells where it goes."""
+    alone: Node = ["footprint", QStr("model"), ["layer", QStr("F.Cu")],
+                   *copy.deepcopy(ki.footprint_models(fp)[:1])]
+    ki.set_model(alone, model)
+    ki.place_model(alone, model, (0, 0, 0), (0, 0, 0))
+    return _board(alone, THICKNESS, geo.Box(-1, -1, 1, 1))
+
+
+def _board(fp: Node, thickness: float, box: geo.Box) -> Node:
     return ["kicad_pcb", ["version", "20241229"], ["generator", QStr(ki.GENERATOR)],
             ["general", ["thickness", geo.fmt(thickness)]],
             ["layers", *([str(i), QStr(name), kind] for i, name, kind in LAYERS)],
@@ -77,6 +93,32 @@ class Scene:
     high: Tuple[float, float, float]
 
 
+def thickness_of(board: Node) -> float:
+    return geo.numbers(find(find(board, "general"), "thickness"))[0]
+
+
+def model_place(axes: Sequence[Sequence[float]], board: Node) -> Matrix:
+    """Where the model of ``board_of_model`` goes on ``board``. ``axes``: what the footprint does
+    to it, as the x, y and z axes then the origin, in mm, z up from the board."""
+    def turned(v: Sequence[float], unit: float = 1.0) -> Tuple[float, ...]:
+        return v[0] * unit, v[2] * unit, -v[1] * unit          # y up, like the file
+
+    x, y, z, origin = axes
+    place = (*turned(x), 0, *turned(z), 0, *turned(y, -1), 0, *turned(origin, 1 / 1000), 1)
+    return multiply(_raised(thickness_of(board) + MODEL_LEVEL),
+                    multiply(place, _raised(-THICKNESS - MODEL_LEVEL)))
+
+
+def _raised(height: float) -> Matrix:
+    return (*IDENTITY[:13], height / 1000, *IDENTITY[14:])
+
+
+def together(first: Scene, second: Scene) -> Scene:
+    return Scene(first.meshes + second.meshes,
+                 tuple(map(min, first.low, second.low)),  # type: ignore
+                 tuple(map(max, first.high, second.high)))  # type: ignore
+
+
 def board_edge(board: Node) -> Mesh:
     """The four sides of a board made by ``board_around``, up to the solder mask. Without them,
     the mask of a small board seems to float over nothing.
@@ -88,7 +130,7 @@ def board_edge(board: Node) -> Mesh:
     (x1, y1), (x2, y2) = (geo.numbers(find(rect, end)) for end in ("start", "end"))
     x1, y1, x2, y2 = x1 - out, y1 - out, x2 + out, y2 + out
     low = MASK_BOTTOM - over
-    high = geo.numbers(find(find(board, "general"), "thickness"))[0] + MASK_TOP + over
+    high = thickness_of(board) + MASK_TOP + over
     points, normals, corners = array("f"), array("f"), array("I")
     for (ax, ay), (bx, by), normal in (((x1, y2), (x2, y2), (0, 0, 1)), ((x2, y2), (x2, y1), (1, 0, 0)),
                                        ((x2, y1), (x1, y1), (0, 0, -1)), ((x1, y1), (x1, y2), (-1, 0, 0))):
@@ -101,9 +143,10 @@ def board_edge(board: Node) -> Mesh:
                 (low + high) / 2000, one_sided=True)
 
 
-def read_glb(data: bytes) -> Scene:
+def read_glb(data: bytes, place: Matrix = IDENTITY) -> Scene:
+    """``place``: where to put all of it."""
     try:
-        return _Reader(data).scene()
+        return _Reader(data).scene(place)
     except (KeyError, IndexError, TypeError, ValueError, struct.error, RecursionError) as e:
         raise SceneError(f"unexpected 3D file: {e or type(e).__name__}") from e
 
@@ -121,9 +164,9 @@ class _Reader:
         self.meshes: List[Mesh] = []
         self.bounds: List[Tuple[float, float, float]] = []
 
-    def scene(self) -> Scene:
+    def scene(self, place: Matrix) -> Scene:
         for node in self.doc["scenes"][self.doc.get("scene", 0)]["nodes"]:
-            self._node(node, IDENTITY)
+            self._node(node, place)
         if not self.meshes:
             raise SceneError("nothing to show")
         axes = list(zip(*self.bounds))
