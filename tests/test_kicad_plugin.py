@@ -260,40 +260,33 @@ def test_projects_with_the_same_name(monkeypatch, tmp_path):
     assert find("Demo", str(a)) == str(a) and find("Demo", str(c)) == str(c)
 
 
-def test_project_in_the_title_of_kicad():
-    for title, name in (("my board \u2014 KiCad 10.0", "my board"), ("a-b \u2014 KiCad", "a-b"),
-                        ("x [y] [Lecture seule] \u2014 KiCad 10.0", "x [y]"),
-                        ("my board [x/] \u2014 PCB Editor", ""), ("KiCad 10.0", "")):
-        assert kicad_env.project_in_title(title) == name
-    assert kicad_env.shown_project(None) == ""
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="both KiCad have one address: Windows only")
 def test_each_kimport_follows_its_own_kicad(monkeypatch, tmp_path):
-    """The second KiCad gives the address of the first one, which refuses its token."""
+    """The second KiCad gives the address of the first one, which refuses its token. The projects
+    have the same name, and nothing about them is in the settings of KiCad."""
     monkeypatch.setenv("KICAD_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("KICAD_API_SOCKET", f"ipc://{tmp_path / 'api.sock'}")
-    code = ("import ctypes, os, sys; print(os.getpid()); u = ctypes.windll.user32; "
-            "u.CreateWindowExW.restype = ctypes.c_void_p; "
-            "u.CreateWindowExW(0, 'STATIC', sys.argv[1] + chr(0x2014) + ' KiCad 10.0', 0x10CF0000, "
-            "0, 0, 200, 200, None, None, None, None); print('open', flush=True); "
-            "sys.stdin.readline()")
-    paths, programs = [], []
+    code = ("import os, sys; print(os.getpid(), flush=True)\n"
+            "for line in sys.stdin: os.environ['KIPRJMOD'] = line.strip(); print('', flush=True)")
+    folders = [tmp_path / name for name in ("one", "two", "a longer name, é", "four")]
+    for folder in folders:
+        folder.mkdir()
+        (folder / "Demo.kicad_pro").write_text("{}")
+    env = {**os.environ, "PYTHONUTF8": "1"}
+    env.pop("KIPRJMOD", None)
+    programs = [subprocess.Popen([sys.executable, "-c", code], encoding="utf-8", env=env,
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE) for _ in range(2)]
     try:
-        for name in "One", "Two":
-            paths.append(tmp_path / name.lower() / f"{name}.kicad_pro")
-            paths[-1].parent.mkdir()
-            paths[-1].write_text("{}")
-            programs.append(subprocess.Popen([sys.executable, "-c", code, f"{name} "], text=True,
-                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE))
-        (tmp_path / "10.0").mkdir()
-        (tmp_path / "10.0" / "kicad.json").write_text(
-            json.dumps({"system": {"file_history": [*map(str, paths)]}}))
-        for program, path in zip(programs, paths):
-            pid = int(program.stdout.readline())
-            assert program.stdout.readline().strip() == "open"
-            assert kicad_api.ask_project_dir(pid=pid) == path.parent
-            assert kicad_api.open_project_dir(str(tmp_path), pid) == path.parent
+        pids = [int(program.stdout.readline()) for program in programs]
+        assert kicad_env.project_of(pids[0]) == "" and kicad_env.project_of(0) == ""
+        for start in 0, 2:                                # then each one opens another project
+            for program, folder in zip(programs, folders[start:]):
+                program.stdin.write(f"{folder}\n")
+                program.stdin.flush()
+                program.stdout.readline()
+            for pid, folder in zip(pids, folders[start:]):
+                assert kicad_api.ask_project_dir(str(folders[0]), pid) == folder
+                assert kicad_api.open_project_dir(str(folders[0]), pid) == folder
     finally:
         for program in programs:
             program.kill()

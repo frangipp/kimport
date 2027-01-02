@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import platform
-import re
 import shutil
 import sys
 from pathlib import Path
@@ -227,7 +226,7 @@ class KicadProcess:
         if platform.system() != "Windows":
             return None
         if self._window is None or not _shows(self._window, self.pid):
-            self._window = next(iter(_windows_of(self.pid, only_first=True)), None)
+            self._window = _window_of(self.pid)
         return self._window is not None
 
 
@@ -243,39 +242,63 @@ def _shows(window: int, pid: int) -> bool:
             and user32.GetWindowTextLengthW(wintypes.HWND(window)) > 0)
 
 
-def _windows_of(pid: int, only_first: bool = False) -> List[int]:
+def _window_of(pid: int) -> Optional[int]:
     import ctypes
     from ctypes import wintypes
-    found: List[int] = []
+    found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def look(window, _):
         if _shows(window, pid):
             found.append(window)
-        return not (found and only_first)
+        return not found                        # the first one is enough
 
     ctypes.windll.user32.EnumWindows(look, 0)
-    return found
+    return found[0] if found else None
 
 
-def _title(window: int) -> str:
-    """Given by Windows: it does not wait for the program."""
-    import ctypes
-    from ctypes import wintypes
-    text = ctypes.create_unicode_buffer(1024)
-    ctypes.windll.user32.GetWindowTextW(wintypes.HWND(window), text, len(text))
-    return text.value
-
-
-def project_in_title(title: str) -> str:
-    """``my_board — KiCad 10.0`` or ``my_board [Read Only] — KiCad 10.0``: title of the main
-    window. The editors end with their own name."""
-    found = re.fullmatch(r"(.+?)(?: \[[^\]]*\])? \u2014 KiCad(?: \d\S*)?", title)
-    return found[1] if found else ""
-
-
-def shown_project(pid: Optional[int]) -> str:
-    """Name of the project in the main window of this KiCad, on Windows. Empty if unknown."""
+def project_of(pid: Optional[int]) -> str:
+    """Folder of the project open in this KiCad, on Windows: KiCad writes it in the variable
+    KIPRJMOD of its own process each time it opens a project. Empty if there is none."""
     if pid is None or platform.system() != "Windows":
         return ""
-    return next(filter(None, (project_in_title(_title(w)) for w in _windows_of(pid))), "")
+    try:
+        for line in _environment(pid):
+            name, _, value = line.partition("=")
+            if name.upper() == "KIPRJMOD":
+                return value
+    except (OSError, UnicodeError):       # ended, or being changed: the next time
+        pass
+    return ""
+
+
+def _environment(pid: int) -> List[str]:
+    """The variables of another process, as they are now. Windows has no function for this: they
+    are read in its memory, where psutil finds them too (64 bits only, like KiCad)."""
+    import ctypes
+    from ctypes import wintypes
+    k32, ntdll = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("ntdll")
+    k32.OpenProcess.restype = wintypes.HANDLE
+    process = wintypes.HANDLE(k32.OpenProcess(0x1000 | 0x10, False, pid))  # QUERY_LIMITED | VM_READ
+    if not process:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def read(address: int, size: int) -> bytes:
+        data, done = ctypes.create_string_buffer(size), ctypes.c_size_t()
+        if not k32.ReadProcessMemory(process, ctypes.c_void_p(address), data,
+                                     ctypes.c_size_t(size), ctypes.byref(done)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return data.raw[:done.value]
+
+    def number(address: int) -> int:
+        return int.from_bytes(read(address, 8), "little")
+
+    try:
+        info = (ctypes.c_size_t * 6)()                       # PROCESS_BASIC_INFORMATION
+        if ntdll.NtQueryInformationProcess(process, 0, info, ctypes.sizeof(info), None):
+            raise OSError("no information on this process")
+        parameters = number(info[1] + 0x20)                  # PEB.ProcessParameters
+        size = min(number(parameters + 0x3F0), 1 << 20)      # EnvironmentSize
+        return read(number(parameters + 0x80), size).decode("utf-16-le").split("\0")
+    finally:
+        k32.CloseHandle(process)
