@@ -31,6 +31,11 @@ def shape_of(plan: ImportPlan, item: FootprintItem):
 
 def placement_of(fp: Node) -> Optional[placement.Placement]:
     """How the footprint places its first 3D model. None if the model is scaled."""
+    return None if ki.is_scaled(fp) else position_of(fp)
+
+
+def position_of(fp: Node) -> placement.Placement:
+    """The same, whatever the scale."""
     models = ki.footprint_models(fp)
     if not models:
         return placement.Placement()
@@ -39,8 +44,6 @@ def placement_of(fp: Node) -> Optional[placement.Placement]:
         n = geo.numbers(find(find(models[0], name) or [], "xyz"))
         return tuple(n) if len(n) == 3 else missing
 
-    if triple("scale", (1.0, 1.0, 1.0)) != (1.0, 1.0, 1.0):
-        return None
     inches = triple("at", (0.0, 0.0, 0.0))         # old format
     offset = triple("offset", tuple(round(v * 25.4, 4) for v in inches))
     return placement.Placement(offset, triple("rotate", (0.0, 0.0, 0.0)))

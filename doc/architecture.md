@@ -43,7 +43,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `pins.py` | Units and pins of a symbol, pad numbers of a pin | Change anything |
 | `geometry.py` | Positions and sizes of pads and drawings; outline of the part (`body_box`), without the marks beside it | Change anything |
 | `tables.py` | `sym-lib-table`, `fp-lib-table` and favourites | Drop entries it does not know |
-| `scene.py` | 3D view: the small board given to `kicad-cli`, the triangles read from its answer | Change the footprint received |
+| `scene.py` | 3D view: the small boards given to `kicad-cli` (the pads, the 3D model alone), the triangles read from its answers, put together | Change the footprint received |
 | `kicadcli.py` | Calls to `kicad-cli`: conversions, drawings, 3D view | Be required: the import works without it, except for legacy formats |
 | `api.py` | Asks the running KiCad which project is open | Change anything in KiCad |
 | `env.py` | KiCad folders, executables and parent process | |
@@ -108,7 +108,7 @@ from `standard/rules.py`, which uses nothing itself. `cli.py`, the command line,
 | `archive_list.py` | Keeps the archives that are in no library yet from one start to the next | Copy or touch the archives |
 | `session.py` | `Session`: what the window shows, and the jobs it runs | Import `wx`, ask questions |
 | `finder.py` | `Finder`: the search by part number, its results and its jobs | Import `wx`, ask questions |
-| `preview.py` | Cached drawings of symbols and footprints, last 3D view | Write in a library |
+| `preview.py` | Cached drawings of symbols and footprints, 3D models converted by KiCad, last 3D view | Write in a library |
 
 ### Window (`plugin/`)
 
@@ -278,10 +278,17 @@ folder of the user may be in a repository already.
   score is the share of the pads that have a contact of the model or a pin in their hole, then
   the distance to the outline that is drawn. From 90 %, the fix is sure if one angle is clearly
   right; under 60 %, nothing is proposed.
-- **KiCad builds the 3D view, kimport only shows it.** `kicad-cli` puts the footprint and its model
-  on a small board and gives the triangles (GLB file). They are drawn with OpenGL 1.1, called
+- **KiCad builds the 3D view, kimport only shows it.** `kicad-cli` converts a small board with the
+  footprint, and apart from it the 3D model, and gives the triangles (GLB files). kimport puts the
+  model where the footprint places it. They are drawn with OpenGL 1.1, called
   through `ctypes`: KiCad's Python has the drawing area (`wx.glcanvas`), not the `OpenGL` package.
   Without OpenGL or `kicad-cli`, a click enlarges the 2D drawing.
+- **A 3D model is converted once.** KiCad needs up to ten seconds to read a large STEP file, nearly
+  all the time of a 3D view. So the model is converted alone, neither moved nor turned, and kept until
+  its import is applied or dropped: a fix, or the view before the fixes, only asks for the board again.
+  The Standardize page has it done in the background for the component it shows
+  (`Previewer.prepare`), one component at a time. KiCad reads a copy of the STEP file, so the one
+  of the import can be deleted meanwhile, and closing kimport ends the conversion.
 - **Configurations are flat.** One value per rule and per setting (`rules.py`), kept in the
   settings file next to the libraries, which only name the one they follow. A missing or
   unusable value is replaced by the one of kimport.

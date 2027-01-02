@@ -318,6 +318,8 @@ class StandardizePage(wx.Panel):
                 self.window.draw_model(s.plan, item, original, view)
             else:
                 self.window.draw_item(s.plan, kind, item, original, view)
+        if self.views["model", False].on_click is not None:
+            self.window.prepare_model(s.plan, self._item(s, "model"))
 
     def _list_fixes(self, s: Optional[StagedImport], changed: bool) -> None:
         """What to look at first, then the rest on request."""

@@ -80,6 +80,7 @@ class MainFrame(wx.Frame):
         self.worker = Worker(on_change=self.update_buttons)
         self.fix_worker = Worker()                 # fixes ticked by the user: in order too
         self.preview_worker = Worker(threads=2)    # drawings: never wait behind an import
+        self.model_worker = Worker()               # 3D views made before they are asked for
         self.search_worker = Worker(threads=4)     # searches and downloads
         self._fetching: Set[Found] = set()         # results being downloaded
         self._search_note = ""                     # what was done with a result, for the log
@@ -172,7 +173,7 @@ class MainFrame(wx.Frame):
                   + self.fix_worker.activity())
         if self.session.updating and not self.fix_worker.activity():
             labels.append("Standardizing…")
-        return labels + self.preview_worker.activity()
+        return labels + self.preview_worker.activity() + self.model_worker.activity()
 
     def tell(self, text: str) -> None:
         """Message at the top of the window."""
@@ -598,6 +599,13 @@ class MainFrame(wx.Frame):
             return None
         return lambda: self.open_model(staged.plan, item, original, view)
 
+    def prepare_model(self, plan, item) -> None:
+        """Make the 3D view of the component shown now, before a click asks for it: KiCad needs
+        several seconds to read a large model. Without a result: the click says what is wrong."""
+        self.model_worker.cancel_pending()         # of the components shown before
+        self.model_worker.submit(lambda: self.previewer.prepare(plan, item), lambda ok, res: None,
+                                 label="Preparing the 3D view…")
+
     def open_model(self, plan, item, original: bool, view) -> None:
         """Show the 3D model of a pending footprint on its pads, in a window of its own."""
         with model_view.ModelDialog(self, f"{item.model.stem}: {view.caption.split(', ')[-1]}",
@@ -848,7 +856,9 @@ class MainFrame(wx.Frame):
         self.kicad_timer.Stop()
         self.Hide()
         with wx.BusyCursor():
+            self.previewer.stop()
             self.search_worker.shutdown(timeout=1)     # it writes nothing in a library
+            self.model_worker.shutdown(timeout=5)
             self.preview_worker.shutdown(timeout=5)
             self.fix_worker.shutdown(timeout=5)
             self.worker.shutdown(timeout=SHUTDOWN_TIMEOUT)
