@@ -47,12 +47,13 @@ for n in ("board_a", "board_b", "board_c", "board_d"):
     print(n, [f.name for f in d.iterdir()])
     for f in d.glob("~*"): f.unlink()
 
-def texts(h):
+def texts(h, click=""):
     found = []
     @ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
     def look(c, _):
         b = ctypes.create_unicode_buffer(300); u.SendMessageTimeoutW(W.HWND(c), 13, 300, b, 2, 200, None)
         if b.value: found.append(b.value)
+        if b.value == click: u.PostMessageW(W.HWND(c), 0xF5, 0, 0)
         return True
     u.EnumChildWindows(W.HWND(h), look, 0); return found
 def windows():
@@ -69,6 +70,7 @@ def wait(what, end, timeout=90):
     t = time.time()
     while time.time() - t < timeout:
         for w in windows():
+            if w[2] == "File Open Warning": print("  dialog", texts(w[0], "&Open Anyway"), flush=True); time.sleep(1)
             if what(w): print("  found", w, round(time.time() - t, 1), "s", flush=True); return w
         time.sleep(.3)
     shot("missing-" + end); print("  MISSING", end, [(w, texts(w[0])[:12]) for w in windows()], flush=True); raise SystemExit("missing " + end)

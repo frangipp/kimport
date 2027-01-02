@@ -19,3 +19,5 @@ jobs:
       - run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
         continue-on-error: true
       - run: python -u bench/two_kicad.py
+        env:
+          PYTHONIOENCODING: utf-8
