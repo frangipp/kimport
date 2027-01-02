@@ -46,23 +46,34 @@ class FootprintItem:
 
 
 @dataclass
+class ModelItem:
+    """A 3D file that comes back by itself, without a footprint to write with it."""
+    name: str
+    file: Path
+    conflict: Optional[str] = None
+    resolution: Optional[str] = None
+
+
+@dataclass
 class ImportPlan:
     archive: Path                         # original archive (may no longer exist)
     reference: str
     source: SourceInfo
     symbols: List[SymbolItem] = field(default_factory=list)
     footprints: List[FootprintItem] = field(default_factory=list)
+    models: List[ModelItem] = field(default_factory=list)     # see ``restore.py``
     symbol_lib_version: str = ki.DEFAULT_SYMBOL_LIB_VERSION
     warnings: List[str] = field(default_factory=list)
     converted: bool = False
     sha256: Optional[str] = None
     from_library: Optional[str] = None    # copied from this library
+    from_version: str = ""                # comes back from this version of the library
     standard: Any = None                  # standard.fixes.State, once standardized
     _tmp: Optional[tempfile.TemporaryDirectory] = None
 
     @property
     def items(self) -> list:
-        return [*self.symbols, *self.footprints]
+        return [*self.symbols, *self.footprints, *self.models]
 
     def footprint_of(self, symbol: SymbolItem) -> Optional[FootprintItem]:
         """The footprint of this import that a symbol is linked to. A derived symbol may have its
@@ -126,15 +137,12 @@ class ImportResult:
     plan: ImportPlan
     written: List[str] = field(default_factory=list)
     skipped: List[str] = field(default_factory=list)
-    backup_dir: Optional[Path] = None
-    backup_text: str = ""                 # displayed path (relative to the project)
     library: str = ""
     component: Component = field(default_factory=Component)  # items present after the import
 
     def summary(self) -> str:
-        lines = [f"{self.plan.reference} imported into {self.library}."]
+        done = "restored" if self.plan.from_version else "imported"
+        lines = [f"{self.plan.reference} {done} into {self.library}."]
         lines += [f"  + {w}" for w in self.written]
         lines += [f"  = {s}" for s in self.skipped]
-        if self.backup_dir:
-            lines.append(f"  Backup: {self.backup_text or self.backup_dir}")
         return "\n".join(lines)

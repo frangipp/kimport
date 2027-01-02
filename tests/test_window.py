@@ -18,7 +18,9 @@ from kimport.app.config import Config  # noqa: E402
 from kimport.app.session import Session  # noqa: E402
 from kimport.importing import catalog, pinout  # noqa: E402
 from kimport.importing.importer import import_archive  # noqa: E402
+from kimport.kicad import items as ki  # noqa: E402
 from kimport.kicad.kicadcli import KicadCli  # noqa: E402
+from kimport.kicad.sexpr import parse  # noqa: E402
 from kimport.search import converter, web  # noqa: E402
 from kimport.search.found import EASYEDA, Found  # noqa: E402
 from kimport.search.kicad_libs import KicadLibraries  # noqa: E402
@@ -142,6 +144,267 @@ def test_first_start_to_applied_import(window, tmp_path):
     window.apply_changes()
     _wait(window)
     assert window.session.active_library().symbol_names() == []
+
+
+def _history(frame):
+    """Open the history of the active library."""
+    _click(frame.review_page.history_btn)
+    _wait(frame)
+    return frame.review_page.history_panel
+
+
+def _select(wxlist, *rows):
+    for i in range(wxlist.GetItemCount()):
+        wxlist.Select(i, i in rows)
+    wx.GetApp().ProcessPendingEvents()
+
+
+def _texts(wxlist):
+    return [tuple(wxlist.GetItemText(i, c) for c in range(wxlist.GetColumnCount()))
+            for i in range(wxlist.GetItemCount())]
+
+
+def test_undo_from_the_history(window, tmp_path):
+    _configure(window, tmp_path, "One", "Two")
+    window.lib_choice.SetStringSelection("One")
+    window.on_switch_library(None)
+    lib = window.session.active_library()
+    page = window.review_page
+    window.go(mw.REVIEW)
+    component = import_archive(fx.generic(tmp_path), lib).component
+    lib.remove(component)
+    window.reload()
+    page.search.SetValue("something else")
+    panel = _history(window)
+    assert panel.IsShown() and not page.split.IsShown() and "3 versions of One" in \
+        panel.hint.GetLabel()
+    assert [r[0::2] for r in _texts(panel.version_list)] == [
+        ("3", "Removal of MYPART"), ("2", "Import of MYPART"), ("1", "Start of the history")]
+    assert _texts(panel.version_list)[0][3] == "3 removed"
+    assert _texts(panel.change_list)[0] == ("MYPART", "Symbol", "removed", "as after this change")
+    assert panel.undo_btn.IsEnabled() and not panel.back_btn.IsEnabled()
+    window.refresh()                                      # a result of another task
+    assert not page.split.IsShown()
+
+    _select(panel.version_list, 1)                        # undone already by the removal
+    assert not panel.undo_btn.IsEnabled() and panel.back_btn.IsEnabled()
+    _select(panel.version_list, 2)
+    assert not panel.undo_btn.IsEnabled() and not panel.forget_btn.IsEnabled()
+    _select(panel.version_list, 0)
+    assert panel.undo_btn.GetLabel() == "Undo this change"
+    _select(panel.change_list, 2)
+    assert panel.undo_btn.GetLabel() == "Undo selected items"
+    _select(panel.change_list)
+
+    _click(panel.undo_btn)
+    _wait(window)
+    assert lib.symbol_names() == [] and not panel.IsShown()
+    assert [g.key for g in page.selected_groups()] == [page.shown_key]
+    assert "are ready" in page.log.GetValue()
+    window.go(mw.STANDARDIZE)                             # it comes back as it was
+    assert window.standardize_page.staged == []
+    window.go(mw.REVIEW)
+    _history(window)
+    window.lib_choice.SetStringSelection("Two")           # the panel is about "One"
+    window.on_switch_library(None)
+    assert not panel.IsShown()
+    window.lib_choice.SetStringSelection("One")
+    window.on_switch_library(None)
+    _click(page.apply_btn)
+    _wait(window)
+    assert lib.symbol_names() == ["MYPART"]
+    assert "MYPART restored into One" in page.log.GetValue()
+
+
+def test_changes_outside_kimport_and_old_versions(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    window.look = lambda: None                            # the history is opened before it looks
+    lib = window.session.active_library()
+    import_archive(fx.generic(tmp_path), lib)
+    lib.write_footprint(parse(fx.fp("HAND")), "HAND")     # drawn in KiCad
+    window.reload()
+    window.go(mw.REVIEW)
+    panel, page = _history(window), window.review_page
+    assert _texts(panel.version_list)[0] == ("not kept yet", "", "Changes made outside kimport",
+                                             "1 added")
+    assert _texts(panel.change_list) == [("HAND", "Footprint", "added", "as after this change")]
+    assert not panel.forget_btn.IsEnabled()
+    _select(panel.version_list, 2)                        # before everything
+    _click(panel.back_btn)
+    _wait(window)
+    _click(page.apply_btn)
+    _wait(window)
+    assert lib.symbol_names() == lib.footprint_names() == []
+
+    _history(window)
+    assert [r[0] for r in _texts(panel.version_list)] == ["4", "3", "2", "1"]
+    _select(panel.version_list, 1)
+    _click(panel.forget_btn)
+    assert len(lib.versions.all()) == 4                   # it asks first
+    _answer(window, "Delete them")
+    _wait(window)
+    assert [r[0] for r in _texts(panel.version_list)] == ["4", "3"]
+    assert "deleted" in page.log.GetValue()
+    _click(panel.undo_btn)
+    _wait(window)
+    _click(page.apply_btn)
+    _wait(window)
+    assert lib.symbol_names() == ["MYPART"] and lib.footprint_names() == ["HAND", "SOT-23-3"]
+
+
+def _come_back(frame):
+    """The user was in KiCad, and clicks on the window."""
+    frame.ProcessEvent(wx.ActivateEvent(wx.wxEVT_ACTIVATE, True))
+    end = time.time() + 10
+    while (frame._looking or frame.busy) and time.time() < end:
+        time.sleep(0.01)
+        wx.GetApp().ProcessPendingEvents()
+    assert not frame._looking
+
+
+def test_a_footprint_deleted_outside_kimport_is_seen(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    window.go(mw.REVIEW)
+    page = window.review_page
+    import_archive(fx.generic(tmp_path), lib)
+    window.reload()
+    _come_back(window)
+    assert not page.outside.IsShown()
+    page.shown_key = page.groups[0].key
+    (lib.fp_dir / "SOT-23-3.kicad_mod").unlink()          # the window stays open
+    _come_back(window)
+    assert [v.text for v in lib.versions.all()][2:] == ["Changes made outside kimport"]
+    assert page.outside.IsShown() and "1 removed, kept as version 3" in page.outside.GetLabel()
+    (group,) = page.groups
+    assert [(p.kind, p.change) for p in group.parts] == [
+        ("symbol", "unchanged"), ("model", "unchanged"), ("footprint", "missing")]
+    assert "incomplete" in page.rows[0][1]
+    assert any("can bring it back" in c.GetLabel() for c in page.inspector.GetChildren())
+    _come_back(window)
+    assert len(lib.versions.all()) == 3                   # nothing new
+
+    panel = _history(window)
+    assert _texts(panel.change_list) == [
+        ("SOT-23-3", "Footprint", "removed", "as after this change")]
+    _select(panel.version_list, 1)
+    (lib.model_dir / "SOT-23-3.step").unlink()            # with the history on display
+    _come_back(window)
+    assert [r[0] for r in _texts(panel.version_list)] == ["4", "3", "2", "1"]
+    assert panel.version.number == 2
+    _select(panel.version_list, 2)
+    _click(panel.back_btn)
+    _wait(window)
+    _click(page.apply_btn)
+    _wait(window)
+    _come_back(window)
+    assert lib.footprint_names() == ["SOT-23-3"] and not page.outside.IsShown()
+    assert [p.change for g in page.groups for p in g.parts] == ["unchanged"] * 3
+
+
+def test_a_hand_made_component_removed_outside_kimport(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    lib.write_footprint(parse(fx.fp("HAND")), "HAND")
+    window.reload()
+    window.go(mw.REVIEW)
+    _come_back(window)
+    page = window.review_page
+    (lib.fp_dir / "HAND.kicad_mod").unlink()
+    _come_back(window)
+    (row,) = page.rows
+    assert "HAND" in row[1] and "removed outside kimport" in row[1]
+    page.show_component(row[0])
+    assert not page.remove_btn.IsEnabled()                # nothing left to remove
+    texts = [c.GetLabel() for c in page.inspector.GetChildren()]
+    assert any("can bring it back" in x for x in texts) and "Remove this component" not in texts
+    _history(window)
+    _click(page.history_panel.undo_btn)
+    _wait(window)
+    _click(page.apply_btn)
+    _wait(window)
+    _come_back(window)
+    assert lib.footprint_names() == ["HAND"] and "removed" not in page.rows[0][1]
+
+
+def test_a_change_is_kept_whatever_the_step(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    window.go(mw.IMPORT)
+    hold = threading.Event()
+    window.worker.submit(hold.wait, lambda ok, res: None)
+    window.ProcessEvent(wx.ActivateEvent(wx.wxEVT_ACTIVATE, True))
+    assert not window._looking                            # not while kimport works
+    hold.set()
+    _come_back(window)
+    assert [v.text for v in lib.versions.all()] == ["Start of the history"]
+    for name in ("A", "B"):
+        lib.write_footprint(parse(fx.fp(name)), name)
+        _come_back(window)
+    assert [len(v.tree) for v in lib.versions.all()] == [0, 1, 2]
+    lib.sym_file.unlink()                                 # not there: a drive that is off
+    _come_back(window)
+    assert len(lib.versions.all()) == 3
+
+
+def test_sizes_of_the_libraries(window, tmp_path):
+    _configure(window, tmp_path, "One", "Two")
+    page = window.libraries_page
+    lib = window.session.libraries["One"]
+    import_archive(fx.generic(tmp_path), lib)
+    (lib.model_dir / "SOT-23-3.step").write_bytes(b"x" * 3_000_000)
+    window.go(mw.IMPORT)
+    window.go(mw.LIBRARIES)
+    _wait_search(window)
+    page.choice._pick(1)
+    page.choice._pick(0)
+    assert "3D models 3.0 MB). History: " in page.size.GetValue()
+    assert page.choice.notes["One"] == "3.0 MB" and "kB" in page.choice.notes["Two"]
+    page.fields["name"].SetValue("New name")              # not saved yet: the same library
+    page.on_field()
+    page._show_size()
+    assert page.choice.notes["New_name"] == "3.0 MB"
+    page.on_new(None)
+    assert page.size.GetValue() == ""
+
+
+def test_unreadable_history(window, tmp_path):
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    import_archive(fx.generic(tmp_path), lib)
+    lib.sym_file.write_text("(kicad_symbol_lib")
+    window.reload()
+    window.go(mw.REVIEW)
+    panel = _history(window)
+    assert panel.hint.GetLabel() == "The history cannot be read."
+    assert "Cannot read the history of One" in window.review_page.log.GetValue()
+    assert not any(b.IsEnabled() for b in (panel.undo_btn, panel.back_btn, panel.forget_btn))
+    _click(panel.close_btn)
+    assert window.review_page.split.IsShown()
+
+
+def test_resolve_every_conflict_at_once(window, tmp_path):
+    """The 3D model of a footprint in conflict has no choice of its own: it stopped the others."""
+    _configure(window, tmp_path, "One")
+    lib = window.session.active_library()
+    import_archive(fx.generic(tmp_path), lib)
+    lib.write_symbols(ki.top_symbols(parse(fx.sym("MYPART", extra_props='(property "A" "b")'))),
+                      "20241209", replace=["MYPART"])
+    lib.write_footprint(parse(fx.fp("SOT-23-3", descr="other")), "SOT-23-3")
+    (lib.model_dir / "SOT-23-3.step").write_text("other")
+    window.reload()
+    window.add_archives([fx.generic(tmp_path)])
+    _wait(window)
+    window.stage(window.session.rows[-1:])
+    _wait(window)
+    window.go(mw.REVIEW)
+    page = window.review_page
+    (group,) = [g for g in page.groups if g.conflicts]
+    assert any(p.kind == "model" and p.item is None and p.change == "conflict"
+               for p in group.parts)
+    assert page.resolve_btn.IsEnabled() and not page.apply_btn.IsEnabled()
+    page.resolve_all("replace")
+    assert page.apply_btn.IsEnabled() and not page.resolve_btn.IsEnabled()
 
 
 def test_a_pad_without_a_pin_is_shown_before_apply(window, tmp_path):

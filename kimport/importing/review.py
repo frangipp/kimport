@@ -19,7 +19,7 @@ import filecmp
 import itertools
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from kimport.importing import pinout
 from kimport.importing.catalog import IMPORTED, Entry
@@ -28,7 +28,9 @@ from kimport.importing.plan import ImportPlan, ImportResult
 from kimport.kicad import items as ki
 from kimport.kicad.geometry import Pad, pads
 from kimport.kicad.sexpr import SExprError, parse_file
+from kimport.libraries.backups import short_list
 from kimport.libraries.library import Component, Library
+from kimport.libraries.versions import Version
 
 # What happens to a part.
 UNCHANGED = "unchanged"
@@ -41,6 +43,8 @@ CONFLICT = "conflict"    # differs from the existing item: a choice is needed
 REMOVE = "remove"        # removed from the library
 REPLACED = "replaced"    # existing item that a staged import will overwrite
 IN_USE = "in use"        # marked for removal but kept: another part still needs it
+
+MISSING = "missing"      # imported, then removed outside kimport
 
 CHANGES = (ADD, REPLACE, RENAME, CONFLICT, REMOVE, REPLACED)  # something will be written
 KINDS = ("symbol", "footprint", "model")
@@ -107,9 +111,11 @@ class Group:
 
     @property
     def component(self) -> Component:
+        """What the library holds of it."""
         comp = Component()
         for p in self.parts:
-            getattr(comp, p.kind + "s").append(p.name)
+            if p.change != MISSING:
+                getattr(comp, p.kind + "s").append(p.name)
         return comp
 
     @property
@@ -124,7 +130,7 @@ class Group:
             return REMOVE
         if REPLACED in changes:
             return REPLACED
-        return UNCHANGED
+        return MISSING if MISSING in changes else UNCHANGED
 
 
 class ChangeSet:
@@ -188,12 +194,42 @@ class ChangeSet:
 
 # ===================================================================== the tree
 @dataclass
+class Lost:
+    """What was removed from a library outside kimport, known from its versions."""
+    symbols: Dict[str, List[str]] = field(default_factory=dict)       # symbol -> its footprint
+    footprints: Dict[str, List[str]] = field(default_factory=dict)    # footprint -> 3D file names
+    models: Dict[str, List[str]] = field(default_factory=dict)
+    recent: Set[Tuple[str, str]] = field(default_factory=set)         # since the last "Apply"
+
+    @classmethod
+    def read(cls, lib: Library) -> "Lost":
+        out = cls()
+        for (kind, name), (content, recent) in lib.versions.removed_outside().items():
+            links: List[str] = []
+            try:
+                if kind == "symbol":
+                    link = ki.get_property(lib.versions.node(kind, content), "Footprint") or ""
+                    nick, _, fp = link.rpartition(":")
+                    links = [fp] if fp and nick in ("", lib.name) else []
+                elif kind == "footprint":
+                    links = [ki.model_basename(m) for m in ki.footprint_models(
+                        lib.versions.node(kind, content))]
+            except (OSError, ValueError):          # damaged: only its name is known
+                pass
+            getattr(out, kind + "s")[name] = links
+            if recent:
+                out.recent.add((kind, name))
+        return out
+
+
+@dataclass
 class LibraryContent:
     """What a library holds on disk."""
     symbols: Dict[str, Optional[str]] = field(default_factory=dict)   # symbol -> linked footprint
     footprints: Dict[str, List[str]] = field(default_factory=dict)    # footprint -> 3D file names
     models: List[str] = field(default_factory=list)
     extends: Dict[str, Optional[str]] = field(default_factory=dict)   # symbol -> parent symbol
+    lost: "Lost" = field(default_factory=lambda: Lost())              # see ``Lost.read``
     pins: Dict[str, pinout.Contacts] = field(default_factory=dict)    # symbol -> its pins
     pads: Dict[str, List[Pad]] = field(default_factory=dict)          # footprint -> its pads
 
@@ -241,6 +277,12 @@ def build_review(lib: Library, entries: Iterable[Entry], changes: ChangeSet,
             removed_fps.update(marked.footprints)
             removed_syms.update(marked.symbols)
     parents = ki.needed_parents(content.extends, removed_syms)
+    uses = dict(content.footprints)            # footprint -> its 3D models, once applied
+    for s in changes.imports_for(lib.name):
+        for f in s.plan.footprints:
+            if f.name in uses and f.resolution == "replace":
+                uses[f.name] = ([f.model_name] if f.model else
+                                [ki.model_basename(m) for m in ki.footprint_models(f.node)])
     for g in groups:
         marked = changes.marked(lib.name, g.key)
         if not marked:
@@ -252,7 +294,7 @@ def build_review(lib: Library, entries: Iterable[Entry], changes: ChangeSet,
             if p.kind == "symbol" and p.name in parents:
                 p.change, p.note = IN_USE, "kept: parent of " + ", ".join(parents[p.name])
             elif p.kind == "model":
-                users = [fp for fp, models in content.footprints.items()
+                users = [fp for fp, models in uses.items()
                          if fp not in removed_fps and p.name.lower() in map(str.lower, models)]
                 if users:
                     p.change, p.note = IN_USE, "kept: used by " + ", ".join(users)
@@ -268,6 +310,7 @@ def build_review(lib: Library, entries: Iterable[Entry], changes: ChangeSet,
 
 def _existing_groups(lib: Library, entries: Iterable[Entry],
                      content: LibraryContent) -> List[Group]:
+    entries = list(entries)
     used = {k: set() for k in KINDS}
     groups: List[Group] = []
     models = {m.lower(): m for m in content.models}
@@ -291,6 +334,7 @@ def _existing_groups(lib: Library, entries: Iterable[Entry],
                  + take("footprint", [f for f in footprints if f in content.footprints])
                  + take("model", [models[m.lower()] for m in comp.models if m.lower() in models]))
         if parts:
+            parts += _missing(e, content, used, models)
             key = "kimport:" + "|".join(sorted(comp.symbols) + sorted(comp.footprints))
             src = e.source.display if e.source.source != "generic" else ""
             title = e.reference or e.archive or parts[0].name
@@ -300,22 +344,80 @@ def _existing_groups(lib: Library, entries: Iterable[Entry],
             groups.append(Group(key, title, KIMPORT, parts,
                                 subtitle=" · ".join(x for x in (e.archive, src) if x), entry=e))
 
+    lost = content.lost
+
+    def gone(kind: str, name: str) -> List[Part]:
+        if name in used[kind]:
+            return []
+        used[kind].add(name)
+        return [Part(kind, name, MISSING)]
+
+    def with_models(fp: str) -> List[Part]:
+        """A footprint and its 3D models, there or not."""
+        if fp in used["footprint"]:
+            return []
+        if fp in content.footprints:
+            parts, names = take("footprint", [fp]), content.footprints[fp]
+        elif fp in lost.footprints:
+            parts, names = gone("footprint", fp), lost.footprints[fp]
+        else:
+            return []
+        for m in names:
+            if m.lower() in models:
+                parts += take("model", [models[m.lower()]])
+            elif m in lost.models:
+                parts += gone("model", m)
+        return parts
+
+    users: Dict[str, List[str]] = {}               # footprint -> symbols removed recently
+    for sym, links in lost.symbols.items():
+        if ("symbol", sym) in lost.recent:
+            for fp in links:
+                users.setdefault(fp, []).append(sym)
+
     for sym, fp in content.symbols.items():   # added by hand: symbol, its footprint, its 3D
-        if sym in used["symbol"]:
-            continue
-        parts = take("symbol", [sym])
-        if fp and fp in content.footprints and fp not in used["footprint"]:
-            parts += take("footprint", [fp]) + take("model", content.models_of(fp))
-        groups.append(Group("manual:symbol:" + sym, sym, MANUAL, parts))
+        if sym not in used["symbol"]:
+            groups.append(Group("manual:symbol:" + sym, sym, MANUAL,
+                                take("symbol", [sym]) + (with_models(fp) if fp else [])))
     for fp in content.footprints:
         if fp not in used["footprint"]:
-            parts = take("footprint", [fp]) + take("model", content.models_of(fp))
-            groups.append(Group("manual:footprint:" + fp, fp, MANUAL, parts))
+            parts = [p for sym in users.get(fp, []) for p in gone("symbol", sym)]
+            groups.append(Group("manual:footprint:" + fp, fp, MANUAL, parts + with_models(fp)))
+    # Nothing left of it: told until the next "Apply".
+    imported = {(kind, n) for e in entries if e.library == lib.name
+                for kind in KINDS for n in getattr(e.component, kind + "s")}
+
+    def add_lost(kind: str, name: str, parts: List[Part]) -> None:
+        groups.append(Group(f"lost:{kind}:{name}", name,
+                            KIMPORT if (kind, name) in imported else MANUAL, parts))
+
+    for sym, links in lost.symbols.items():
+        if ("symbol", sym) in lost.recent and sym not in used["symbol"]:
+            parts = gone("symbol", sym) + [p for fp in links for p in with_models(fp)]
+            add_lost("symbol", sym, parts)
+    for fp in lost.footprints:
+        if ("footprint", fp) in lost.recent and fp not in used["footprint"]:
+            add_lost("footprint", fp, with_models(fp))
     for m in content.models:
         if m not in used["model"]:
             groups.append(Group("manual:model:" + m, m, MANUAL, take("model", [m]),
                                 subtitle="3D model used by no footprint"))
     return groups
+
+
+def _missing(entry: Entry, content: LibraryContent, used: Dict[str, set],
+             models: Dict[str, str]) -> List[Part]:
+    """What a component has lost without kimport: a file deleted, or an item renamed."""
+    there = {"symbol": content.symbols, "footprint": content.footprints, "model": models}
+    parts = []
+    for kind in KINDS:
+        for n in getattr(entry.component, kind + "s"):
+            if ((n.lower() if kind == "model" else n) in there[kind] or n in used[kind]
+                    or n in getattr(entry.removed, kind + "s")):
+                continue
+            used[kind].add(n)                  # told once, for the latest import
+            parts.append(Part(kind, n, MISSING))
+    return parts
 
 
 def _conflict_change(item, taken: set) -> Tuple[str, str]:
@@ -353,6 +455,11 @@ def _staged_group(lib: Library, staged: StagedImport, content: LibraryContent) -
         if f.model is not None:
             files.append(_model_part(lib, f, change, models, content))
     g.parts += _once(files)
+    for m in plan.models:
+        change, note = _conflict_change(m, set())
+        if change == RENAME:
+            note = "added as " + _free_file(m.name, set(content.models))
+        g.parts.append(Part("model", m.name, change, note, item=m))
     return g
 
 
@@ -465,6 +572,9 @@ class ApplyReport:
     results: List[ImportResult] = field(default_factory=list)
     errors: List[str] = field(default_factory=list)
     applied: List[StagedImport] = field(default_factory=list)
+    version: Optional[Version] = None              # the one these changes made
+    outside: Optional[Version] = None              # what had changed outside kimport before
+    problem: str = ""                              # why the version could not be kept
 
     def text(self) -> str:
         lines = []
@@ -474,31 +584,61 @@ class ApplyReport:
         for r in self.results:
             lines.append(r.summary())
         lines += self.errors
+        if self.outside:
+            lines.append(f"Version {self.outside.number}: changes made outside kimport, kept first")
+        if self.version:
+            lines.append(f"Version {self.version.number} of {self.library} is in the history")
+        if self.problem:
+            lines.append(f"! This version could not be kept in the history: {self.problem}")
         return "\n".join(lines) or "Nothing to apply."
 
 
-def apply_changes(lib: Library, importer: Importer, staged: List[StagedImport],
+def apply_changes(importer: Importer, staged: List[StagedImport],
                   removals: Dict[str, Component]) -> ApplyReport:
-    """Write the staged changes of one library: removals first, then imports.
-    Raises ``ValueError`` if a conflict has no choice."""
+    """Write the staged changes of the library of ``importer``: removals first, then imports.
+    They make one version of the library. Raises ``ValueError`` if a conflict has no choice."""
+    lib = importer.lib
     waiting = [s.reference for s in staged if s.plan.unresolved()]
     if waiting:
         raise ValueError("conflicts to resolve first: " + ", ".join(waiting))
     report = ApplyReport(lib.name)
-    if removals:
-        comp = Component()
-        for c in removals.values():
-            for kind in KINDS:
-                getattr(comp, kind + "s").extend(
-                    x for x in getattr(c, kind + "s") if x not in getattr(comp, kind + "s"))
-        report.removed = lib.remove(comp)
-    for s in staged:
-        try:
-            importer.check_conflicts(s.plan)   # the library changed: removals above
-            if s.plan.unresolved():
-                raise ValueError("new conflict with the library, review it again")
-            report.results.append(importer.apply(s.plan))
-            report.applied.append(s)
-        except Exception as e:  # noqa: BLE001 - reported, the others go on
-            report.errors.append(f"✗ {s.reference}: {e}")
+    comp = Component()
+    for c in removals.values():
+        for kind in KINDS:
+            getattr(comp, kind + "s").extend(
+                x for x in getattr(c, kind + "s") if x not in getattr(comp, kind + "s"))
+    with lib.change("") as change:
+        if comp:
+            report.removed = lib.remove(comp)
+        for s in staged:
+            try:
+                importer.check_conflicts(s.plan)   # the library changed: removals above
+                if s.plan.unresolved():
+                    raise ValueError("new conflict with the library, review it again")
+                report.results.append(importer.apply(s.plan))
+                report.applied.append(s)
+            except Exception as e:  # noqa: BLE001 - reported, the others go on
+                report.errors.append(f"✗ {s.reference}: {e}")
+        left = lib.present(Component(models=[m for m in comp.models if not any(
+            r.endswith(f" {m}") for r in report.removed)]))
+        if left:                                   # used by a footprint that was replaced since
+            report.removed += lib.remove(left)
+        change.text = _version_text(report, comp)
+    report.version, report.outside, report.problem = (change.version, change.outside,
+                                                      change.problem)
     return report
+
+
+def _version_text(report: ApplyReport, removed: Component) -> str:
+    """What was applied, in one line."""
+    groups: Dict[str, List[str]] = {}
+    for s in report.applied:
+        plan = s.plan
+        what = (f"Back from {plan.from_version}:" if plan.from_version
+                else "Copy of" if plan.from_library else "Import of")
+        groups.setdefault(what, []).append(plan.reference or s.archive)
+    names = removed.symbols or removed.footprints or removed.models
+    if report.removed and names:
+        groups["Removal of"] = names
+    text = "; ".join(f"{what} {short_list(names)}" for what, names in groups.items())
+    return text[:1].upper() + text[1:] or "Unfinished change"

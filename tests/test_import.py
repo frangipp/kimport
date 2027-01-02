@@ -117,7 +117,7 @@ def test_conflict_policies(lib, dl, tmp_path):
 
     res = import_archive(z, lib, policy="replace")
     assert sorted(lib.symbol_names()) == ["MYPART", "MYPART_1"]
-    assert res.backup_dir and (res.backup_dir / "MyLib.kicad_sym").is_file()
+    assert [v.text for v in lib.versions.all()][-1] == "Import of MYPART"
 
 
 def test_ambiguous_footprint_is_reported(lib, dl):

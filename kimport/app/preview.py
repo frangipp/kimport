@@ -19,8 +19,9 @@ from kimport.importing.plan import FootprintItem, ImportPlan
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
 from kimport.kicad.scene import Scene, board_around, board_edge, read_glb
-from kimport.kicad.sexpr import dumps
+from kimport.kicad.sexpr import Node, dumps
 from kimport.libraries.library import Library
+from kimport.libraries.versions import Tree, Versions
 from kimport.standard import engine as standardize
 
 
@@ -104,6 +105,34 @@ class Previewer:
             with self._files_lock:         # several drawings are made at the same time
                 sym_file, pretty = self._plan_files(plan, revision, original)
             self._cache[key] = self._draw(kind, sym_file if kind == "symbol" else pretty, name)
+        return self._cache[key]
+
+    def version_item(self, versions: Versions, tree: Tree, kind: str, name: str
+                     ) -> Optional[bytes]:
+        """SVG of a symbol or footprint as it was in a version of a library (``tree``). None if
+        it was not there."""
+        todo: List[Tuple[str, Node]] = []          # a symbol with the ones it derives from
+        wanted: Optional[str] = name
+        while wanted is not None and (kind, wanted) in tree and all(n != wanted for n, _ in todo):
+            node = versions.node(kind, tree[kind, wanted])
+            todo.insert(0, (wanted, node))
+            wanted = ki.symbol_extends(node) if kind == "symbol" else None
+        if not todo:
+            return None
+        key = ("version", kind, name, *(tree[kind, n] for n, _ in todo))
+        if key not in self._cache:
+            base = self._out_dir()
+            base.mkdir(parents=True)
+            if kind == "symbol":
+                lib = ki.new_symbol_lib()
+                lib.extend(node for _, node in todo)
+                src = base / "version.kicad_sym"
+                src.write_text(dumps(lib), encoding="utf-8")
+            else:
+                src = base / "version.pretty"
+                src.mkdir()
+                (src / f"{name}.kicad_mod").write_text(dumps(todo[0][1]), encoding="utf-8")
+            self._cache[key] = self._draw(kind, src, name)
         return self._cache[key]
 
     def scene(self, plan: ImportPlan, item: FootprintItem, original: bool = False) -> Scene:

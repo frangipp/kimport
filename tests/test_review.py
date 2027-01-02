@@ -1,5 +1,6 @@
 """Staged changes, review tree, conflict choices and one row per archive."""
 
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -7,10 +8,10 @@ import pytest
 
 import fixtures as fx
 from kimport.app.config import Config
-from kimport.importing import catalog, review
+from kimport.importing import catalog, restore, review
 from kimport.importing.importer import Importer, import_archive
 from kimport.kicad import items as ki
-from kimport.kicad.sexpr import parse
+from kimport.kicad.sexpr import dumps, parse
 from kimport.libraries.library import Component
 from kimport.libraries.profile import LibraryProfile
 
@@ -66,7 +67,7 @@ def test_staged_import_writes_nothing_until_applied(cfg, dl):
         ("symbol", review.ADD), ("footprint", review.ADD), ("model", review.ADD)}
     assert review.totals(groups)[(review.ADD, "model")] == 1
 
-    rep = review.apply_changes(lib, Importer(lib), changes.imports_for("A"), {})
+    rep = review.apply_changes(Importer(lib), changes.imports_for("A"), {})
     assert rep.applied == [s] and not rep.errors
     assert lib.symbol_names() == ["TPS62130RGTR"]
 
@@ -84,7 +85,7 @@ def test_conflicts_need_a_choice_per_item(cfg, dl, tmp_path):
     assert review.unresolved(groups) == 2
     assert [g.title for g in review.filter_groups(groups, mode="conflicts")] == ["MYPART"]
     with pytest.raises(ValueError, match="conflicts to resolve"):
-        review.apply_changes(lib, Importer(lib), [s], {})
+        review.apply_changes(Importer(lib), [s], {})
 
     sym = next(p for p in staged.conflicts if p.kind == "symbol")
     fp = next(p for p in staged.conflicts if p.kind == "footprint")
@@ -99,7 +100,7 @@ def test_conflicts_need_a_choice_per_item(cfg, dl, tmp_path):
     # The existing footprint shows that it will be overwritten.
     assert next(p for p in existing.parts if p.kind == "footprint").change == review.REPLACED
 
-    rep = review.apply_changes(lib, Importer(lib), [s], {})
+    rep = review.apply_changes(Importer(lib), [s], {})
     assert not rep.errors
     assert sorted(lib.symbol_names()) == ["MYPART", "MYPART_1"]
     assert lib.footprint_names() == ["SOT-23-3"]
@@ -145,7 +146,7 @@ def test_removal_of_selected_parts_only(cfg, dl):
     assert changes.count("A") == 1
     assert [x.title for x in review.filter_groups([g], mode="changes")] == ["TPS62130RGTR"]
 
-    rep = review.apply_changes(lib, Importer(lib), [], changes.removals["A"])
+    rep = review.apply_changes(Importer(lib), [], changes.removals["A"])
     assert lib.symbol_names() == [] and lib.footprint_names() == ["QFN50P300X300X100-17N"]
     assert (lib.model_dir / "TPS62130RGTR.step").is_file()
     assert rep.removed == ["symbol A:TPS62130RGTR"]
@@ -162,7 +163,7 @@ def test_removal_and_import_in_one_apply(cfg, dl, tmp_path):
     for item in s.plan.items:
         item.resolution = "rename"
     # Removed first: the conflicts disappear and the new version keeps its name.
-    rep = review.apply_changes(lib, Importer(lib), [s], changes.removals["A"])
+    rep = review.apply_changes(Importer(lib), [s], changes.removals["A"])
     assert not rep.errors
     assert lib.symbol_names() == ["MYPART"]
     assert "VIN" in lib.sym_file.read_text()
@@ -221,7 +222,7 @@ def test_parent_of_a_remaining_symbol_is_not_removed(cfg):
     assert {n: groups[n].parts[0].change for n in groups} == {
         "BASE": review.IN_USE, "MID": review.IN_USE, "LEAF": review.UNCHANGED}
     assert groups["BASE"].parts[0].note == "kept: parent of MID"
-    review.apply_changes(lib, Importer(lib), [], changes.removals["A"])
+    review.apply_changes(Importer(lib), [], changes.removals["A"])
     assert lib.symbol_names() == ["BASE", "MID", "LEAF"]
 
     # With all its derived symbols, the parent goes too.
@@ -236,6 +237,117 @@ def test_copy_of_a_derived_symbol_brings_its_parent(cfg):
     assert [s.name for s in plan.symbols] == ["BASE", "LEAF"]
 
 
+def test_what_was_removed_outside_kimport_is_missing(lib, dl):
+    """Even if the history of the library began after."""
+    import_archive(fx.generic(dl), lib)
+    import_archive(fx.samacsys(dl), lib)
+    shutil.rmtree(lib.meta_dir / "versions")               # imported by a former kimport
+    (lib.fp_dir / "SOT-23-3.kicad_mod").unlink()
+
+    def parts():
+        groups = review.build_review(lib, catalog.history_entries({lib.name: lib}),
+                                     review.ChangeSet())
+        return {(p.kind, p.name): p.change for g in groups for p in g.parts}, groups
+
+    changes, groups = parts()
+    assert changes["footprint", "SOT-23-3"] == review.MISSING
+    assert list(changes.values()).count(review.MISSING) == 1
+    (group,) = [g for g in groups if g.change == review.MISSING]
+    assert group.component.footprints == [] and not group.changed
+    # What kimport removed is not missing.
+    lib.remove(Component(footprints=["QFN50P300X300X100-17N"]))
+    assert ("footprint", "QFN50P300X300X100-17N") not in parts()[0]
+    # Imported again: nothing is missing any more.
+    import_archive(fx.generic(dl), lib)
+    assert parts()[0]["footprint", "SOT-23-3"] == review.UNCHANGED
+
+
+def test_put_back_then_removed_outside_kimport(lib, dl):
+    component = import_archive(fx.generic(dl), lib).component
+    lib.remove(component)
+    imp = Importer(lib)
+    res = restore.undo(imp, lib.versions.all()[-1])
+    review.apply_changes(imp, [review.StagedImport(lib.name, p) for p in res.plans], {})
+    (lib.fp_dir / "SOT-23-3.kicad_mod").unlink()
+    (group,) = review.build_review(lib, catalog.history_entries({lib.name: lib}),
+                                   review.ChangeSet())
+    assert group.change == review.MISSING
+
+
+def _hand_made(lib):
+    """A library that was there before kimport: a whole component, and a footprint alone."""
+    lib.ensure()
+    lib.write_symbols(ki.top_symbols(parse(fx.sym("HAND", f"{lib.name}:F"))), "20241209")
+    lib.write_footprint(parse(fx.fp("F", "../libs/MyLib3D/F.step")), "F")
+    lib.write_footprint(parse(fx.fp("ALONE")), "ALONE")
+    (lib.model_dir / "F.step").write_text("model")
+    lib.versions.keep_outside()
+
+
+def _seen(lib):
+    content = review.LibraryContent.read(lib)
+    content.lost = review.Lost.read(lib)
+    groups = review.build_review(lib, catalog.history_entries({lib.name: lib}),
+                                 review.ChangeSet(), content)
+    return {g.title: (g.change, [(p.kind, p.name) for p in g.parts if p.change == review.MISSING])
+            for g in groups}, groups
+
+
+def test_what_a_hand_made_component_has_lost(lib, dl):
+    _hand_made(lib)
+    whole = {"HAND": (review.UNCHANGED, []), "ALONE": (review.UNCHANGED, [])}
+    assert _seen(lib)[0] == whole
+    footprint, model = lib.fp_dir / "F.kicad_mod", lib.model_dir / "F.step"
+    text = footprint.read_text()
+    footprint.unlink()                                     # no version has this yet
+    assert _seen(lib)[0]["HAND"] == (review.MISSING, [("footprint", "F")])
+    lib.versions.keep_outside()
+    model.unlink()
+    lib.versions.keep_outside()
+    import_archive(fx.generic(dl), lib)                    # it stays incomplete after an "Apply"
+    assert _seen(lib)[0]["HAND"] == (review.MISSING, [("footprint", "F"), ("model", "F.step")])
+    footprint.write_text(text)
+    lib.versions.keep_outside()
+    assert _seen(lib)[0]["HAND"] == (review.MISSING, [("model", "F.step")])
+    model.write_text("model")
+    assert _seen(lib)[0]["HAND"] == whole["HAND"]
+
+
+def test_a_hand_made_component_removed_outside_kimport(lib, dl):
+    """It is told until the next "Apply": it may be what the user wanted."""
+    _hand_made(lib)
+    import_archive(fx.generic(dl), lib)
+    (lib.fp_dir / "ALONE.kicad_mod").unlink()
+    lib.sym_file.write_text(dumps(ki.new_symbol_lib()))
+    lib.versions.keep_outside()
+    seen, groups = _seen(lib)
+    assert seen == {"F": (review.MISSING, [("symbol", "HAND")]),
+                    "ALONE": (review.MISSING, [("footprint", "ALONE")]),
+                    "MYPART": (review.MISSING, [("symbol", "MYPART")])}
+    alone = next(g for g in groups if g.title == "ALONE")
+    assert not alone.component and alone.origin == review.MANUAL
+    import_archive(fx.samacsys(dl), lib)
+    seen = _seen(lib)[0]
+    assert "ALONE" not in seen and seen["F"] == (review.UNCHANGED, [])
+
+
+def test_what_kimport_removed_is_not_missing(lib):
+    _hand_made(lib)
+    lib.remove(Component(footprints=["F", "ALONE"]))
+    assert _seen(lib)[0] == {"HAND": (review.UNCHANGED, []),
+                             "F.step": (review.UNCHANGED, [])}
+
+
+def test_an_imported_component_removed_whole(lib, dl):
+    component = import_archive(fx.generic(dl), lib).component
+    for f in component.footprints:
+        (lib.fp_dir / f"{f}.kicad_mod").unlink()
+    (lib.model_dir / "SOT-23-3.step").unlink()
+    lib.sym_file.write_text(dumps(ki.new_symbol_lib()))
+    ((title, (_, missing)),), (group,) = (lambda s, g: (s.items(), g))(*_seen(lib))
+    assert title == "MYPART" and len(missing) == 3 and group.origin == review.KIMPORT
+
+
 def test_a_shared_3d_model_is_shown_once(cfg, dl):
     lib = cfg.library("A")
     changes = review.ChangeSet()
@@ -246,7 +358,7 @@ def test_a_shared_3d_model_is_shown_once(cfg, dl):
         return [(p.name, p.change) for p in group.parts if p.kind == "model"]
 
     assert models() == [("F.step", review.ADD)]
-    review.apply_changes(lib, Importer(lib), [s], {})
+    review.apply_changes(Importer(lib), [s], {})
     changes.unstage(s)
     (lib.model_dir / "F.step").write_text("another one")
     node = parse((lib.fp_dir / "F.kicad_mod").read_text(encoding="utf-8"))

@@ -13,6 +13,7 @@ reuses the whole import path.
 from __future__ import annotations
 
 import copy
+import filecmp
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -23,7 +24,7 @@ from kimport.importing.reader import read_archive
 from kimport.importing.sources import SourceInfo
 from kimport.kicad import items as ki
 from kimport.kicad.kicadcli import KicadCli
-from kimport.kicad.sexpr import Node, SExprError, parse_file
+from kimport.kicad.sexpr import Node, QStr, SExprError, parse_file
 from kimport.libraries.library import Component, Library, same_item
 
 
@@ -79,7 +80,7 @@ class Importer:
 
     def check_conflicts(self, plan: ImportPlan) -> None:
         """(Re)compute the plan's conflicts with the target library."""
-        for item in plan.symbols + plan.footprints:
+        for item in plan.items:
             item.conflict = None
         existing_syms = {}
         if self.lib.sym_file.exists():
@@ -99,6 +100,11 @@ class Importer:
                     f.conflict = "identical" if same_item(old, self._final_fp(f)) else "different"
                 except (SExprError, ValueError):
                     f.conflict = "different"
+        for m in plan.models:
+            path = self.lib.model_dir / m.name
+            if path.exists():
+                m.conflict = ("identical" if filecmp.cmp(m.file, path, shallow=False)
+                              else "different")
 
     # ======================================================== transformation
     def _final_symbol(self, plan: ImportPlan, s: SymbolItem) -> Node:
@@ -125,16 +131,35 @@ class Importer:
         for item in plan.items:
             if item.resolution is not None and item.resolution not in POLICIES:
                 raise ValueError(f"unknown policy: {item.resolution}")
-        lib = self.lib
-        res = ImportResult(plan, library=lib.name)
-        lib.begin()
-        renamed = self._write_footprints(plan, res)
-        self._write_symbols(plan, res, renamed)
-        res.backup_dir = lib.last_backup_dir
-        if res.backup_dir:
-            res.backup_text = lib.display(res.backup_dir)
-        self._log(plan, res)
+        res = ImportResult(plan, library=self.lib.name)
+        with self.lib.change(f"{'Copy' if plan.from_library else 'Import'} of {plan.reference}"):
+            self._write_models(plan, res)
+            renamed = self._write_footprints(plan, res)
+            self._write_symbols(plan, res, renamed)
+            self._log(plan, res)
         return res
+
+    def _write_models(self, plan: ImportPlan, res: ImportResult) -> None:
+        """Write the 3D files that come back by themselves. The footprints of the plan follow a
+        file that got another name."""
+        lib = self.lib
+        for m in plan.models:
+            policy = m.resolution if m.conflict == "different" else None
+            if m.conflict == "identical":
+                res.skipped.append(f"3D model {m.name} (already present, identical)")
+                res.component.models.append(m.name)
+                continue
+            if policy == "skip":
+                res.skipped.append(f"3D model {m.name} (already exists, kept)")
+                continue
+            path = lib.add_model(m.file, m.name, overwrite=(policy == "replace"))
+            res.component.models.append(path.name)
+            res.written.append(f"3D model {path.name}")
+            if path.name != m.name:
+                old, new = lib.model_ref(lib.model_dir / m.name), lib.model_ref(path)
+                for node in (x for f in plan.footprints for x in ki.footprint_models(f.node)):
+                    if str(node[1]) == old:
+                        node[1] = QStr(new)
 
     def _write_footprints(self, plan: ImportPlan, res: ImportResult) -> Dict[str, str]:
         """Write the footprints and their 3D models. Returns the footprints that got another
@@ -214,7 +239,8 @@ class Importer:
     def _log(self, plan: ImportPlan, res: ImportResult) -> None:
         """Add the import to the history of the library."""
         self.lib.log({
-            "action": "copy" if plan.from_library else "import",
+            "action": ("restore" if plan.from_version else "copy" if plan.from_library
+                       else "import"),
             "archive": plan.archive.name,
             "archive_path": str(plan.archive) if plan.sha256 else None,
             "sha256": plan.sha256,
@@ -229,7 +255,6 @@ class Importer:
             "skipped": res.skipped,
             "warnings": plan.warnings + pinout.unlinked(plan) + pinout.errors(plan),
             "choices": {x.name: x.resolution for x in plan.items if x.conflict == "different"},
-            "backup": str(res.backup_dir) if res.backup_dir else None,
         })
 
 

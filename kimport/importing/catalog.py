@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from kimport.importing.archive import ArchiveError
 from kimport.importing.importer import Importer
@@ -35,6 +35,7 @@ class Entry:
     date: str = ""
     archive_path: Optional[str] = None
     component: Component = field(default_factory=Component)
+    removed: Component = field(default_factory=Component)     # its items that kimport removed
     detail: str = ""                     # text of the log
 
 
@@ -82,6 +83,8 @@ def history_entries(libraries: Dict[str, Library]) -> List[Entry]:
         present = None
         for e in lib.history():
             action = e.get("action", "import")
+            if action in ("remove", "restore"):
+                _track_removed(found.values(), lib.name, e)
             if action not in ("import", "copy", "forget"):
                 continue
             comp = (Component.from_dict(e["items"]) if "items" in e
@@ -114,6 +117,21 @@ def history_entries(libraries: Dict[str, Library]) -> List[Entry]:
             found.pop(key, None)  # keep the latest one, at its place in time
             found[key] = entry
     return sorted(found.values(), key=lambda x: x.date)
+
+
+def _track_removed(entries: Iterable[Entry], library: str, line: Dict) -> None:
+    """What kimport removed, then put back. The rest that is not there any more was removed
+    outside kimport."""
+    items = Component.from_dict(line.get("items") or {})
+    for entry in entries:
+        if entry.library != library:
+            continue
+        for kind in ("symbols", "footprints", "models"):
+            names, moved = getattr(entry.removed, kind), getattr(items, kind)
+            if line["action"] == "remove":
+                names += [n for n in getattr(entry.component, kind) if n in moved]
+            else:
+                names[:] = [n for n in names if n not in moved]
 
 
 # ----------------------------------------------------------------- operations

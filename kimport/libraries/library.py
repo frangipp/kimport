@@ -8,17 +8,20 @@ by the library name). By default::
       <name>.kicad_sym     all the symbols
       <name>.pretty/       one .kicad_mod file per footprint
       <name>3D/            3D models (.step)
-      .kimport/            import history and backups
+      .kimport/            history of the imports, versions, trash
 
 The 3D model paths written in the footprints are relative to the KiCad project
 folder (KiCad resolves a relative path from the project folder).
 
-All writes are atomic (temporary file, then rename), and every file that is
-changed or removed is first backed up in ``.kimport/backups``.
+All writes are atomic (temporary file, then rename), and what the library held before a change
+is kept in its versions (``versions.py``): see :meth:`Library.change`. The two operations that
+only write names and paths again, ``relocate`` and ``relink_models``, copy the files in
+``.kimport/backups`` instead.
 """
 
 from __future__ import annotations
 
+import contextlib
 import filecmp
 import json
 import os
@@ -26,12 +29,14 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from kimport.files import atomic_write, free_path, is_inside, norm_path
 from kimport.kicad import items as ki
 from kimport.kicad.sexpr import Node, QStr, dumps, head, parse_file
+from kimport.libraries.backups import short_list
 from kimport.libraries.profile import LibraryProfile, display_path
+from kimport.libraries.versions import APPLY, OUTSIDE, OUTSIDE_TEXT, Version, Versions
 
 
 @dataclass
@@ -54,6 +59,29 @@ class Component:
                    list(d.get("models", [])))
 
 
+@dataclass
+class Sizes:
+    """Room taken on the disk by a library, in bytes."""
+    symbols: int = 0
+    footprints: int = 0
+    models: int = 0
+    history: int = 0                           # its versions
+    leftovers: int = 0                         # backups and trash, for the whole root folder
+
+    @property
+    def files(self) -> int:
+        return self.symbols + self.footprints + self.models
+
+
+@dataclass
+class Change:
+    """What is written between two versions of the library."""
+    text: str
+    version: Optional[Version] = None          # once it is kept (None if nothing has changed)
+    outside: Optional[Version] = None          # what had changed outside kimport before
+    problem: str = ""                          # why the new version could not be kept
+
+
 class Library:
     def __init__(self, profile: LibraryProfile, project_dir: Optional[Path] = None):
         self.profile = profile
@@ -61,6 +89,7 @@ class Library:
         self.name = profile.name
         self.project_dir = Path(project_dir).expanduser() if project_dir else None
         self._backup_dir: Optional[Path] = None
+        self._change: Optional[Change] = None
 
     # ------------------------------------------------------------ paths
     @property
@@ -79,6 +108,19 @@ class Library:
         """Symbol file, footprint folder, 3D model folder."""
         return self.sym_file, self.fp_dir, self.model_dir
 
+    def sizes(self) -> Sizes:
+        def size(path: Path) -> int:
+            files = path.rglob("*") if path.is_dir() else [path]
+            return sum(p.stat().st_size for p in files if p.is_file())
+
+        def own(folder: Path) -> int:          # its files, not those of a library inside
+            return sum(p.stat().st_size for p in folder.iterdir() if p.is_file()
+                       ) if folder.is_dir() else 0
+
+        return Sizes(size(self.sym_file), own(self.fp_dir), own(self.model_dir),
+                     self.versions.size(),
+                     size(self.meta_dir / "backups") + size(self.meta_dir / "trash"))
+
     @property
     def meta_dir(self) -> Path:
         return self.root / ".kimport"
@@ -86,6 +128,10 @@ class Library:
     @property
     def history_file(self) -> Path:
         return self.meta_dir / f"{self.name}.history.jsonl"
+
+    @property
+    def versions(self) -> Versions:
+        return Versions(self)
 
     def display(self, p: Path) -> str:
         return display_path(p, self.project_dir)
@@ -140,7 +186,29 @@ class Library:
                 return p
         return None
 
-    # ------------------------------------------------------------ backups
+    # ------------------------------------------------------------ versions and backups
+    @contextlib.contextmanager
+    def change(self, text: str) -> Iterator[Change]:
+        """Everything written inside makes one version of the library. Inside another change,
+        it is a part of it.
+
+        What the library holds is kept first: if that fails, nothing is written. If the change
+        fails halfway, what it has written is kept too."""
+        if self._change is not None:
+            yield self._change
+            return
+        self.ensure()
+        change = Change(text, outside=self.versions.save(OUTSIDE, OUTSIDE_TEXT))
+        self._change = change
+        try:
+            yield change
+        finally:
+            self._change = None
+            try:
+                change.version = self.versions.save(APPLY, change.text)
+            except (OSError, ValueError) as e:     # found as an outside change the next time
+                change.problem = str(e)
+
     def _backup(self, p: Path) -> None:
         if not p.exists():
             return
@@ -156,13 +224,9 @@ class Library:
         shutil.copy2(p, dst)
 
     def begin(self) -> None:
-        """Start a transaction (one backup folder per operation)."""
+        """One backup folder per operation (``relocate``, ``relink_models``)."""
         self._backup_dir = None
         self.ensure()
-
-    @property
-    def last_backup_dir(self) -> Optional[Path]:
-        return self._backup_dir
 
     # ------------------------------------------------------------ writes
     def write_symbols(self, symbols: List[Node], src_version: str,
@@ -181,12 +245,10 @@ class Library:
         self._save_symbols(lib)
 
     def _save_symbols(self, lib: Node) -> None:
-        self._backup(self.sym_file)
         atomic_write(self.sym_file, dumps(lib))
 
     def write_footprint(self, fp: Node, name: str) -> Path:
         path = self.fp_dir / f"{name}.kicad_mod"
-        self._backup(path)
         atomic_write(path, dumps(fp))
         return path
 
@@ -199,9 +261,7 @@ class Library:
                 self._fix_case(dst)
             if same:
                 return dst
-            if overwrite:
-                self._backup(dst)
-            else:
+            if not overwrite:
                 dst = free_path(dst)
         tmp = dst.with_name(dst.name + ".kimport-tmp")
         shutil.copy2(src, tmp)
@@ -215,15 +275,17 @@ class Library:
         if path.name not in names:
             for name in names:
                 if name.lower() == path.name.lower():
-                    self._backup(path.with_name(name))
                     os.replace(path.with_name(name), path)
                     return
 
     def remove(self, comp: Component) -> List[str]:
         """Remove a component: symbols (except those a remaining symbol derives from),
-        footprints, and the 3D models no other footprint uses. Everything is backed up
-        before removal."""
-        self.begin()
+        footprints, and the 3D models no other footprint uses."""
+        names = comp.symbols or comp.footprints or comp.models
+        with self.change("Removal of " + short_list(names)):
+            return self._remove(comp)
+
+    def _remove(self, comp: Component) -> List[str]:
         removed: List[str] = []
         if comp.symbols:
             lib = self.load_symbols()
@@ -238,18 +300,15 @@ class Library:
         for f in comp.footprints:
             p = self.fp_dir / f"{f}.kicad_mod"
             if p.is_file():
-                self._backup(p)
                 p.unlink()
                 removed.append(f"footprint {self.name}:{f}")
         used = self._models_in_use()
         for m in comp.models:
             p = self.model_dir / m
             if p.is_file() and m.lower() not in used:
-                self._backup(p)
                 p.unlink()
                 removed.append(f"3D model {m}")
-        self.log({"action": "remove", "items": comp.to_dict(), "removed": removed,
-                  "backup": str(self._backup_dir) if self._backup_dir else None})
+        self.log({"action": "remove", "items": comp.to_dict(), "removed": removed})
         return removed
 
     def _models_in_use(self) -> set:
@@ -325,17 +384,19 @@ class Library:
                 if fp.startswith(self.name + ":"):
                     ki.set_property(s, "Footprint", new.name + fp[len(self.name):])
             new.begin()
+            new._backup(new.sym_file)
             new._save_symbols(lib)
             if new.history_file.exists():  # the history follows the new name
                 entries = [dict(e, library=new.name) for e in new._read_history(new.history_file)]
                 atomic_write(new.history_file, "".join(
                     json.dumps(e, ensure_ascii=False) + "\n" for e in entries))
         new.relink_models()
+        self.versions.copy_to(new.versions)
         return done
 
     def delete_files(self, keep: Iterable["Library"] = ()) -> List[str]:
         """Take the library's files out of the folder (symbols, footprints, 3D
-        models, history), then the folders left empty.
+        models, history, versions), then the folders left empty.
 
         Nothing is erased: everything is moved to ``.kimport/trash/<date>`` (a
         folder may hold files added by hand). Always kept: a path shared with a
@@ -347,10 +408,11 @@ class Library:
         never = [root, norm_path(self.meta_dir)] + ([norm_path(self.project_dir)] if self.project_dir else [])
         trash = self.meta_dir / "trash" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         deleted = []
-        for p in (*self.paths(), self.history_file):
+        records = (self.history_file, self.versions.file)
+        for p in (*self.paths(), *records):
             n = norm_path(p)
-            if p == self.history_file:
-                pass  # the history is in .kimport: the only file allowed there
+            if p in records:
+                pass  # in .kimport: the only files allowed there
             elif (not is_inside(n, root) or any(is_inside(q, n) for q in never)
                   or is_inside(n, never[1])):
                 continue

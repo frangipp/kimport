@@ -7,6 +7,8 @@ each symbol, footprint and 3D model. The panel on the right shows the selected
 component: a small drawing of it, the choice for each conflict, and the parts
 to remove. Nothing is written before "Apply".
 
+"History…" shows the versions of the library (``history_panel``) in place of the tree.
+
 The page reads the session, changes the marks and choices of the change set itself, then
 calls ``window.refresh``. It calls the window for the rest (unstage,
 discard_changes, apply_changes, request_preview).
@@ -25,6 +27,7 @@ from window.controls.dialogs import ask
 from window.controls.drawings import SvgView, tree_icons
 from window.controls.theme import Dark, dress, set_enabled
 from window.controls.widgets import DropDown, LogView, ScrolledPage
+from window.pages.history_panel import HistoryPanel, contents
 
 if TYPE_CHECKING:
     from window.main_window import MainFrame
@@ -47,6 +50,7 @@ CHANGE_LABEL = {
     review.IN_USE: "kept",
     review.KEEP: "= existing one kept",
     review.IDENTICAL: "= already there",
+    review.MISSING: "⚠ missing: removed outside kimport",
     review.UNCHANGED: "",
 }
 GROUP_LABEL = {
@@ -55,6 +59,7 @@ GROUP_LABEL = {
     review.IDENTICAL: "= nothing new",
     review.REMOVE: "− removal",
     review.REPLACED: "↻ partly replaced",
+    review.MISSING: "⚠ incomplete",
     review.UNCHANGED: "",
 }
 CHOICES = (("replace", "Replace the existing one"),
@@ -78,7 +83,11 @@ class ReviewPage(wx.Panel):
         self.rows: Optional[list] = None       # what the tree shows
         self.chips: Optional[list] = None      # what the totals show
         self.filling = False
-        v = wx.BoxSizer(wx.VERTICAL)
+        outer = wx.BoxSizer(wx.VERTICAL)
+        self.history_panel = HistoryPanel(self, session, window, self.close_history)
+        self.history_panel.Hide()
+        outer.Add(self.history_panel, 4, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.main = v = wx.BoxSizer(wx.VERTICAL)       # hidden while the history is shown
 
         # Totals, as coloured chips.
         self.totals = wx.WrapSizer(wx.HORIZONTAL)
@@ -86,6 +95,10 @@ class ReviewPage(wx.Panel):
         self.others = wx.StaticText(self, label="")
         self.others.SetForegroundColour(Dark.MUTED)
         v.Add(self.others, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        self.outside = wx.StaticText(self, label="", style=wx.ST_ELLIPSIZE_END)
+        self.outside.SetForegroundColour(Dark.WARN)
+        self.outside.Hide()
+        v.Add(self.outside, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
 
         filters = wx.BoxSizer(wx.HORIZONTAL)
         self.search = wx.SearchCtrl(self)
@@ -128,18 +141,23 @@ class ReviewPage(wx.Panel):
         self.resolve_btn.Bind(wx.EVT_BUTTON, self.on_resolve_menu)
         self.discard_btn = wx.Button(self, label="Discard changes")
         self.discard_btn.Bind(wx.EVT_BUTTON, lambda e: self.on_discard())
+        self.history_btn = wx.Button(self, label="History…")
+        self.history_btn.SetToolTip("See every change of the library, undo one, or go back to a "
+                                    "version")
+        self.history_btn.Bind(wx.EVT_BUTTON, lambda e: self.open_history())
         self.apply_btn = wx.Button(self, label="Apply changes")
         self.apply_btn.Bind(wx.EVT_BUTTON, lambda e: self.window.apply_changes())
-        for b in (self.remove_btn, self.resolve_btn, self.discard_btn):
+        for b in (self.remove_btn, self.resolve_btn, self.discard_btn, self.history_btn):
             row.Add(b, 0, wx.RIGHT, 6)
         row.AddStretchSpacer()
         row.Add(self.apply_btn, 0)
         v.Add(row, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.TOP, 8)
+        outer.Add(v, 4, wx.EXPAND)
 
         self.log = LogView(self)
         self.log.SetMinSize(self.FromDIP(wx.Size(-1, 90)))
-        v.Add(self.log, 1, wx.EXPAND | wx.ALL, 8)
-        self.SetSizer(v)
+        outer.Add(self.log, 1, wx.EXPAND | wx.ALL, 8)
+        self.SetSizer(outer)
 
     # ================================================================ state
     @property
@@ -152,6 +170,9 @@ class ReviewPage(wx.Panel):
 
     def refresh(self) -> None:
         """Rebuild the tree from the library and the pending changes."""
+        if self.history_panel.IsShown():
+            self.history_panel.refresh()
+            return                             # the rest is redrawn when the panel closes
         try:
             self.groups = self.session.review_groups()
         except (OSError, ValueError) as e:
@@ -160,8 +181,52 @@ class ReviewPage(wx.Panel):
         self.by_key = {g.key: g for g in self.groups}
         self._fill_tree()
         self._fill_totals()
+        self._show_outside()
         self.update_buttons()
         self.show_inspector()
+
+    def _show_outside(self) -> None:
+        """Tell what KiCad or the user changed since the last "Apply"."""
+        version = self.session.outside.get(self.lib_name)
+        text = (f"⚠ Changed outside kimport: {contents(version)}, kept as version "
+                f"{version.number}. \"History…\" can undo it." if version else "")
+        if text != self.outside.GetLabel():
+            self.outside.SetLabel(text)
+            self.outside.Show(bool(text))
+            self.Layout()
+
+    # ================================================================ history
+    def open_history(self) -> None:
+        self.history_panel.open()
+        self._show_history(True)
+
+    def close_history(self) -> None:
+        if self.history_panel.IsShown():
+            self._show_history(False)
+            self.refresh()
+
+    def _show_history(self, on: bool) -> None:
+        """In one drawing, like the results of a search in the Import step."""
+        self.Freeze()
+        try:
+            self.history_panel.Show(on)
+            self.GetSizer().Show(self.main, not on, recursive=True)
+            for text in (self.others, self.outside):
+                text.Show(not on and bool(text.GetLabel()))
+            self.Layout()
+        finally:
+            self.Thaw()
+        self.Refresh()
+
+    def show_component(self, key: str) -> None:
+        """Select a component, whatever the filter was."""
+        self.search.ChangeValue("")
+        self.mode.SetSelection(0)
+        self.filling = True
+        self.tree.UnselectAll()
+        self.filling = False
+        self.shown_key = key
+        self.window.refresh()
 
     def _filter(self) -> None:
         """Another filter: only the tree changes, the rest of the page would blink."""
@@ -183,7 +248,10 @@ class ReviewPage(wx.Panel):
         """Lines of the tree: key, text, icon, colour, bold, and the same for the parts."""
         rows = []
         for g in self._filtered():
-            tag = "  ".join(filter(None, (GROUP_LABEL.get(g.change, ""),
+            state = GROUP_LABEL.get(g.change, "")
+            if g.change == review.MISSING and not g.component:
+                state = "⚠ removed outside kimport"
+            tag = "  ".join(filter(None, (state,
                                           "✗ pins do not match" if g.pin_errors else "",
                                           "⚠ footprint to choose" if g.unlinked else "")))
             label = g.title + (f"    {tag}" if tag else "") + (
@@ -301,7 +369,8 @@ class ReviewPage(wx.Panel):
             "Nothing to apply" if not count else "Write these changes to the library")
         set_enabled(self.resolve_btn, bool(conflicts))
         set_enabled(self.discard_btn, bool(count))
-        set_enabled(self.remove_btn, any(g.origin != review.STAGED
+        set_enabled(self.history_btn, self.session.has_history())
+        set_enabled(self.remove_btn, any(g.origin != review.STAGED and g.component
                                          and not self.changes.marked(name, g.key)
                                          for g in self.selected_groups()))
         self.Layout()
@@ -377,7 +446,8 @@ class ReviewPage(wx.Panel):
     def resolve_all(self, value: str) -> None:
         for g in self.groups:
             for p in g.conflicts:
-                p.item.resolution = value
+                if p.item is not None:         # a 3D model follows its footprint
+                    p.item.resolution = value
         self.window.refresh()
 
     def on_discard(self) -> None:
@@ -416,7 +486,9 @@ class ReviewPage(wx.Panel):
         title.SetFont(title.GetFont().Bold().Larger())
         title.SetForegroundColour(Dark.FG)
         sizer.Add(title, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
-        origin = wx.StaticText(panel, label=ORIGIN_LABEL[g.origin]
+        restored = g.staged is not None and g.staged.plan.from_version
+        origin = wx.StaticText(panel, label=("Restored, not written yet" if restored
+                                             else ORIGIN_LABEL[g.origin])
                                + (f"  ·  {g.subtitle}" if g.subtitle else ""))
         origin.SetForegroundColour(Dark.MUTED)
         origin.Wrap(self.FromDIP(330))
@@ -429,7 +501,8 @@ class ReviewPage(wx.Panel):
 
         previews = wx.BoxSizer(wx.HORIZONTAL)
         for kind in ("symbol", "footprint"):
-            part = next((p for p in g.parts if p.kind == kind), None)
+            part = next((p for p in g.parts if p.kind == kind and p.change != review.MISSING),
+                        None)
             if part is None:
                 continue
             # Like in KiCad: symbols on paper, footprints on a dark board.
@@ -484,7 +557,8 @@ class ReviewPage(wx.Panel):
             sizer.Add(warn, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
         for w in g.unlinked + g.staged.plan.warnings:
             self._note(panel, sizer, "! " + w, Dark.WARN)
-        cancel = wx.Button(panel, label="Cancel this import")
+        cancel = wx.Button(panel, label="Cancel this restoration" if g.staged.plan.from_version
+                           else "Cancel this import")
         cancel.Bind(wx.EVT_BUTTON, lambda e: self.window.unstage([g.staged]))
         sizer.Add(cancel, 0, wx.ALL, 10)
 
@@ -499,7 +573,7 @@ class ReviewPage(wx.Panel):
             head.SetForegroundColour(Dark.CHANGES[review.REMOVE])
             sizer.Add(head, 0, wx.LEFT | wx.RIGHT, 10)
         for p in g.parts:
-            if marked:
+            if marked and p.change != review.MISSING:
                 box = wx.CheckBox(panel, label=f"{KIND_LABEL[p.kind]}  {p.name}")
                 box.SetValue(p.name in getattr(marked, p.kind + "s"))
                 box.Bind(wx.EVT_CHECKBOX, lambda e, part=p: self._tick(g, part, e.IsChecked()))
@@ -516,6 +590,18 @@ class ReviewPage(wx.Panel):
                 t = wx.StaticText(panel, label=text)
                 t.SetForegroundColour(Dark.CHANGES.get(p.change, Dark.FG))
                 sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        missing = [p for p in g.parts if p.change == review.MISSING]
+        look = self.session.looks.get(self.lib_name)
+        if missing and look:
+            known = all((p.kind, p.name) in look.known for p in missing)
+            t = wx.StaticText(panel, label=(
+                "\"History…\" can bring it back." if known else "No version of the history has it: "
+                "import its archive again to bring it back."))
+            t.SetForegroundColour(Dark.MUTED)
+            t.Wrap(self.FromDIP(330))
+            sizer.Add(t, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        if not g.component:                        # nothing left to remove
+            return
         if marked:
             btn = wx.Button(panel, label="Keep this component")
             btn.Bind(wx.EVT_BUTTON, lambda e: self.keep([g]))

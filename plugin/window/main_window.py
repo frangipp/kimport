@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import Callable, List, Set
+from typing import Callable, List, Optional, Set, Tuple
 
 import wx
 
@@ -34,6 +34,7 @@ from kimport.kicad import geometry as geo
 from kimport.kicad.env import KicadProcess, kicad_pid
 from kimport.libraries import registration
 from kimport.libraries.library import Library
+from kimport.libraries.versions import Key, Tree, Version
 from kimport.search.easyeda import TERMS
 from kimport.search.found import EASYEDA, KICAD, LIBRARY, Found
 from kimport.search.sites import Site, open_page
@@ -82,6 +83,9 @@ class MainFrame(wx.Frame):
         self.search_worker = Worker(threads=4)     # searches and downloads
         self._fetching: Set[Found] = set()         # results being downloaded
         self._search_note = ""                     # what was done with a result, for the log
+        self._look_later = False                   # asked while kimport was writing
+        self._keeping = 0                          # versions being kept, without the user asking
+        self._looking = False                      # at the active library, for outside changes
         self._new_sources = False                  # the user changed where to search
         self.previewer = Previewer(self.session.kicad_cli())
         self.session.on_plan_dropped = self.previewer.forget
@@ -140,6 +144,7 @@ class MainFrame(wx.Frame):
         if self.kicad:
             self.kicad_timer.Start(KICAD_CHECK)
         self.Bind(wx.EVT_CLOSE, self.on_close)
+        self.Bind(wx.EVT_ACTIVATE, self.on_activate)
         self.activity.watch(self.tasks)
         self.reload()
         fit_on_screen(self, 1060, 760)
@@ -209,6 +214,9 @@ class MainFrame(wx.Frame):
         """A background task was added or has ended: some buttons depend on it."""
         if self.page in (LIBRARIES, IMPORT, REVIEW):
             self.book.GetPage(self.page).update_buttons()
+        if self._look_later or (self.page == REVIEW
+                                and self.session.active_name() not in self.session.looks):
+            self.look()                            # kimport was writing, or has just written
 
     def _update_steps(self) -> None:
         name = self.session.active_name()
@@ -241,31 +249,46 @@ class MainFrame(wx.Frame):
                 return
         if self.page == STANDARDIZE:
             self.standardize_page.close_settings()
-        if self.page == IMPORT:
+        elif self.page == IMPORT:
             self.import_page.close_sources(leaving=True)
+        elif self.page == REVIEW:
+            self.review_page.close_history()
         self.page = index
         self.book.ChangeSelection(index)
         self.steps.select(index)
         self.refresh()
+        if index == REVIEW:
+            self.look()
+        self.measure()
 
     def _discard_settings(self, index: int) -> None:
         self.libraries_page.load(self.session.cfg)
         self.go(index)
 
     # ================================================================ step 1: settings
+    def measure(self) -> None:
+        """Show the room taken by each library, in the Libraries step."""
+        if self.page == LIBRARIES and self.configured:
+            self.search_worker.submit(
+                self.session.sizes_job(),
+                lambda ok, res: self.libraries_page.show_sizes(res) if ok else None)
+
     def on_settings_saved(self, tables_changed: bool) -> None:
         self.session.settings_saved(Config.load())
         self.previewer.cli = self.session.kicad_cli()
         self.previewer.forget()
         self.libraries_page.load(self.session.cfg)
         self.reload()
+        self.measure()
         if tables_changed:
             self.restart.show(RESTART_NOTE)
 
     def on_switch_library(self, _):
         self.session.switch_library(self.lib_choice.GetStringSelection())
+        self.review_page.close_history()
         self.review_page.clear_selection()
         self.refresh()
+        self.look()
 
     def ensure_registered(self, lib: Library) -> None:
         """A library that receives a component must be in KiCad the way its profile
@@ -611,6 +634,53 @@ class MainFrame(wx.Frame):
         self.preview_worker.submit(wanted, done, label="Drawing…")
 
     # ================================================================ step 4: review
+    def on_activate(self, evt) -> None:
+        """The user comes back to the window, from KiCad maybe."""
+        evt.Skip()
+        if evt.GetActive():
+            self.look()
+
+    def look(self) -> None:
+        """Look if the active library was changed outside kimport, show it, and keep it as a
+        version. Not while kimport writes: it is done after."""
+        if not self.configured or self._looking:
+            return
+        self._look_later = self.worker.busy
+        if self._look_later:
+            return
+        self._looking = True
+        asked = (self.session.active_name(), self.session.reads)
+        self.search_worker.submit(self.session.look_job(),
+                                  lambda ok, res: self._looked(asked, ok, res))
+
+    def _looked(self, asked: Tuple[str, int], ok: bool, res) -> None:
+        self._looking = False
+        if asked != (self.session.active_name(), self.session.reads):
+            self.look()                            # another library, or kimport has written
+        elif self.worker.busy:
+            self._look_later = True
+        elif ok and res is not None:
+            self.session.looked(res)
+            self.refresh()
+            if res.outside is not None or not res.begun:
+                self._keeping += 1                 # with the writes: one at a time
+                self.worker.submit(self.session.keep_job(),
+                                   lambda ok, res: self._kept(asked[0], ok, res),
+                                   label="Keeping a version of the library…")
+            elif self.review_page.history_panel.IsShown():
+                self.read_history()
+            self.measure()
+
+    def _kept(self, library: str, ok: bool, res) -> None:
+        self._keeping -= 1
+        if ok:
+            self.session.kept(library, res)
+            self.refresh()
+        else:                                      # it is tried again at the next "Apply"
+            self.review_page.say(f"{ERROR_MARK}No version of {library} was kept: {res}")
+        if self.review_page.history_panel.IsShown():
+            self.read_history()
+
     def request_preview(self, group: review.Group, part: review.Part, view) -> None:
         """Draw ``part`` in the background, then show it in ``view`` (an SvgView)."""
         lib = self.session.active_library()
@@ -630,6 +700,75 @@ class MainFrame(wx.Frame):
         self.review_page.clear_selection()
         self.review_page.say(f"Pending changes of {name} discarded.")
         self.refresh()
+
+    def read_history(self) -> None:
+        """Read the versions of the active library. After the current task: it may add one."""
+        name = self.session.active_name()
+        self.worker.submit(self.session.history_job(),
+                           lambda ok, res: self._history_read(name, ok, res),
+                           label="Reading the history…")
+
+    def _history_read(self, library: str, ok: bool, res) -> None:
+        if not ok:
+            self.review_page.say(f"{ERROR_MARK}Cannot read the history of {library}: {res}")
+        self.review_page.history_panel.received(library, res if ok else None)
+
+    def undo(self, version: Version, only: Optional[Set[Key]] = None) -> None:
+        """What a version did, or what it did to some items, will be undone by "Apply"."""
+        self._restore(self.session.undo_job(version, only))
+
+    def go_back(self, version: Version) -> None:
+        """The library will be as it was in this version, after "Apply"."""
+        self._restore(self.session.go_back_job(version))
+
+    def _restore(self, job) -> None:
+        name = self.session.active_name()
+        self.review_page.close_history()
+        self.review_page.say("Reading the history…")
+        self.worker.submit(job, lambda ok, res: self._restored(name, ok, res),
+                           label="Reading the history…")
+
+    def _restored(self, library: str, ok: bool, res) -> None:
+        if not ok:
+            self.review_page.say(f"{ERROR_MARK}Nothing restored: {res}")
+            return
+        keys = self.session.restored(library, res)
+        conflicts = sum(len(p.unresolved()) for p in res.plans)
+        lines = ["The changes to make are ready: check them, then click \"Apply\"." if keys
+                 else "Nothing to change."]
+        if conflicts:
+            lines.append(f"⚠ {conflicts} item(s) changed again since: choose what to do for each "
+                         f"one.")
+        if res.kept:
+            lines.append(f"⚠ Not removed, because they changed again since: {', '.join(res.kept)}")
+        self.review_page.say("\n".join(lines))
+        if keys and library == self.session.active_name():
+            self.review_page.show_component(keys[0])
+        else:
+            self.refresh()
+
+    def forget_versions(self, version: Version) -> None:
+        """Delete the versions older than this one, if the user agrees."""
+        library, job = self.session.active_name(), self.session.forget_versions_job(version)
+
+        def forget() -> None:
+            self.worker.submit(job, lambda ok, res: self._versions_forgotten(library, ok, res),
+                               label="Deleting old versions…")
+
+        self.ask(f"Delete the versions of {library} older than version {version.number}? You will "
+                 f"not be able to go back to them. The library itself does not change.",
+                 (("Delete them", forget), ("Keep them", None)))
+
+    def _versions_forgotten(self, library: str, ok: bool, res) -> None:
+        self.review_page.say(f"Old versions of {library} deleted." if ok else
+                             f"{ERROR_MARK}Cannot delete the old versions of {library}: {res}")
+        if self.review_page.history_panel.IsShown():
+            self.review_page.history_panel.open()
+
+    def draw_version(self, tree: Optional[Tree], kind: str, name: str, view) -> None:
+        """Draw a symbol or footprint as it was in a version of the active library."""
+        versions = self.session.active_library().versions
+        self._draw(view, lambda: self.previewer.version_item(versions, tree or {}, kind, name))
 
     def apply_changes(self) -> None:
         name = self.session.active_name()
@@ -691,7 +830,7 @@ class MainFrame(wx.Frame):
         wx.CallLater(500, os._exit, 0)
 
     def on_close(self, evt):
-        pending = self.worker.pending
+        pending = self.worker.pending - self._keeping    # nobody asked for these
         waiting = self.session.changes.count()
         if evt.CanVeto() and (pending or waiting):
             lines = []
